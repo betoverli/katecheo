@@ -43,6 +43,7 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
         }
         createItem.accessibilityLabel = String(localized: "Novo grupo")
         navigationItem.rightBarButtonItems = [createItem]
+        KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
 
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false

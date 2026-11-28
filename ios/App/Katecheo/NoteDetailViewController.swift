@@ -90,6 +90,7 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), style: .plain, target: self, action: #selector(openMore)),
             UIBarButtonItem(customView: syncButton),
         ]
+        KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
         navigationItem.rightBarButtonItems?.first?.accessibilityLabel = String(localized: "Mais opções da nota")
 
         // Whole-note speaker lives in the editor tags strip (scrolls with content) — no pinned top chrome.
@@ -374,6 +375,8 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         if let nav = navigationController {
             KCChrome.applyNavigationBarAppearance(to: nav.navigationBar, background: KCDesign.canvas)
             nav.view.backgroundColor = KCDesign.canvas
+            KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
+            KCChrome.applyBrandTint(to: navigationItem.leftBarButtonItems)
         }
     }
 

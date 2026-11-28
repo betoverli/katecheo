@@ -142,6 +142,16 @@ final class IPadScreenshotTests: XCTestCase {
                 XCTAssertEqual(split.preferredSplitBehavior, .tile)
             }
             assertEditorClearsList(list: list, detail: detail, context: "\(orientation) caderno-note")
+            try assertBarButtonsUseBrandTint(
+                on: list.navigationController?.navigationBar,
+                items: list.navigationItem.rightBarButtonItems,
+                context: "\(orientation) caderno list"
+            )
+            try assertBarButtonsUseBrandTint(
+                on: detail.navigationController?.navigationBar,
+                items: detail.navigationItem.rightBarButtonItems,
+                context: "\(orientation) caderno editor"
+            )
 
             list.testing_scrollToTopForLargeTitle()
             tabs.view.layoutIfNeeded()
@@ -369,6 +379,44 @@ final class IPadScreenshotTests: XCTestCase {
             // afterScreenUpdates:false — true hangs the iPad XCTest host with tab chrome.
             _ = window.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: false)
         }
+    }
+
+    /// Caderno … / bell / + and editor cloud / … must use brand accent (not white-on-cream).
+    private func assertBarButtonsUseBrandTint(
+        on bar: UINavigationBar?,
+        items: [UIBarButtonItem]?,
+        context: String
+    ) throws {
+        let bar = try XCTUnwrap(bar, "\(context): navigation bar")
+        let traits = bar.traitCollection
+        let expected = KCDesign.accent.resolvedColor(with: traits)
+        assertResolvedColor(
+            (bar.tintColor ?? .clear).resolvedColor(with: traits),
+            equals: expected,
+            context: "\(context): navigationBar.tintColor"
+        )
+        let icon = try XCTUnwrap(
+            bar.standardAppearance.buttonAppearance.normal.iconColor?.resolvedColor(with: traits),
+            "\(context): buttonAppearance.normal.iconColor must be set"
+        )
+        assertResolvedColor(icon, equals: expected, context: "\(context): bar button iconColor")
+        for item in items ?? [] where item.customView == nil {
+            assertResolvedColor(
+                (item.tintColor ?? bar.tintColor ?? .clear).resolvedColor(with: traits),
+                equals: expected,
+                context: "\(context): bar button item tint"
+            )
+        }
+    }
+
+    private func assertResolvedColor(_ actual: UIColor, equals expected: UIColor, context: String) {
+        var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0, aa: CGFloat = 0
+        var er: CGFloat = 0, eg: CGFloat = 0, eb: CGFloat = 0, ea: CGFloat = 0
+        XCTAssertTrue(actual.getRed(&ar, green: &ag, blue: &ab, alpha: &aa), "\(context): actual RGB")
+        XCTAssertTrue(expected.getRed(&er, green: &eg, blue: &eb, alpha: &ea), "\(context): expected RGB")
+        XCTAssertEqual(ar, er, accuracy: 0.02, "\(context): red")
+        XCTAssertEqual(ag, eg, accuracy: 0.02, "\(context): green")
+        XCTAssertEqual(ab, eb, accuracy: 0.02, "\(context): blue")
     }
 
     /// Honest tile geometry: note.editor window frame clears the Caderno list container.

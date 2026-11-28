@@ -123,6 +123,7 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
             trailing.insert(UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(composeNote)), at: 0)
         }
         navigationItem.rightBarButtonItems = trailing
+        KCChrome.applyBrandTint(to: trailing)
         // Accessibility: first trailing is usually compose; ellipsis keeps its own label.
         if group == nil || group?.canPost == true {
             trailing.first?.accessibilityLabel = String(localized: "Nova nota")

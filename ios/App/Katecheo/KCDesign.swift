@@ -253,11 +253,15 @@ enum KCChrome {
             .font: KCDesign.preferred(.largeTitle, weight: .bold),
         ]
         nav.shadowColor = .clear
-        // Keep bar button titles/icons on accent — never white-on-beige (sheet Close).
+        // Keep bar button titles/icons on accent — never white-on-cream (iPad list/editor
+        // chrome was painting SF Symbols white against screenBackground / canvas).
         let button = UIBarButtonItemAppearance()
         button.normal.titleTextAttributes = [.foregroundColor: KCDesign.accent]
         button.highlighted.titleTextAttributes = [.foregroundColor: KCDesign.accent]
         button.disabled.titleTextAttributes = [.foregroundColor: KCDesign.accent.withAlphaComponent(0.4)]
+        button.normal.iconColor = KCDesign.accent
+        button.highlighted.iconColor = KCDesign.accent
+        button.disabled.iconColor = KCDesign.accent.withAlphaComponent(0.4)
         nav.buttonAppearance = button
         nav.doneButtonAppearance = button
         return nav
@@ -277,6 +281,18 @@ enum KCChrome {
         bar.isTranslucent = false
         bar.barTintColor = background
         bar.backgroundColor = background
+        // Brand tint for SF Symbol bar buttons (… / + / cloud) in light + dark.
+        bar.tintColor = KCDesign.accent
+    }
+
+    /// Force image bar buttons onto the brand accent so iPad cream chrome never
+    /// leaves white glyphs on `screenBackground` / `canvas`. Custom views (bell,
+    /// sync) keep their own managed tints.
+    static func applyBrandTint(to items: [UIBarButtonItem]?) {
+        guard let items else { return }
+        for item in items {
+            item.tintColor = KCDesign.accent
+        }
     }
 
     /// Note-editor paper (warm canvas) — not tab chrome.
