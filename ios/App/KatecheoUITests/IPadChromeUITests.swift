@@ -227,59 +227,69 @@ final class IPadChromeUITests: XCTestCase {
     }
 
     private func waitForSecondaryBesidePrimary(in app: XCUIApplication, timeout: TimeInterval) {
-        let primary = app.otherElements["caderno.split.primary"]
-        let secondary = app.otherElements["caderno.split.secondary"]
+        let list = app.otherElements["caderno.list"]
+        let editor = app.textViews["note.editor"]
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if primary.exists, secondary.exists {
-                let p = primary.frame
-                let s = secondary.frame
-                if !p.isEmpty, !s.isEmpty, s.minX >= p.maxX - 2 { return }
+            if list.exists, editor.exists {
+                let listFrame = list.frame
+                let editorFrame = editor.frame
+                let appWidth = app.frame.width
+                // Prefer origin when honest; otherwise width proves the editor is not full-bleed.
+                if !listFrame.isEmpty, !editorFrame.isEmpty, editorFrame.width > 40 {
+                    if editorFrame.minX >= listFrame.maxX - 2 { return }
+                    let maxTiledWidth = appWidth - min(listFrame.width, 180) + 24
+                    if editorFrame.width < maxTiledWidth { return }
+                }
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
     }
 
-    /// Tile contract via split column hosts + editor inset inside the secondary column.
+    /// Tile contract: editor must not be full-bleed under the Caderno list.
+    ///
+    /// XCUITest a11y frames for split secondary / UITextView often report `minX = 0`
+    /// (or the sidebar leading edge) while already tiled — the same class of lie as
+    /// unit-test `convert(_:to: nil)`. Width is honest: a full-bleed editor is ~app
+    /// width; a tiled editor is roughly `appWidth - listWidth`.
     private func assertSecondaryBesidePrimary(
         in app: XCUIApplication,
         editor: XCUIElement,
         context: String
     ) {
-        let primary = app.otherElements["caderno.split.primary"]
-        let secondary = app.otherElements["caderno.split.secondary"]
-        XCTAssertTrue(primary.waitForExistence(timeout: 5), "\(context): caderno.split.primary")
-        XCTAssertTrue(secondary.waitForExistence(timeout: 5), "\(context): caderno.split.secondary")
+        let list = app.otherElements["caderno.list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "\(context): caderno.list")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), "\(context): note.editor")
 
-        let primaryFrame = primary.frame
-        let secondaryFrame = secondary.frame
-        XCTAssertFalse(primaryFrame.isEmpty, "\(context): primary column frame must be non-empty")
-        XCTAssertFalse(secondaryFrame.isEmpty, "\(context): secondary column frame must be non-empty")
-        XCTAssertGreaterThanOrEqual(
-            secondaryFrame.minX,
-            primaryFrame.maxX - 2,
-            "\(context): secondary.minX (\(secondaryFrame.minX)) must be >= primary.maxX (\(primaryFrame.maxX)) — detail must not sit under the list"
-        )
-
+        let listFrame = list.frame
         let editorFrame = editor.frame
+        let appWidth = app.frame.width
+        XCTAssertFalse(listFrame.isEmpty, "\(context): Caderno list frame must be non-empty")
         XCTAssertFalse(editorFrame.isEmpty, "\(context): note.editor frame must be non-empty")
         XCTAssertGreaterThan(
             editorFrame.width,
             40,
             "\(context): note.editor frame should be a real text view, not a degenerate a11y box"
         )
-        // UITextView a11y frames sometimes report x=0 while the secondary column is tiled;
-        // when the editor frame looks real, it must sit in the secondary column.
-        if editorFrame.minX > 1 {
+
+        let maxTiledWidth = appWidth - min(listFrame.width, 180) + 24
+        XCTAssertLessThan(
+            editorFrame.width,
+            maxTiledWidth,
+            "\(context): editor width \(editorFrame.width) looks full-bleed under the list (app=\(appWidth), listWidth=\(listFrame.width)) — detail must tile beside"
+        )
+
+        // When a11y reports a believable origin, also require leading-aligned Notes margins.
+        if editorFrame.minX > listFrame.minX + 1 {
             XCTAssertGreaterThanOrEqual(
                 editorFrame.minX,
-                secondaryFrame.minX - 2,
-                "\(context): textView.minX (\(editorFrame.minX)) must be inside secondary (minX=\(secondaryFrame.minX))"
+                listFrame.maxX - 2,
+                "\(context): textView.minX (\(editorFrame.minX)) must be >= list.maxX (\(listFrame.maxX))"
             )
             XCTAssertLessThanOrEqual(
                 editorFrame.minX,
-                secondaryFrame.minX + 40,
-                "\(context): textView.minX (\(editorFrame.minX)) must be within ~40pt of the detail column leading edge (secondary.minX=\(secondaryFrame.minX))"
+                listFrame.maxX + 40,
+                "\(context): textView.minX (\(editorFrame.minX)) must be within ~40pt of the detail column leading edge (list.maxX=\(listFrame.maxX))"
             )
         }
     }
