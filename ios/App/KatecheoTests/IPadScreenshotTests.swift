@@ -395,11 +395,6 @@ final class IPadScreenshotTests: XCTestCase {
             equals: expected,
             context: "\(context): navigationBar.tintColor"
         )
-        let icon = try XCTUnwrap(
-            bar.standardAppearance.buttonAppearance.normal.iconColor?.resolvedColor(with: traits),
-            "\(context): buttonAppearance.normal.iconColor must be set"
-        )
-        assertResolvedColor(icon, equals: expected, context: "\(context): bar button iconColor")
         for item in items ?? [] where item.customView == nil {
             assertResolvedColor(
                 (item.tintColor ?? bar.tintColor ?? .clear).resolvedColor(with: traits),

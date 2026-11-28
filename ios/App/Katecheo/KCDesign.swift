@@ -253,15 +253,14 @@ enum KCChrome {
             .font: KCDesign.preferred(.largeTitle, weight: .bold),
         ]
         nav.shadowColor = .clear
-        // Keep bar button titles/icons on accent — never white-on-cream (iPad list/editor
-        // chrome was painting SF Symbols white against screenBackground / canvas).
+        // Keep bar button titles on accent — never white-on-cream. SF Symbol icons
+        // follow `UINavigationBar.tintColor` / per-item `tintColor` (set in
+        // `applyNavigationBarAppearance` / `applyBrandTint`); `iconColor` is not
+        // available on every SDK we compile against.
         let button = UIBarButtonItemAppearance()
         button.normal.titleTextAttributes = [.foregroundColor: KCDesign.accent]
         button.highlighted.titleTextAttributes = [.foregroundColor: KCDesign.accent]
         button.disabled.titleTextAttributes = [.foregroundColor: KCDesign.accent.withAlphaComponent(0.4)]
-        button.normal.iconColor = KCDesign.accent
-        button.highlighted.iconColor = KCDesign.accent
-        button.disabled.iconColor = KCDesign.accent.withAlphaComponent(0.4)
         nav.buttonAppearance = button
         nav.doneButtonAppearance = button
         return nav
