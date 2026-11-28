@@ -233,14 +233,15 @@ enum KCChrome {
         navigationController.view.backgroundColor = KCDesign.screenBackground
     }
 
-    /// Shared nav appearance — default (glass-capable) chrome with system label titles.
+    /// Shared nav appearance: opaque cream fill (no title-band flash) + system label
+    /// bar-item titles so Liquid Glass glyphs stay readable (never white-on-cream).
     static func makeNavigationBarAppearance(
         background: UIColor = KCDesign.screenBackground
     ) -> UINavigationBarAppearance {
         let nav = UINavigationBarAppearance()
-        nav.configureWithDefaultBackground()
-        // Soft brand wash under glass; do not force opaque solid fills.
-        nav.backgroundColor = background.withAlphaComponent(0.72)
+        nav.configureWithOpaqueBackground()
+        nav.backgroundColor = background
+        nav.backgroundEffect = nil
         nav.titleTextAttributes = [
             .foregroundColor: UIColor.label,
             .font: KCDesign.preferred(.headline, weight: .semibold),
@@ -271,8 +272,10 @@ enum KCChrome {
         if #available(iOS 15.0, *) {
             bar.compactScrollEdgeAppearance = appearance
         }
-        // Let Liquid Glass paint bar chrome; keep a readable label tint for glyphs.
-        bar.isTranslucent = true
+        bar.isTranslucent = false
+        bar.barTintColor = background
+        bar.backgroundColor = background
+        // Template glyphs / glass bar items use system label (not brand brown).
         bar.tintColor = .label
     }
 
