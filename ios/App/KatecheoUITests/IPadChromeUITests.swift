@@ -226,44 +226,48 @@ final class IPadChromeUITests: XCTestCase {
         return app
     }
 
+    /// Prefer the split primary column host (`caderno.split.primary`); fall back to the
+    /// list root (`caderno.list`). Both are real view frames — never invent geometry.
+    private func cadernoListContainer(in app: XCUIApplication) -> XCUIElement {
+        let primary = app.otherElements["caderno.split.primary"]
+        if primary.exists { return primary }
+        return app.otherElements["caderno.list"]
+    }
+
     private func waitForSecondaryBesidePrimary(in app: XCUIApplication, timeout: TimeInterval) {
-        let list = app.otherElements["caderno.list"]
         let editor = app.textViews["note.editor"]
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
+            let list = cadernoListContainer(in: app)
             if list.exists, editor.exists {
                 let listFrame = list.frame
                 let editorFrame = editor.frame
-                let appWidth = app.frame.width
-                // Prefer origin when honest; otherwise width proves the editor is not full-bleed.
-                if !listFrame.isEmpty, !editorFrame.isEmpty, editorFrame.width > 40 {
-                    if editorFrame.minX >= listFrame.maxX - 2 { return }
-                    let maxTiledWidth = appWidth - min(listFrame.width, 180) + 24
-                    if editorFrame.width < maxTiledWidth { return }
+                if !listFrame.isEmpty, !editorFrame.isEmpty, editorFrame.width > 40,
+                   editorFrame.minX >= listFrame.maxX - 2
+                {
+                    return
                 }
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
     }
 
-    /// Tile contract: editor must not be full-bleed under the Caderno list.
-    ///
-    /// XCUITest a11y frames for split secondary / UITextView often report `minX = 0`
-    /// (or the sidebar leading edge) while already tiled — the same class of lie as
-    /// unit-test `convert(_:to: nil)`. Width is honest: a full-bleed editor is ~app
-    /// width; a tiled editor is roughly `appWidth - listWidth`.
+    /// Tile contract: editor.minX >= list.maxX using real a11y frames of the list
+    /// container and `note.editor`. Width-only checks hid full-bleed-under-list bugs.
     private func assertSecondaryBesidePrimary(
         in app: XCUIApplication,
         editor: XCUIElement,
         context: String
     ) {
-        let list = app.otherElements["caderno.list"]
-        XCTAssertTrue(list.waitForExistence(timeout: 5), "\(context): caderno.list")
+        let list = cadernoListContainer(in: app)
+        XCTAssertTrue(
+            list.waitForExistence(timeout: 5),
+            "\(context): caderno.split.primary / caderno.list"
+        )
         XCTAssertTrue(editor.waitForExistence(timeout: 5), "\(context): note.editor")
 
         let listFrame = list.frame
         let editorFrame = editor.frame
-        let appWidth = app.frame.width
         XCTAssertFalse(listFrame.isEmpty, "\(context): Caderno list frame must be non-empty")
         XCTAssertFalse(editorFrame.isEmpty, "\(context): note.editor frame must be non-empty")
         XCTAssertGreaterThan(
@@ -272,26 +276,16 @@ final class IPadChromeUITests: XCTestCase {
             "\(context): note.editor frame should be a real text view, not a degenerate a11y box"
         )
 
-        let maxTiledWidth = appWidth - min(listFrame.width, 180) + 24
-        XCTAssertLessThan(
-            editorFrame.width,
-            maxTiledWidth,
-            "\(context): editor width \(editorFrame.width) looks full-bleed under the list (app=\(appWidth), listWidth=\(listFrame.width)) — detail must tile beside"
+        XCTAssertGreaterThanOrEqual(
+            editorFrame.minX,
+            listFrame.maxX - 2,
+            "\(context): editor.minX (\(editorFrame.minX)) must be >= list.maxX (\(listFrame.maxX)) — detail must sit beside the list, not under it"
         )
-
-        // When a11y reports a believable origin, also require leading-aligned Notes margins.
-        if editorFrame.minX > listFrame.minX + 1 {
-            XCTAssertGreaterThanOrEqual(
-                editorFrame.minX,
-                listFrame.maxX - 2,
-                "\(context): textView.minX (\(editorFrame.minX)) must be >= list.maxX (\(listFrame.maxX))"
-            )
-            XCTAssertLessThanOrEqual(
-                editorFrame.minX,
-                listFrame.maxX + 40,
-                "\(context): textView.minX (\(editorFrame.minX)) must be within ~40pt of the detail column leading edge (list.maxX=\(listFrame.maxX))"
-            )
-        }
+        XCTAssertLessThanOrEqual(
+            editorFrame.minX,
+            listFrame.maxX + 40,
+            "\(context): editor.minX (\(editorFrame.minX)) must stay within ~40pt of the detail column leading edge (list.maxX=\(listFrame.maxX))"
+        )
     }
 
     private func dismissPadUtilitySheetIfPresent(in app: XCUIApplication) {

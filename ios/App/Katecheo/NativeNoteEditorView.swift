@@ -3808,6 +3808,10 @@ final class NoteEditorAccessoryBar: UIView {
     }
 
     private func syncWidthToWindowIfNeeded() {
+        // Docked iPad bar uses Auto Layout to the editor column — forcing the
+        // window width here clipped the capsule under the Caderno list and made
+        // it look off-centre in the detail column.
+        guard translatesAutoresizingMaskIntoConstraints else { return }
         let target = window?.bounds.width ?? Self.preferredAccessoryWidth()
         guard target > 0, abs(bounds.width - target) > 0.5 else { return }
         var frame = self.frame

@@ -99,9 +99,16 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
 
         editorTopConstraint = editor.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
         editorBottomConstraint = editor.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        // Leading-aligned (Apple Notes): fill the column — never center a narrow readable guide.
-        editorLeadingConstraint = editor.leadingAnchor.constraint(equalTo: view.leadingAnchor)
-        editorTrailingConstraint = editor.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        // Pin to the safe area so a tiled / floating primary column's leading inset
+        // actually clears the list (view.leadingAnchor ignored UIKit's tile inset and
+        // drew title/body under the Caderno panel). Still leading-aligned inside the
+        // detail column — never a centered readable guide.
+        editorLeadingConstraint = editor.leadingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.leadingAnchor
+        )
+        editorTrailingConstraint = editor.trailingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.trailingAnchor
+        )
         editorTrailingConstraint?.priority = .defaultHigh
         editorMaxWidthConstraint = editor.widthAnchor.constraint(
             lessThanOrEqualToConstant: PadChrome.editorMaxReadableWidth

@@ -66,6 +66,11 @@ enum PadChrome {
         if split.maximumPrimaryColumnWidth != max {
             split.maximumPrimaryColumnWidth = max
         }
+        // Sidebar chrome so UIKit reserves a real leading safe-area on the secondary
+        // (floating card still looks like Notes; detail content must not draw under it).
+        if split.primaryBackgroundStyle != .sidebar {
+            split.primaryBackgroundStyle = .sidebar
+        }
         // Only force-show primary when UIKit hid it (`.secondaryOnly`). Calling
         // `show(.primary)` on every detail swap can re-layout panels full-bleed.
         if !split.isCollapsed, split.view.window != nil, split.displayMode == .secondaryOnly {
@@ -108,18 +113,94 @@ enum PadChrome {
         return columnView.convert(columnView.bounds, to: nil)
     }
 
-    /// Clear any leftover secondary leading safe-area inset.
+    /// Keep secondary *content* clear of the Caderno/Grupos list column.
     ///
-    /// A previous inset-by-overlap hack double-counted when UIKit already tiled
-    /// the columns (child VC `convert` often reports secondary at x=0 even while
-    /// beside). Tiling is owned by `.tile` + `.oneBesideSecondary`; do **not**
-    /// invent leading insets from those unreliable frames.
+    /// On recent iPadOS the primary can paint as a floating card while the secondary
+    /// VC still reports a full-bleed frame (`convert` → x=0). UIKit usually already
+    /// puts the clearance in `safeAreaInsets.left`; NoteDetail pins to that guide.
+    ///
+    /// Only invent `additionalSafeAreaInsets` when a real editor text view is still
+    /// under the list in **window** coordinates — never from column-VC frames alone
+    /// (those double-count when already tiled). Clear the invent when the editor
+    /// already clears the list, or when collapsed / no editor.
     @MainActor
     static func ensureSecondaryContentClearsPrimary(on split: UISplitViewController) {
         guard let secondary = split.viewController(for: .secondary) else { return }
+        guard !split.isCollapsed,
+              let primaryView = split.viewController(for: .primary)?.view,
+              let secondaryView = secondary.view,
+              primaryView.window != nil,
+              secondaryView.window != nil
+        else {
+            if secondary.additionalSafeAreaInsets.left != 0 {
+                secondary.additionalSafeAreaInsets.left = 0
+            }
+            return
+        }
+
+        // Opaque list column — no ghosting of editor ink through the floating panel.
+        if primaryView.backgroundColor != KCDesign.screenBackground {
+            primaryView.backgroundColor = KCDesign.screenBackground
+        }
+
+        let listFrame = primaryView.convert(primaryView.bounds, to: nil)
+        guard !listFrame.isEmpty, listFrame.width > 40 else { return }
+
+        // Prefer the live note editor — its window frame is honest even when the
+        // secondary column VC's convert lies at x=0.
+        if let textView = findNoteEditorTextView(in: secondary) {
+            textView.layoutIfNeeded()
+            let editorFrame = textView.convert(textView.bounds, to: nil)
+            if editorFrame.isEmpty || editorFrame.width < 20 {
+                return
+            }
+            // Subtract our invent so we can tell UIKit-tiled (system safe area already
+            // clears the list) from "only clear because we invented an inset". Clearing
+            // invent in the latter case oscillates forever inside viewDidLayoutSubviews.
+            let additional = secondary.additionalSafeAreaInsets.left
+            let editorMinWithoutInvent = editorFrame.minX - additional
+            if editorMinWithoutInvent >= listFrame.maxX - 2 {
+                if additional != 0 {
+                    secondary.additionalSafeAreaInsets.left = 0
+                }
+                return
+            }
+            let needed = max(0, listFrame.maxX - editorMinWithoutInvent)
+            if abs(additional - needed) > 0.5 {
+                secondary.additionalSafeAreaInsets.left = needed
+            }
+            return
+        }
+
+        // Empty detail / no editor: rely on UIKit safe area only.
         if secondary.additionalSafeAreaInsets.left != 0 {
             secondary.additionalSafeAreaInsets.left = 0
         }
+    }
+
+    /// Walk the secondary column for the note body UITextView (`note.editor`).
+    @MainActor
+    private static func findNoteEditorTextView(in secondary: UIViewController) -> UITextView? {
+        let rootView: UIView
+        if let nav = secondary as? UINavigationController {
+            rootView = nav.topViewController?.view ?? nav.view
+        } else {
+            rootView = secondary.view
+        }
+        return findTextView(in: rootView, accessibilityId: "note.editor")
+    }
+
+    @MainActor
+    private static func findTextView(in view: UIView, accessibilityId: String) -> UITextView? {
+        if let textView = view as? UITextView, textView.accessibilityIdentifier == accessibilityId {
+            return textView
+        }
+        for child in view.subviews {
+            if let found = findTextView(in: child, accessibilityId: accessibilityId) {
+                return found
+            }
+        }
+        return nil
     }
 
     /// Leading edge of the detail column in window coordinates when tiled.

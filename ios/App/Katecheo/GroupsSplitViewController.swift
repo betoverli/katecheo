@@ -48,6 +48,8 @@ final class GroupsSplitViewController: UISplitViewController, UISplitViewControl
         super.viewDidLoad()
         KCChrome.styleScreen(view)
         view.accessibilityIdentifier = "grupos.split"
+        primaryNav.view.backgroundColor = KCDesign.screenBackground
+        primaryNav.view.isOpaque = true
         stampColumnAccessibilityIds()
         showEmptyDetail(animated: false)
     }

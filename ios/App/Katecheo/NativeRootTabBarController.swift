@@ -21,12 +21,7 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         super.viewDidLoad()
         KCChrome.styleScreen(view)
         delegate = self
-        tabBar.tintColor = KCDesign.accent
-        tabBar.unselectedItemTintColor = .secondaryLabel
-        tabBar.standardAppearance.backgroundColor = KCDesign.screenBackground
-        if #available(iOS 15.0, *) {
-            tabBar.scrollEdgeAppearance?.backgroundColor = KCDesign.screenBackground
-        }
+        applyTabBarTitleContrast()
 
         let notebook = NotebookChrome.makeTabRoot()
         notebook.tabBarItem = UITabBarItem(
@@ -200,6 +195,40 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         }
         if view.backgroundColor != KCDesign.screenBackground {
             view.backgroundColor = KCDesign.screenBackground
+        }
+        view.isOpaque = true
+    }
+
+    /// Cream `screenBackground` + iPadOS top-tab chrome can leave title glyphs white
+    /// (invisible). Re-apply the full opaque appearance with brand/secondary labels.
+    private func applyTabBarTitleContrast() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = KCDesign.screenBackground
+        appearance.shadowColor = .clear
+        let item = UITabBarItemAppearance()
+        item.normal.iconColor = .secondaryLabel
+        item.normal.titleTextAttributes = [
+            .foregroundColor: UIColor.secondaryLabel,
+            .font: KCDesign.caption(),
+        ]
+        item.selected.iconColor = KCDesign.accent
+        item.selected.titleTextAttributes = [
+            .foregroundColor: KCDesign.accent,
+            .font: KCDesign.caption(),
+        ]
+        appearance.stackedLayoutAppearance = item
+        appearance.inlineLayoutAppearance = item
+        appearance.compactInlineLayoutAppearance = item
+
+        tabBar.tintColor = KCDesign.accent
+        tabBar.unselectedItemTintColor = .secondaryLabel
+        tabBar.isTranslucent = false
+        tabBar.barTintColor = KCDesign.screenBackground
+        tabBar.backgroundColor = KCDesign.screenBackground
+        tabBar.standardAppearance = appearance
+        if #available(iOS 15.0, *) {
+            tabBar.scrollEdgeAppearance = appearance
         }
     }
 

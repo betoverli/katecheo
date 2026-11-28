@@ -71,10 +71,6 @@ final class IPadScreenshotTests: XCTestCase {
             let tabs = NativeRootTabBarController()
             let window = attachWindow(root: tabs, size: size)
             tabs.loadViewIfNeeded()
-            // Do NOT enable `.tabSidebar` in the XCTest host — mode=.tabSidebar + any
-            // snapshot/layout of the full tab shell hangs the iPad unit-test runner
-            // (even with afterScreenUpdates:false). Live tabSidebar chrome is covered
-            // by KatecheoUITests; here we capture Caderno/Grupos/sheets/legacy safely.
             tabs.view.layoutIfNeeded()
 
             // 1) Caderno — open the seeded note explicitly (avoid stale autosaved siblings).
@@ -87,6 +83,7 @@ final class IPadScreenshotTests: XCTestCase {
             XCTAssertGreaterThan(list.testing_filteredRowCount, 0, "Caderno list must show cached note")
             split.showNote(NoteDetailViewController(noteId: titled.id, initial: titled), animated: false)
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            PadChrome.ensureSecondaryContentClearsPrimary(on: split)
             tabs.view.layoutIfNeeded()
 
             let detail = try XCTUnwrap(
@@ -96,7 +93,9 @@ final class IPadScreenshotTests: XCTestCase {
             )
             detail.ensureEditorContentVisible()
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            PadChrome.ensureSecondaryContentClearsPrimary(on: split)
             tabs.view.layoutIfNeeded()
+            detail.view.layoutIfNeeded()
 
             let editorText = detail.testing_editor.testing_plainText
             XCTAssertTrue(
@@ -137,24 +136,20 @@ final class IPadScreenshotTests: XCTestCase {
             XCTAssertEqual(list.testing_highlightedNoteId, titled.id, "Open note row must stay highlighted")
             XCTAssertTrue(list.testing_hasSelectedRow, "UITableView selection must survive reload")
 
-            // Tile chrome (frame geometry is asserted in XCUITest against live a11y frames).
+            // Real frame tile: editor clears the Caderno list container.
             XCTAssertEqual(split.preferredDisplayMode, .oneBesideSecondary)
             if #available(iOS 16.0, *) {
                 XCTAssertEqual(split.preferredSplitBehavior, .tile)
             }
+            assertEditorClearsList(list: list, detail: detail, context: "\(orientation) caderno-note")
 
             list.testing_scrollToTopForLargeTitle()
             tabs.view.layoutIfNeeded()
             assertCadernoLargeTitleVisible(on: list, context: "\(orientation) caderno-note")
             let cadernoShot = render(tabs.view, size: size, priming: detail)
             write(cadernoShot, name: "ipad-\(orientation)-caderno-note")
-            // Top-tab-bar shell (unit host) — same shot also fills the sidebar-menu slot
-            // so the artifact set stays complete without enabling tabSidebar here.
+            // Top tab bar (sidebar collapsed) — titles must contrast on cream.
             write(cadernoShot, name: "ipad-\(orientation)-top-tabbar")
-            write(cadernoShot, name: "ipad-\(orientation)-sidebar-menu")
-            if !isLandscape {
-                write(cadernoShot, name: "ipad-\(orientation)-sidebar-overlay")
-            }
 
             // Edit mode with Katecheo format toolbar (docked hardware-keyboard path).
             if isLandscape {
@@ -171,10 +166,42 @@ final class IPadScreenshotTests: XCTestCase {
                 )
             }
 
-            // Profile + Tools panels — separate host window (no modal over the tab shell).
+            // Landscape: expanded main-menu tabSidebar (Apple default). Portrait: overlay
+            // with opaque list over a fully laid-out editor.
+            if #available(iOS 18.0, *) {
+                tabs.applyTabSidebarForScreenshotsIfNeeded(sidebarHidden: !isLandscape)
+                PadChrome.ensureSecondaryContentClearsPrimary(on: split)
+                tabs.view.layoutIfNeeded()
+                list.testing_scrollToTopForLargeTitle()
+                detail.ensureEditorContentVisible()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+                tabs.view.layoutIfNeeded()
+                let sidebarShot = render(tabs.view, size: size, priming: detail)
+                write(sidebarShot, name: "ipad-\(orientation)-sidebar-menu")
+                if !isLandscape {
+                    // Opaque overlay shot — list covers leading edge; editor stays full layout.
+                    write(sidebarShot, name: "ipad-\(orientation)-sidebar-overlay")
+                }
+                // Restore top-tab shell for Grupos / sheet captures (avoids lingering sidebar).
+                tabs.sidebar.isHidden = true
+                tabs.view.layoutIfNeeded()
+            } else {
+                write(cadernoShot, name: "ipad-\(orientation)-sidebar-menu")
+                if !isLandscape {
+                    write(cadernoShot, name: "ipad-\(orientation)-sidebar-overlay")
+                }
+            }
+
+            // Profile + Tools — real form sheets over the dimmed Caderno host (app appearance).
             if isLandscape {
-                write(captureUtilitySheet(kind: .tools, size: size), name: "ipad-\(orientation)-tools-panel")
-                write(captureUtilitySheet(kind: .profile, size: size), name: "ipad-\(orientation)-profile-panel")
+                write(
+                    captureUtilitySheetOverHost(kind: .tools, host: tabs, size: size),
+                    name: "ipad-\(orientation)-tools-panel"
+                )
+                write(
+                    captureUtilitySheetOverHost(kind: .profile, host: tabs, size: size),
+                    name: "ipad-\(orientation)-profile-panel"
+                )
             }
 
             // 2a) Grupos list (empty detail)
@@ -204,7 +231,9 @@ final class IPadScreenshotTests: XCTestCase {
             )
             groupDetail.ensureEditorContentVisible()
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            PadChrome.ensureSecondaryContentClearsPrimary(on: groupsSplit)
             tabs.view.layoutIfNeeded()
+            groupDetail.view.layoutIfNeeded()
 
             let groupEditorText = groupDetail.testing_editor.testing_plainText
             XCTAssertTrue(
@@ -214,6 +243,7 @@ final class IPadScreenshotTests: XCTestCase {
             XCTAssertGreaterThan(groupDetail.testing_editor.testing_glyphCount, 10)
             XCTAssertNil(groupDetail.navigationItem.leftBarButtonItem, "No ghost displayMode button")
             XCTAssertEqual(groupList.testing_highlightedNoteId, groupNote.id)
+            assertEditorClearsList(list: groupList, detail: groupDetail, context: "\(orientation) grupos-group-notes")
 
             let groupShot = render(tabs.view, size: size, priming: groupDetail)
             write(groupShot, name: "ipad-\(orientation)-grupos-group-notes")
@@ -288,52 +318,78 @@ final class IPadScreenshotTests: XCTestCase {
 
     private enum UtilitySheetKind { case tools, profile }
 
-    /// Build a Tools/Profile form-sheet stack off the tabSidebar host (avoids XCTest hang).
-    /// Uses a throwaway window so the Caderno host window stays intact.
-    private func captureUtilitySheet(kind: UtilitySheetKind, size: CGSize) -> UIImage {
-        let root: UIViewController
-        let accessibilityId: String
+    /// Present Tools/Profile as a real form sheet over the Caderno host and snapshot
+    /// the full window (dimmed app + panel) in the app's appearance — never a blank
+    /// isolated sheet window / forced light.
+    private func captureUtilitySheetOverHost(
+        kind: UtilitySheetKind,
+        host: NativeRootTabBarController,
+        size: CGSize
+    ) -> UIImage {
+        if host.presentedViewController != nil {
+            host.dismiss(animated: false)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
         switch kind {
         case .tools:
-            root = VersesHomeViewController()
-            accessibilityId = "pad.sheet.tools"
+            host.presentToolsSheet(animated: false)
         case .profile:
-            root = ProfileViewController()
-            accessibilityId = "pad.sheet.profile"
+            host.presentProfileSheet(animated: false)
         }
-        let nav = UINavigationController(rootViewController: root)
-        KCChrome.style(navigationController: nav)
-        nav.navigationBar.prefersLargeTitles = true
-        nav.view.accessibilityIdentifier = accessibilityId
-        nav.modalPresentationStyle = .formSheet
-        nav.preferredContentSize = PadChrome.utilitySheetSize
-        let done = UIBarButtonItem(title: String(localized: "Fechar"), style: .done, target: nil, action: nil)
-        done.accessibilityIdentifier = "pad.sheet.done"
-        root.navigationItem.leftBarButtonItem = done
-        root.loadViewIfNeeded()
-        root.viewWillAppear(false)
-        let sheetSize = CGSize(
-            width: min(size.width, PadChrome.utilitySheetSize.width),
-            height: min(size.height, PadChrome.utilitySheetSize.height)
-        )
-        // Do not touch `hostWindow` — keep the Caderno screenshot host alive.
-        let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            window = UIWindow(windowScene: scene)
-            window.frame = CGRect(origin: .zero, size: sheetSize)
+        let deadline = Date().addingTimeInterval(2.0)
+        while host.presentedViewController == nil, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        host.view.layoutIfNeeded()
+        host.presentedViewController?.view.layoutIfNeeded()
+        let window = hostWindow ?? host.view.window
+        let image: UIImage
+        if let window {
+            // drawHierarchy includes the presented form sheet + dimming; layer.render
+            // on the tab root alone misses the sheet (blank / black panel shots).
+            image = snapshotWindow(window, size: size)
         } else {
-            window = UIWindow(frame: CGRect(origin: .zero, size: sheetSize))
+            image = snapshot(host.view, size: size)
         }
-        window.rootViewController = nav
-        window.makeKeyAndVisible()
-        nav.view.layoutIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-        let image = snapshot(nav.view, size: sheetSize)
-        window.isHidden = true
-        window.rootViewController = nil
-        // Restore key status to the primary host if still around.
-        hostWindow?.makeKeyAndVisible()
+        host.dismiss(animated: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         return image
+    }
+
+    private func snapshotWindow(_ window: UIWindow, size: CGSize) -> UIImage {
+        window.bounds = CGRect(origin: .zero, size: size)
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { _ in
+            // afterScreenUpdates:false — true hangs the iPad XCTest host with tab chrome.
+            _ = window.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: false)
+        }
+    }
+
+    /// Honest tile geometry: note.editor window frame clears the Caderno list container.
+    private func assertEditorClearsList(
+        list: NotebookListViewController,
+        detail: NoteDetailViewController,
+        context: String
+    ) {
+        let listView = list.view!
+        listView.layoutIfNeeded()
+        let listFrame = listView.convert(listView.bounds, to: nil)
+        let textView = detail.testing_editor.testing_textView
+        textView.layoutIfNeeded()
+        let editorFrame = textView.convert(textView.bounds, to: nil)
+        XCTAssertFalse(listFrame.isEmpty, "\(context): list frame")
+        XCTAssertFalse(editorFrame.isEmpty, "\(context): editor frame")
+        XCTAssertGreaterThanOrEqual(
+            editorFrame.minX,
+            listFrame.maxX - 2,
+            "\(context): editor.minX (\(editorFrame.minX)) must be >= list.maxX (\(listFrame.maxX))"
+        )
     }
 
     /// Large title must be expanded on the Caderno list (collapses on scroll).
