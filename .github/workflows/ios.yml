@@ -174,20 +174,38 @@ jobs:
           echo "Pro Max dest: $DEST_MAX"
           for DEST in "$DEST_SE" "$DEST_MAX"; do
             echo "Running KatecheoUITests on $DEST"
-            xcodebuild \
-              -project ios/App/Katecheo.xcodeproj \
-              -scheme Katecheo \
-              -configuration Debug \
-              -sdk iphonesimulator \
-              -destination "$DEST" \
-              -derivedDataPath "${RUNNER_TEMP}/katecheo-ios" \
-              -parallel-testing-enabled NO \
-              -only-testing:KatecheoUITests/OnboardingGetStartedUITests \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              DEVELOPMENT_TEAM="" \
-              test
+            # One retry: post-KatecheoTests simulator launch can time out once
+            # ("Timed out while launching application via Xcode") and would otherwise
+            # skip iPhone notebook-back + iPad chrome UITests.
+            set +e
+            ATTEMPT=1
+            while [ "$ATTEMPT" -le 2 ]; do
+              xcodebuild \
+                -project ios/App/Katecheo.xcodeproj \
+                -scheme Katecheo \
+                -configuration Debug \
+                -sdk iphonesimulator \
+                -destination "$DEST" \
+                -derivedDataPath "${RUNNER_TEMP}/katecheo-ios" \
+                -parallel-testing-enabled NO \
+                -only-testing:KatecheoUITests/OnboardingGetStartedUITests \
+                CODE_SIGNING_ALLOWED=NO \
+                CODE_SIGNING_REQUIRED=NO \
+                CODE_SIGN_IDENTITY="" \
+                DEVELOPMENT_TEAM="" \
+                test
+              STATUS=$?
+              if [ "$STATUS" -eq 0 ]; then
+                break
+              fi
+              echo "::warning::OnboardingGetStartedUITests failed on $DEST (attempt $ATTEMPT) — retrying once"
+              ATTEMPT=$((ATTEMPT + 1))
+              sleep 3
+            done
+            set -e
+            if [ "$STATUS" -ne 0 ]; then
+              exit "$STATUS"
+            fi
           done
       - name: UI tests iPhone notebook back
         run: |

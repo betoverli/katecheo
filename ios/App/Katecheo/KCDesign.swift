@@ -285,13 +285,46 @@ enum KCChrome {
     }
 
     /// Force image bar buttons onto the brand accent so iPad cream chrome never
-    /// leaves white glyphs on `screenBackground` / `canvas`. Custom views (bell,
-    /// sync) keep their own managed tints.
+    /// leaves white glyphs on `screenBackground` / `canvas`.
     static func applyBrandTint(to items: [UIBarButtonItem]?) {
         guard let items else { return }
         for item in items {
             item.tintColor = KCDesign.accent
         }
+    }
+
+    /// SF Symbol painted with brand accent as `.alwaysOriginal` so iPadOS liquid-glass
+    /// nav chrome cannot bleach it to white-on-cream.
+    static func brandBarImage(
+        _ systemName: String,
+        pointSize: CGFloat = 17,
+        weight: UIImage.SymbolWeight = .medium,
+        traits: UITraitCollection = .current
+    ) -> UIImage? {
+        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+        let color = KCDesign.accent.resolvedColor(with: traits)
+        return UIImage(systemName: systemName, withConfiguration: config)?
+            .withTintColor(color, renderingMode: .alwaysOriginal)
+    }
+
+    /// Bar button whose glyph stays brand-brown in light and dark (custom UIButton host).
+    static func makeBrandBarButton(
+        systemName: String,
+        target: Any?,
+        action: Selector,
+        accessibilityLabel: String,
+        pointSize: CGFloat = 17
+    ) -> UIBarButtonItem {
+        let button = UIButton(type: .system)
+        button.setImage(brandBarImage(systemName, pointSize: pointSize), for: .normal)
+        button.tintColor = KCDesign.accent
+        button.addTarget(target, action: action, for: .touchUpInside)
+        button.accessibilityLabel = accessibilityLabel
+        button.frame = CGRect(x: 0, y: 0, width: 36, height: 36)
+        let item = UIBarButtonItem(customView: button)
+        item.tintColor = KCDesign.accent
+        item.accessibilityLabel = accessibilityLabel
+        return item
     }
 
     /// Note-editor paper (warm canvas) — not tab chrome.

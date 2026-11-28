@@ -87,11 +87,15 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         applySyncState(.idle)
 
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), style: .plain, target: self, action: #selector(openMore)),
+            KCChrome.makeBrandBarButton(
+                systemName: "ellipsis.circle",
+                target: self,
+                action: #selector(openMore),
+                accessibilityLabel: String(localized: "Mais opções da nota")
+            ),
             UIBarButtonItem(customView: syncButton),
         ]
         KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
-        navigationItem.rightBarButtonItems?.first?.accessibilityLabel = String(localized: "Mais opções da nota")
 
         // Whole-note speaker lives in the editor tags strip (scrolls with content) — no pinned top chrome.
         editor.delegate = self
@@ -452,7 +456,10 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             label = String(localized: "Salvo neste aparelho")
         }
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        syncButton.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+        // `.alwaysOriginal` — liquid-glass nav chrome bleaches template glyphs to white.
+        let image = UIImage(systemName: symbol, withConfiguration: config)?
+            .withTintColor(color.resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal)
+        syncButton.setImage(image, for: .normal)
         syncButton.tintColor = color
         syncButton.accessibilityLabel = label
         syncButton.accessibilityValue = label

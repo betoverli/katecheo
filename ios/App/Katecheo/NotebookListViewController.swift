@@ -110,7 +110,12 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         }
 
         var trailing: [UIBarButtonItem] = [
-            UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), style: .plain, target: self, action: #selector(moreMenu)),
+            KCChrome.makeBrandBarButton(
+                systemName: "ellipsis.circle",
+                target: self,
+                action: #selector(moreMenu),
+                accessibilityLabel: String(localized: "Mais opções")
+            ),
         ]
         // Bell only on the personal Caderno tab — never on a group's notes list.
         if group == nil {
@@ -120,15 +125,18 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
             trailing.insert(UIBarButtonItem(customView: bell), at: 0)
         }
         if group == nil || group?.canPost == true {
-            trailing.insert(UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(composeNote)), at: 0)
+            trailing.insert(
+                KCChrome.makeBrandBarButton(
+                    systemName: "plus",
+                    target: self,
+                    action: #selector(composeNote),
+                    accessibilityLabel: String(localized: "Nova nota")
+                ),
+                at: 0
+            )
         }
         navigationItem.rightBarButtonItems = trailing
         KCChrome.applyBrandTint(to: trailing)
-        // Accessibility: first trailing is usually compose; ellipsis keeps its own label.
-        if group == nil || group?.canPost == true {
-            trailing.first?.accessibilityLabel = String(localized: "Nova nota")
-        }
-        trailing.first(where: { $0.action == #selector(moreMenu) })?.accessibilityLabel = String(localized: "Mais opções")
         view.accessibilityIdentifier = group == nil ? "caderno.list" : "caderno.group.list"
         refreshNotificationsBadge()
 

@@ -395,13 +395,26 @@ final class IPadScreenshotTests: XCTestCase {
             equals: expected,
             context: "\(context): navigationBar.tintColor"
         )
-        for item in items ?? [] where item.customView == nil {
+        // Brand glyph hosts (… / +) — skip sync custom view (state-dependent alpha).
+        let brandLabels: Set<String> = [
+            String(localized: "Mais opções"),
+            String(localized: "Mais opções da nota"),
+            String(localized: "Nova nota"),
+            String(localized: "Novo grupo"),
+        ]
+        var sawBrandButton = false
+        for item in items ?? [] {
+            guard let button = item.customView as? UIButton else { continue }
+            let label = button.accessibilityLabel ?? item.accessibilityLabel ?? ""
+            guard brandLabels.contains(label) else { continue }
+            sawBrandButton = true
             assertResolvedColor(
-                (item.tintColor ?? bar.tintColor ?? .clear).resolvedColor(with: traits),
+                (button.tintColor ?? .clear).resolvedColor(with: traits),
                 equals: expected,
-                context: "\(context): bar button item tint"
+                context: "\(context): \(label) tint"
             )
         }
+        XCTAssertTrue(sawBrandButton, "\(context): expected a brand …/+ bar button to assert")
     }
 
     private func assertResolvedColor(_ actual: UIColor, equals expected: UIColor, context: String) {
