@@ -288,19 +288,23 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
             configure?(home)
             return
         }
-        dismissUtilitySheetIfNeeded(animated: false)
-        let home = VersesHomeViewController()
-        let nav = UINavigationController(rootViewController: home)
-        KCChrome.style(navigationController: nav)
-        nav.navigationBar.prefersLargeTitles = true
-        _ = home.view
-        configure?(home)
-        PadChrome.presentUtilitySheet(
-            root: nav,
-            from: self,
-            animated: animated,
-            accessibilityId: "pad.sheet.tools"
-        )
+        // Wait for any in-flight dismiss — presenting over a half-dismissed sheet
+        // fails silently ("presentation is in progress") under XCTest / fast taps.
+        dismissUtilitySheetIfNeeded(animated: false) { [weak self] in
+            guard let self else { return }
+            let home = VersesHomeViewController()
+            let nav = UINavigationController(rootViewController: home)
+            KCChrome.style(navigationController: nav)
+            nav.navigationBar.prefersLargeTitles = true
+            _ = home.view
+            configure?(home)
+            PadChrome.presentUtilitySheet(
+                root: nav,
+                from: self,
+                animated: animated,
+                accessibilityId: "pad.sheet.tools"
+            )
+        }
     }
 
     @MainActor
@@ -323,18 +327,20 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
             configure?(home, existing)
             return
         }
-        dismissUtilitySheetIfNeeded(animated: false)
-        let home = ProfileViewController()
-        let nav = UINavigationController(rootViewController: home)
-        KCChrome.style(navigationController: nav)
-        nav.navigationBar.prefersLargeTitles = true
-        configure?(home, nav)
-        PadChrome.presentUtilitySheet(
-            root: nav,
-            from: self,
-            animated: animated,
-            accessibilityId: "pad.sheet.profile"
-        )
+        dismissUtilitySheetIfNeeded(animated: false) { [weak self] in
+            guard let self else { return }
+            let home = ProfileViewController()
+            let nav = UINavigationController(rootViewController: home)
+            KCChrome.style(navigationController: nav)
+            nav.navigationBar.prefersLargeTitles = true
+            configure?(home, nav)
+            PadChrome.presentUtilitySheet(
+                root: nav,
+                from: self,
+                animated: animated,
+                accessibilityId: "pad.sheet.profile"
+            )
+        }
     }
 
     private func presentedUtilityNav(id: String) -> UINavigationController? {
@@ -350,12 +356,14 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         return nil
     }
 
-    private func dismissUtilitySheetIfNeeded(animated: Bool) {
+    private func dismissUtilitySheetIfNeeded(animated: Bool, completion: (() -> Void)? = nil) {
         if let nav = presentedViewController as? UINavigationController,
            let id = nav.view.accessibilityIdentifier,
            id.hasPrefix("pad.sheet.")
         {
-            nav.dismiss(animated: animated)
+            nav.dismiss(animated: animated, completion: completion)
+        } else {
+            completion?()
         }
     }
 

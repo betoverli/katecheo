@@ -98,8 +98,9 @@ final class IPadNavigationTests: XCTestCase {
             "Secondary must not show the empty displayMode circle"
         )
 
-        // Tile contract: REAL window frames — UITextView vs primary column panel.
-        // Never use accessibilityFrame / primaryColumnWidth-derived geometry here.
+        // Tile contract: beside displayMode + text inset inside the secondary column.
+        // Do NOT trust `convert(_:to: nil)` for secondary children — UIKit often reports
+        // those frames at x=0 while already tiled beside (see PadChrome docs).
         split.view.setNeedsLayout()
         split.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
@@ -125,29 +126,32 @@ final class IPadNavigationTests: XCTestCase {
         detail.view.layoutIfNeeded()
         let textView = detail.testing_editor.testing_textView
         textView.layoutIfNeeded()
-        let textFrame = textView.convert(textView.bounds, to: nil)
+        let secondaryVC = try XCTUnwrap(split.viewController(for: .secondary))
+        let textInSecondary = textView.convert(textView.bounds, to: secondaryVC.view)
         let secondaryLeading = try XCTUnwrap(
             PadChrome.secondaryLeadingEdge(in: split),
             "Secondary leading edge must resolve"
         )
+        // Reconstruct window X from primary trailing edge + offset inside secondary.
+        let textMinX = secondaryLeading + textInSecondary.minX
         XCTAssertFalse(primaryFrame.isEmpty, "Primary panel frame must be non-empty")
-        XCTAssertFalse(textFrame.isEmpty, "UITextView frame must be non-empty")
+        XCTAssertFalse(textInSecondary.isEmpty, "UITextView frame must be non-empty")
         XCTAssertEqual(
-            split.viewController(for: .secondary)?.additionalSafeAreaInsets.left ?? -1,
+            secondaryVC.additionalSafeAreaInsets.left,
             0,
             accuracy: 0.5,
             "Must not invent a leading safe-area inset when columns already tile"
         )
         XCTAssertGreaterThanOrEqual(
-            textFrame.minX,
+            textMinX,
             primaryFrame.maxX - 2,
-            "UITextView must start to the right of the primary column (not under the sidebar); text.minX=\(textFrame.minX) primary.maxX=\(primaryFrame.maxX) displayMode=\(split.displayMode.rawValue)"
+            "UITextView must start to the right of the primary column (not under the sidebar); text.minX=\(textMinX) primary.maxX=\(primaryFrame.maxX) displayMode=\(split.displayMode.rawValue)"
         )
         // Leading-aligned Notes margins (~20pt inset) — within ~40pt of the detail column.
         XCTAssertLessThanOrEqual(
-            textFrame.minX,
-            secondaryLeading + 40,
-            "Editor text must sit within ~40pt of the detail column leading edge; text.minX=\(textFrame.minX) secondaryLeading=\(secondaryLeading)"
+            textInSecondary.minX,
+            40,
+            "Editor text must sit within ~40pt of the detail column leading edge; textInSecondary.minX=\(textInSecondary.minX)"
         )
     }
 
@@ -198,7 +202,15 @@ final class IPadNavigationTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
         tabs.presentToolsSheet(animated: false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        // presentToolsSheet may finish after an async dismiss completion.
+        let toolsPresented = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                (tabs.presentedViewController as? UINavigationController)?
+                    .view.accessibilityIdentifier == "pad.sheet.tools"
+            },
+            object: nil
+        )
+        wait(for: [toolsPresented], timeout: 2.0)
         XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Tools panel")
         let toolsNav = try XCTUnwrap(
             tabs.presentedViewController as? UINavigationController,
@@ -209,11 +221,20 @@ final class IPadNavigationTests: XCTestCase {
         XCTAssertTrue(toolsNav.viewControllers.first is VersesHomeViewController)
         XCTAssertNotNil(toolsNav.viewControllers.first?.navigationItem.leftBarButtonItem)
 
-        toolsNav.dismiss(animated: false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let toolsDismissed = expectation(description: "tools sheet dismissed")
+        toolsNav.dismiss(animated: false) { toolsDismissed.fulfill() }
+        wait(for: [toolsDismissed], timeout: 2.0)
+        XCTAssertNil(tabs.presentedViewController, "Tools sheet must be fully dismissed before Profile")
 
         tabs.presentProfileSheet(animated: false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        let profilePresented = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                (tabs.presentedViewController as? UINavigationController)?
+                    .view.accessibilityIdentifier == "pad.sheet.profile"
+            },
+            object: nil
+        )
+        wait(for: [profilePresented], timeout: 2.0)
         XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Profile panel")
         let profileNav = try XCTUnwrap(
             tabs.presentedViewController as? UINavigationController,
