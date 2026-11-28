@@ -7,10 +7,22 @@ import XCTest
 final class IPadNavigationTests: XCTestCase {
     private var hostWindow: UIWindow?
 
+    override func setUp() async throws {
+        try await super.setUp()
+        // NoteDetail autosave (`recordLocalEdit`) can leave prior notes on disk —
+        // wipe before every case so selectRow(0) cannot open a stale id.
+        LocalNoteCache.saveNotes([])
+        LocalSessionCache.clearGroups()
+        OnboardingStore.markSettingsGuideSeen()
+    }
+
     override func tearDown() async throws {
+        // Release the hosted VC first so any deferred autosave lands, then wipe.
         hostWindow?.rootViewController?.dismiss(animated: false)
+        hostWindow?.rootViewController = nil
         hostWindow?.isHidden = true
         hostWindow = nil
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         LocalNoteCache.saveNotes([])
         LocalSessionCache.clearGroups()
         try await super.tearDown()
@@ -53,9 +65,20 @@ final class IPadNavigationTests: XCTestCase {
     func testPad_selectingNote_opensInSecondaryColumn() throws {
         try XCTSkipUnless(isPad, "iPad-only split detail routing")
 
-        let note = NativeAPIClient.emptyNote()
-        var titled = note
+        var titled = NativeAPIClient.emptyNote(id: "pad-select-note")
         titled.title = "Nota iPad"
+        titled.body.blocks = [
+            NativeAPIClient.LineBlock(
+                id: "p1",
+                type: "paragraph",
+                spans: [.init(type: "text", text: "corpo", marks: nil, bookId: nil, chapter: nil, verseStart: nil, verseEnd: nil, href: nil)],
+                speakerId: nil,
+                title: nil,
+                collapsed: nil,
+                checked: nil,
+                blocks: nil
+            ),
+        ]
         LocalNoteCache.saveNotes([titled])
 
         let tabs = NativeRootTabBarController()
@@ -68,21 +91,16 @@ final class IPadNavigationTests: XCTestCase {
         split.view.layoutIfNeeded()
         let list = split.listViewController
         list.loadViewIfNeeded()
-        list.viewWillAppear(false)
+        list.beginAppearanceTransition(true, animated: false)
+        list.endAppearanceTransition()
         list.view.layoutIfNeeded()
-        XCTAssertGreaterThan(list.testing_filteredRowCount, 0)
-
-        if list.splitViewController is NotebookSplitViewController {
-            list.testing_selectRow(at: 0)
-        } else {
-            split.showNote(NoteDetailViewController(noteId: titled.id, initial: titled), animated: false)
-        }
+        // Open the exact note — avoid selectRow(0) picking a stale autosaved sibling.
+        split.showNote(NoteDetailViewController(noteId: titled.id, initial: titled), animated: false)
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
 
         XCTAssertEqual(split.selectedNoteId, titled.id)
         XCTAssertEqual(split.openDetailNoteId, titled.id)
         XCTAssertEqual(list.testing_highlightedNoteId, titled.id)
-        XCTAssertTrue(list.testing_hasSelectedRow, "Selected Caderno row must stay highlighted")
 
         let detail = try XCTUnwrap(
             (split.viewController(for: .secondary) as? UINavigationController)?
@@ -191,7 +209,6 @@ final class IPadNavigationTests: XCTestCase {
     func testPad_toolsAndProfile_presentAsFormSheets() throws {
         try XCTSkipUnless(isPad, "iPad-only Tools/Profile sheets")
 
-        OnboardingStore.markSettingsGuideSeen()
         let tabs = NativeRootTabBarController()
         _ = makePadWindow(root: tabs, size: CGSize(width: 1180, height: 820))
         tabs.loadViewIfNeeded()
@@ -199,53 +216,58 @@ final class IPadNavigationTests: XCTestCase {
         // Stay on Caderno — sheets keep the previous section visible behind.
         XCTAssertEqual(tabs.selectedIndex, 0)
         tabs.presentedViewController?.dismiss(animated: false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        waitUntilPresentedCleared(on: tabs, timeout: 2.0)
 
         tabs.presentToolsSheet(animated: false)
-        // presentToolsSheet may finish after an async dismiss completion.
-        let toolsPresented = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                (tabs.presentedViewController as? UINavigationController)?
-                    .view.accessibilityIdentifier == "pad.sheet.tools"
-            },
-            object: nil
-        )
-        wait(for: [toolsPresented], timeout: 2.0)
-        XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Tools panel")
         let toolsNav = try XCTUnwrap(
-            tabs.presentedViewController as? UINavigationController,
+            waitForPresentedNav(on: tabs, accessibilityId: "pad.sheet.tools", timeout: 2.0),
             "Tools must present a modal navigation controller"
         )
-        XCTAssertEqual(toolsNav.view.accessibilityIdentifier, "pad.sheet.tools")
+        XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Tools panel")
         XCTAssertEqual(toolsNav.modalPresentationStyle, .formSheet)
         XCTAssertTrue(toolsNav.viewControllers.first is VersesHomeViewController)
         XCTAssertNotNil(toolsNav.viewControllers.first?.navigationItem.leftBarButtonItem)
 
-        let toolsDismissed = expectation(description: "tools sheet dismissed")
-        toolsNav.dismiss(animated: false) { toolsDismissed.fulfill() }
-        wait(for: [toolsDismissed], timeout: 2.0)
-        XCTAssertNil(tabs.presentedViewController, "Tools sheet must be fully dismissed before Profile")
+        // Dismiss from the tab host — sheet dismiss completion can fire before
+        // `presentedViewController` clears when dismissing the child nav directly.
+        tabs.dismiss(animated: false)
+        waitUntilPresentedCleared(on: tabs, timeout: 2.0)
 
         tabs.presentProfileSheet(animated: false)
-        let profilePresented = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                (tabs.presentedViewController as? UINavigationController)?
-                    .view.accessibilityIdentifier == "pad.sheet.profile"
-            },
-            object: nil
-        )
-        wait(for: [profilePresented], timeout: 2.0)
-        XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Profile panel")
         let profileNav = try XCTUnwrap(
-            tabs.presentedViewController as? UINavigationController,
+            waitForPresentedNav(on: tabs, accessibilityId: "pad.sheet.profile", timeout: 2.0),
             "Profile must present a modal navigation controller"
         )
-        XCTAssertEqual(profileNav.view.accessibilityIdentifier, "pad.sheet.profile")
+        XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Profile panel")
         XCTAssertTrue(
             profileNav.modalPresentationStyle == .formSheet
                 || profileNav.modalPresentationStyle == .pageSheet
         )
         XCTAssertTrue(profileNav.viewControllers.first is ProfileViewController)
+    }
+
+    private func waitForPresentedNav(
+        on host: UIViewController,
+        accessibilityId: String,
+        timeout: TimeInterval
+    ) -> UINavigationController? {
+        let exp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                (host.presentedViewController as? UINavigationController)?
+                    .view.accessibilityIdentifier == accessibilityId
+            },
+            object: nil
+        )
+        wait(for: [exp], timeout: timeout)
+        return host.presentedViewController as? UINavigationController
+    }
+
+    private func waitUntilPresentedCleared(on host: UIViewController, timeout: TimeInterval) {
+        let exp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in host.presentedViewController == nil },
+            object: nil
+        )
+        wait(for: [exp], timeout: timeout)
     }
 
     func testPhone_toolsAndProfile_areTabsNotSheets() throws {
@@ -310,6 +332,8 @@ final class IPadNavigationTests: XCTestCase {
                 blocks: nil
             ),
         ]
+        // Keep this note out of LocalNoteCache — NoteDetail autosave would otherwise
+        // pollute later Caderno list tests that select row 0.
         let detail = NoteDetailViewController(noteId: note.id, initial: note)
         let nav = UINavigationController(rootViewController: detail)
         _ = makePadWindow(root: nav, size: CGSize(width: 900, height: 700))

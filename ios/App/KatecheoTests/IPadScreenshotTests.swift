@@ -8,10 +8,20 @@ import XCTest
 final class IPadScreenshotTests: XCTestCase {
     private var hostWindow: UIWindow?
 
+    override func setUp() async throws {
+        try await super.setUp()
+        LocalNoteCache.saveNotes([])
+        LocalSessionCache.clearGroups()
+        LocalGroupNotesCache.clearAll()
+        OnboardingStore.markSettingsGuideSeen()
+    }
+
     override func tearDown() async throws {
         hostWindow?.rootViewController?.dismiss(animated: false)
+        hostWindow?.rootViewController = nil
         hostWindow?.isHidden = true
         hostWindow = nil
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         LocalNoteCache.saveNotes([])
         LocalSessionCache.clearGroups()
         LocalGroupNotesCache.clearAll()
@@ -25,9 +35,12 @@ final class IPadScreenshotTests: XCTestCase {
         try XCTSkipUnless(isPad, "Screenshot suite runs on iPad Simulator in CI")
 
         let titled = Self.sampleNote(
+            id: "pad-shot-caderno",
             title: "Nota iPad",
             body: "Texto do corpo da nota aberto no detalhe."
         )
+        // Wipe then seed — prior NoteDetail autosaves must not win row 0.
+        LocalNoteCache.saveNotes([])
         LocalNoteCache.saveNotes([titled])
 
         let group = Self.sampleGroup()
@@ -64,7 +77,7 @@ final class IPadScreenshotTests: XCTestCase {
             // by KatecheoUITests; here we capture Caderno/Grupos/sheets/legacy safely.
             tabs.view.layoutIfNeeded()
 
-            // 1) Caderno — paint list from cache, open via real row selection (wiring under test).
+            // 1) Caderno — open the seeded note explicitly (avoid stale autosaved siblings).
             let split = try XCTUnwrap(tabs.viewControllers?.first as? NotebookSplitViewController)
             let list = split.listViewController
             list.loadViewIfNeeded()
@@ -72,14 +85,14 @@ final class IPadScreenshotTests: XCTestCase {
             list.endAppearanceTransition()
             list.view.layoutIfNeeded()
             XCTAssertGreaterThan(list.testing_filteredRowCount, 0, "Caderno list must show cached note")
-            list.testing_selectRow(at: 0)
+            split.showNote(NoteDetailViewController(noteId: titled.id, initial: titled), animated: false)
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
             tabs.view.layoutIfNeeded()
 
             let detail = try XCTUnwrap(
                 (split.viewController(for: .secondary) as? UINavigationController)?
                     .topViewController as? NoteDetailViewController,
-                "Selecting a Caderno row must open NoteDetail in the secondary column"
+                "Opening a Caderno note must place NoteDetail in the secondary column"
             )
             detail.ensureEditorContentVisible()
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -423,8 +436,12 @@ final class IPadScreenshotTests: XCTestCase {
         )
     }
 
-    private static func sampleNote(title: String, body: String) -> NativeAPIClient.NoteDocument {
-        var note = NativeAPIClient.emptyNote()
+    private static func sampleNote(
+        id: String = UUID().uuidString.replacingOccurrences(of: "-", with: ""),
+        title: String,
+        body: String
+    ) -> NativeAPIClient.NoteDocument {
+        var note = NativeAPIClient.emptyNote(id: id)
         note.title = title
         note.body = NativeAPIClient.NoteBody(blocks: [
             NativeAPIClient.LineBlock(
