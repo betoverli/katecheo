@@ -47,15 +47,13 @@
     UIButtonConfiguration *configuration = nil;
 #if defined(__IPHONE_26_0)
     if (@available(iOS 26.0, *)) {
+        // Prominent glass uses the window tint; glyphs come from the glass system
+        // (do not force white / solid brown fills).
         configuration = [UIButtonConfiguration prominentGlassButtonConfiguration];
-        configuration.baseForegroundColor = UIColor.whiteColor;
     }
 #endif
     if (configuration == nil) {
-        configuration = [UIButtonConfiguration filledButtonConfiguration];
-        // Warm notebook accent (matches KCDesign.accent light).
-        configuration.baseBackgroundColor = [UIColor colorWithRed:(176.0 / 255.0) green:(122.0 / 255.0) blue:(69.0 / 255.0) alpha:1];
-        configuration.baseForegroundColor = UIColor.whiteColor;
+        configuration = [UIButtonConfiguration borderedProminentButtonConfiguration];
         configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     }
     configuration.image = plus;
@@ -80,7 +78,16 @@
         configuration.background.strokeWidth = 1.0 / UIScreen.mainScreen.scale;
     }
     configuration.image = image;
+#if defined(__IPHONE_26_0)
+    if (@available(iOS 26.0, *)) {
+        // Glass supplies glyph color — ignore forced brand/white tints.
+        (void)tint;
+    } else {
+        configuration.baseForegroundColor = tint;
+    }
+#else
     configuration.baseForegroundColor = tint;
+#endif
     configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     configuration.contentInsets = NSDirectionalEdgeInsetsMake(8, 8, 8, 8);
     button.configuration = configuration;

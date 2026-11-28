@@ -200,14 +200,14 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         view.isOpaque = true
     }
 
-    /// Per-item title colors — iPadOS top-tab / liquid glass can ignore appearance proxies.
+    /// Per-item title colors — system labels so cream / glass chrome stays readable.
     private func applyTabItemTitleColors() {
         let normal: [NSAttributedString.Key: Any] = [
             .foregroundColor: UIColor.secondaryLabel,
             .font: KCDesign.caption(),
         ]
         let selected: [NSAttributedString.Key: Any] = [
-            .foregroundColor: KCDesign.accent,
+            .foregroundColor: UIColor.label,
             .font: KCDesign.caption(),
         ]
         for item in viewControllers?.compactMap(\.tabBarItem) ?? [] {
@@ -217,33 +217,28 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         }
     }
 
-    /// Cream `screenBackground` + iPadOS top-tab chrome can leave title glyphs white
-    /// (invisible). Re-apply the full opaque appearance with brand/secondary labels.
+    /// Top-tab / tabSidebar titles must use system label colors (never white-on-cream).
     private func applyTabBarTitleContrast() {
         let appearance = UITabBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = KCDesign.screenBackground
-        appearance.shadowColor = .clear
+        appearance.configureWithDefaultBackground()
         let item = UITabBarItemAppearance()
         item.normal.iconColor = .secondaryLabel
         item.normal.titleTextAttributes = [
             .foregroundColor: UIColor.secondaryLabel,
             .font: KCDesign.caption(),
         ]
-        item.selected.iconColor = KCDesign.accent
+        item.selected.iconColor = .label
         item.selected.titleTextAttributes = [
-            .foregroundColor: KCDesign.accent,
+            .foregroundColor: UIColor.label,
             .font: KCDesign.caption(),
         ]
         appearance.stackedLayoutAppearance = item
         appearance.inlineLayoutAppearance = item
         appearance.compactInlineLayoutAppearance = item
 
-        tabBar.tintColor = KCDesign.accent
+        tabBar.tintColor = .label
         tabBar.unselectedItemTintColor = .secondaryLabel
-        tabBar.isTranslucent = false
-        tabBar.barTintColor = KCDesign.screenBackground
-        tabBar.backgroundColor = KCDesign.screenBackground
+        tabBar.isTranslucent = true
         tabBar.standardAppearance = appearance
         if #available(iOS 15.0, *) {
             tabBar.scrollEdgeAppearance = appearance

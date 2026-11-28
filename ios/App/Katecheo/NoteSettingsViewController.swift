@@ -30,7 +30,7 @@ final class NoteSettingsViewController: UIViewController, UITableViewDelegate, U
         }
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: String(localized: "Cancelar"), style: .plain, target: self, action: #selector(cancel))
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localized: "Pronto"), style: .done, target: self, action: #selector(done))
-        navigationItem.rightBarButtonItem?.tintColor = KCDesign.accent
+        navigationItem.rightBarButtonItem?.tintColor = .label
 
         titleField.placeholder = String(localized: "Título")
         titleField.text = note.title

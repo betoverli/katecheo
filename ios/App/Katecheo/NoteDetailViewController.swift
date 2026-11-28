@@ -81,13 +81,13 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         syncButton.addTarget(self, action: #selector(syncIconTapped), for: .touchUpInside)
         syncButton.accessibilityLabel = String(localized: "Status da sincronização")
         NSLayoutConstraint.activate([
-            syncButton.widthAnchor.constraint(equalToConstant: 28),
-            syncButton.heightAnchor.constraint(equalToConstant: 28),
+            syncButton.widthAnchor.constraint(equalToConstant: 36),
+            syncButton.heightAnchor.constraint(equalToConstant: 36),
         ])
         applySyncState(.idle)
 
         navigationItem.rightBarButtonItems = [
-            KCChrome.makeBrandBarButton(
+            KCChrome.makeSystemBarButton(
                 systemName: "ellipsis.circle",
                 target: self,
                 action: #selector(openMore),
@@ -95,7 +95,6 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             ),
             UIBarButtonItem(customView: syncButton),
         ]
-        KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
 
         // Whole-note speaker lives in the editor tags strip (scrolls with content) — no pinned top chrome.
         editor.delegate = self
@@ -379,8 +378,6 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         if let nav = navigationController {
             KCChrome.applyNavigationBarAppearance(to: nav.navigationBar, background: KCDesign.canvas)
             nav.view.backgroundColor = KCDesign.canvas
-            KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
-            KCChrome.applyBrandTint(to: navigationItem.leftBarButtonItems)
         }
     }
 
@@ -444,7 +441,7 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         switch state {
         case .idle, .synced:
             symbol = "checkmark.icloud"
-            color = KCDesign.accent.withAlphaComponent(state == .idle ? 0.35 : 0.85)
+            color = state == .idle ? .tertiaryLabel : .secondaryLabel
             label = String(localized: "Nota sincronizada")
         case .saving:
             symbol = "arrow.triangle.2.circlepath.icloud"
@@ -452,15 +449,12 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             label = String(localized: "Salvando…")
         case .pendingLocal:
             symbol = "icloud.and.arrow.up"
-            color = KCDesign.accent
+            color = .label
             label = String(localized: "Salvo neste aparelho")
         }
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        // `.alwaysOriginal` — liquid-glass nav chrome bleaches template glyphs to white.
-        let image = UIImage(systemName: symbol, withConfiguration: config)?
-            .withTintColor(color.resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal)
-        syncButton.setImage(image, for: .normal)
-        syncButton.tintColor = color
+        let image = UIImage(systemName: symbol, withConfiguration: config) ?? UIImage()
+        KCGlassMaterial.applyCircularChromeStyle(to: syncButton, image: image, tint: color)
         syncButton.accessibilityLabel = label
         syncButton.accessibilityValue = label
     }

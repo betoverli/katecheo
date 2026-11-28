@@ -45,20 +45,15 @@ final class GroupInviteDetailViewController: UIViewController {
         bodyLabel.textAlignment = .center
 
         acceptButton.translatesAutoresizingMaskIntoConstraints = false
-        var acceptConfig = UIButton.Configuration.filled()
-        acceptConfig.cornerStyle = .large
-        acceptConfig.baseBackgroundColor = KCDesign.accent
-        acceptConfig.baseForegroundColor = .white
-        acceptConfig.title = String(localized: "Aceitar convite")
-        acceptButton.configuration = acceptConfig
+        KCButtonStyle.applyPrimary(to: acceptButton, title: String(localized: "Aceitar convite"))
         acceptButton.addTarget(self, action: #selector(acceptTapped), for: .touchUpInside)
 
         declineButton.translatesAutoresizingMaskIntoConstraints = false
-        var declineConfig = UIButton.Configuration.plain()
-        declineConfig.cornerStyle = .large
-        declineConfig.baseForegroundColor = .systemRed
-        declineConfig.title = String(localized: "Recusar")
-        declineButton.configuration = declineConfig
+        KCButtonStyle.applySecondary(to: declineButton, title: String(localized: "Recusar"))
+        if var declineConfig = declineButton.configuration {
+            declineConfig.baseForegroundColor = .systemRed
+            declineButton.configuration = declineConfig
+        }
         declineButton.addTarget(self, action: #selector(declineTapped), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [titleLabel, bodyLabel, acceptButton, declineButton])

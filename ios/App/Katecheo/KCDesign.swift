@@ -179,17 +179,16 @@ enum KCDesign {
 // MARK: - Chrome (nav + tab)
 
 enum KCChrome {
-    /// Apply brand tint + nav/tab appearances once at launch.
+    /// Apply nav/tab appearances once at launch — system label colors for glass chrome.
     static func applyAppWide() {
         precondition(Thread.isMainThread)
         let accent = KCDesign.accent
+        // Content tint (links, switches) stays brand; bar glyphs use `.label` below.
         UIView.appearance().tintColor = accent
 
-        // Opaque + identical in every state so the large-title band never flashes a
-        // lighter surface than the list (Profile-matched screenBackground).
         let nav = makeNavigationBarAppearance()
         let navProxy = UINavigationBar.appearance()
-        navProxy.tintColor = accent
+        navProxy.tintColor = .label
         navProxy.standardAppearance = nav
         navProxy.compactAppearance = nav
         navProxy.scrollEdgeAppearance = nav
@@ -198,18 +197,16 @@ enum KCChrome {
         }
 
         let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundColor = KCDesign.screenBackground
-        tab.shadowColor = .clear
+        tab.configureWithDefaultBackground()
         let tabItem = UITabBarItemAppearance()
         tabItem.normal.iconColor = .secondaryLabel
         tabItem.normal.titleTextAttributes = [
             .foregroundColor: UIColor.secondaryLabel,
             .font: KCDesign.caption(),
         ]
-        tabItem.selected.iconColor = accent
+        tabItem.selected.iconColor = .label
         tabItem.selected.titleTextAttributes = [
-            .foregroundColor: accent,
+            .foregroundColor: UIColor.label,
             .font: KCDesign.caption(),
         ]
         tab.stackedLayoutAppearance = tabItem
@@ -217,7 +214,7 @@ enum KCChrome {
         tab.compactInlineLayoutAppearance = tabItem
 
         let tabProxy = UITabBar.appearance()
-        tabProxy.tintColor = accent
+        tabProxy.tintColor = .label
         tabProxy.unselectedItemTintColor = .secondaryLabel
         tabProxy.standardAppearance = tab
         if #available(iOS 15.0, *) {
@@ -226,24 +223,24 @@ enum KCChrome {
 
         UIRefreshControl.appearance().tintColor = accent
         UISearchBar.appearance().tintColor = accent
-        UIBarButtonItem.appearance().tintColor = accent
+        UIBarButtonItem.appearance().tintColor = .label
     }
 
     static func style(navigationController: UINavigationController) {
         navigationController.navigationBar.prefersLargeTitles = true
-        navigationController.navigationBar.tintColor = KCDesign.accent
+        navigationController.navigationBar.tintColor = .label
         applyNavigationBarAppearance(to: navigationController.navigationBar)
         navigationController.view.backgroundColor = KCDesign.screenBackground
     }
 
-    /// Shared nav appearance: opaque fill in every scroll state (no hairline / no flash).
+    /// Shared nav appearance — default (glass-capable) chrome with system label titles.
     static func makeNavigationBarAppearance(
         background: UIColor = KCDesign.screenBackground
     ) -> UINavigationBarAppearance {
         let nav = UINavigationBarAppearance()
-        nav.configureWithOpaqueBackground()
-        nav.backgroundColor = background
-        nav.backgroundEffect = nil
+        nav.configureWithDefaultBackground()
+        // Soft brand wash under glass; do not force opaque solid fills.
+        nav.backgroundColor = background.withAlphaComponent(0.72)
         nav.titleTextAttributes = [
             .foregroundColor: UIColor.label,
             .font: KCDesign.preferred(.headline, weight: .semibold),
@@ -253,14 +250,11 @@ enum KCChrome {
             .font: KCDesign.preferred(.largeTitle, weight: .bold),
         ]
         nav.shadowColor = .clear
-        // Keep bar button titles on accent — never white-on-cream. SF Symbol icons
-        // follow `UINavigationBar.tintColor` / per-item `tintColor` (set in
-        // `applyNavigationBarAppearance` / `applyBrandTint`); `iconColor` is not
-        // available on every SDK we compile against.
+        // System label colors for glass bar items (no solid brown / no forced white).
         let button = UIBarButtonItemAppearance()
-        button.normal.titleTextAttributes = [.foregroundColor: KCDesign.accent]
-        button.highlighted.titleTextAttributes = [.foregroundColor: KCDesign.accent]
-        button.disabled.titleTextAttributes = [.foregroundColor: KCDesign.accent.withAlphaComponent(0.4)]
+        button.normal.titleTextAttributes = [.foregroundColor: UIColor.label]
+        button.highlighted.titleTextAttributes = [.foregroundColor: UIColor.label]
+        button.disabled.titleTextAttributes = [.foregroundColor: UIColor.tertiaryLabel]
         nav.buttonAppearance = button
         nav.doneButtonAppearance = button
         return nav
@@ -277,52 +271,24 @@ enum KCChrome {
         if #available(iOS 15.0, *) {
             bar.compactScrollEdgeAppearance = appearance
         }
-        bar.isTranslucent = false
-        bar.barTintColor = background
-        bar.backgroundColor = background
-        // Brand tint for SF Symbol bar buttons (… / + / cloud) in light + dark.
-        bar.tintColor = KCDesign.accent
+        // Let Liquid Glass paint bar chrome; keep a readable label tint for glyphs.
+        bar.isTranslucent = true
+        bar.tintColor = .label
     }
 
-    /// Force image bar buttons onto the brand accent so iPad cream chrome never
-    /// leaves white glyphs on `screenBackground` / `canvas`.
-    static func applyBrandTint(to items: [UIBarButtonItem]?) {
-        guard let items else { return }
-        for item in items {
-            item.tintColor = KCDesign.accent
-        }
-    }
-
-    /// SF Symbol painted with brand accent as `.alwaysOriginal` so iPadOS liquid-glass
-    /// nav chrome cannot bleach it to white-on-cream.
-    static func brandBarImage(
-        _ systemName: String,
-        pointSize: CGFloat = 17,
-        weight: UIImage.SymbolWeight = .medium,
-        traits: UITraitCollection = .current
-    ) -> UIImage? {
-        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-        let color = KCDesign.accent.resolvedColor(with: traits)
-        return UIImage(systemName: systemName, withConfiguration: config)?
-            .withTintColor(color, renderingMode: .alwaysOriginal)
-    }
-
-    /// Bar button whose glyph stays brand-brown in light and dark (custom UIButton host).
-    static func makeBrandBarButton(
+    /// Standard system bar button — template SF Symbol so glass supplies glyph color.
+    static func makeSystemBarButton(
         systemName: String,
         target: Any?,
         action: Selector,
-        accessibilityLabel: String,
-        pointSize: CGFloat = 17
+        accessibilityLabel: String
     ) -> UIBarButtonItem {
-        let button = UIButton(type: .system)
-        button.setImage(brandBarImage(systemName, pointSize: pointSize), for: .normal)
-        button.tintColor = KCDesign.accent
-        button.addTarget(target, action: action, for: .touchUpInside)
-        button.accessibilityLabel = accessibilityLabel
-        button.frame = CGRect(x: 0, y: 0, width: 36, height: 36)
-        let item = UIBarButtonItem(customView: button)
-        item.tintColor = KCDesign.accent
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: systemName),
+            style: .plain,
+            target: target,
+            action: action
+        )
         item.accessibilityLabel = accessibilityLabel
         return item
     }

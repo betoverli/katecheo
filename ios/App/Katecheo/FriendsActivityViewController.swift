@@ -433,21 +433,19 @@ final class FriendsActivityViewController: UITableViewController, UISearchResult
     /// Compact capsule trailing actions. Must bake an explicit frame — `accessoryView`
     /// ignores Auto Layout, which previously painted labels over the leading SF Symbol.
     private func pillButton(title: String, style: PillStyle, action: @escaping () -> Void) -> UIButton {
-        var config = UIButton.Configuration.filled()
+        var config: UIButton.Configuration
+        switch style {
+        case .accent:
+            config = KCButtonStyle.prominentConfiguration()
+        case .secondary:
+            config = KCButtonStyle.glassConfiguration()
+        case .destructive:
+            config = KCButtonStyle.glassConfiguration()
+            config.baseForegroundColor = KCDesign.danger
+        }
         config.cornerStyle = .capsule
         config.title = title
         config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
-        switch style {
-        case .accent:
-            config.baseBackgroundColor = KCDesign.accent
-            config.baseForegroundColor = .white
-        case .secondary:
-            config.baseBackgroundColor = KCDesign.accentSoft
-            config.baseForegroundColor = .label
-        case .destructive:
-            config.baseBackgroundColor = KCDesign.danger.withAlphaComponent(0.16)
-            config.baseForegroundColor = KCDesign.danger
-        }
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             let weight: UIFont.Weight = (style == .accent) ? .semibold : .medium

@@ -3833,12 +3833,11 @@ final class NoteEditorAccessoryBar: UIView {
     private func makeButton(symbol: String, action: Action, label: String) -> UIButton {
         let button = UIButton(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
-        var config = UIButton.Configuration.plain()
+        var config = KCButtonStyle.glassConfiguration()
         config.image = UIImage(systemName: symbol)
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+        config.cornerStyle = .capsule
         config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
-        // Accent tint doubles as the active / pressed highlight (same as before).
-        config.baseForegroundColor = KCDesign.accent
         button.configuration = config
         button.accessibilityLabel = label
         button.addAction(UIAction { [weak self] _ in

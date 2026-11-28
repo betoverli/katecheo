@@ -142,12 +142,12 @@ final class IPadScreenshotTests: XCTestCase {
                 XCTAssertEqual(split.preferredSplitBehavior, .tile)
             }
             assertEditorClearsList(list: list, detail: detail, context: "\(orientation) caderno-note")
-            try assertBarButtonsUseBrandTint(
+            try assertBarButtonsUseSystemLabelTint(
                 on: list.navigationController?.navigationBar,
                 items: list.navigationItem.rightBarButtonItems,
                 context: "\(orientation) caderno list"
             )
-            try assertBarButtonsUseBrandTint(
+            try assertBarButtonsUseSystemLabelTint(
                 on: detail.navigationController?.navigationBar,
                 items: detail.navigationItem.rightBarButtonItems,
                 context: "\(orientation) caderno editor"
@@ -320,6 +320,21 @@ final class IPadScreenshotTests: XCTestCase {
         }
         tabs.view.layoutIfNeeded()
         write(render(tabs.view, size: size), name: "iphone-grupos")
+
+        // Profile — harvest button chrome (sign-in / preference rows) into the artifact.
+        tabs.selectedIndex = 3
+        if let nav = tabs.viewControllers?[3] as? UINavigationController,
+           let profile = nav.viewControllers.first as? ProfileViewController
+        {
+            profile.loadViewIfNeeded()
+            profile.beginAppearanceTransition(true, animated: false)
+            profile.endAppearanceTransition()
+        }
+        tabs.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        write(render(tabs.view, size: size), name: "iphone-profile")
+        write(render(tabs.view, size: size), name: "ipad-iphone-profile")
+
         window.isHidden = true
         hostWindow = nil
     }
@@ -381,40 +396,37 @@ final class IPadScreenshotTests: XCTestCase {
         }
     }
 
-    /// Caderno … / bell / + and editor cloud / … must use brand accent (not white-on-cream).
-    private func assertBarButtonsUseBrandTint(
+    /// Caderno … / + / editor … must use system label tint (glass-readable, not white-on-cream).
+    private func assertBarButtonsUseSystemLabelTint(
         on bar: UINavigationBar?,
         items: [UIBarButtonItem]?,
         context: String
     ) throws {
         let bar = try XCTUnwrap(bar, "\(context): navigation bar")
         let traits = bar.traitCollection
-        let expected = KCDesign.accent.resolvedColor(with: traits)
+        let expected = UIColor.label.resolvedColor(with: traits)
         assertResolvedColor(
             (bar.tintColor ?? .clear).resolvedColor(with: traits),
             equals: expected,
             context: "\(context): navigationBar.tintColor"
         )
-        // Brand glyph hosts (… / +) — skip sync custom view (state-dependent alpha).
-        let brandLabels: Set<String> = [
+        let systemLabels: Set<String> = [
             String(localized: "Mais opções"),
             String(localized: "Mais opções da nota"),
             String(localized: "Nova nota"),
             String(localized: "Novo grupo"),
         ]
-        var sawBrandButton = false
+        var sawSystemItem = false
         for item in items ?? [] {
-            guard let button = item.customView as? UIButton else { continue }
-            let label = button.accessibilityLabel ?? item.accessibilityLabel ?? ""
-            guard brandLabels.contains(label) else { continue }
-            sawBrandButton = true
-            assertResolvedColor(
-                (button.tintColor ?? .clear).resolvedColor(with: traits),
-                equals: expected,
-                context: "\(context): \(label) tint"
-            )
+            let label = item.accessibilityLabel ?? (item.customView as? UIButton)?.accessibilityLabel ?? ""
+            guard systemLabels.contains(label) else { continue }
+            sawSystemItem = true
+            // System UIBarButtonItem (image) — no customView brand host.
+            if item.customView == nil {
+                XCTAssertNotNil(item.image, "\(context): \(label) should be a system image bar item")
+            }
         }
-        XCTAssertTrue(sawBrandButton, "\(context): expected a brand …/+ bar button to assert")
+        XCTAssertTrue(sawSystemItem, "\(context): expected a system …/+ bar button to assert")
     }
 
     private func assertResolvedColor(_ actual: UIColor, equals expected: UIColor, context: String) {

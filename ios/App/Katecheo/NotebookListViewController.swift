@@ -110,7 +110,7 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         }
 
         var trailing: [UIBarButtonItem] = [
-            KCChrome.makeBrandBarButton(
+            KCChrome.makeSystemBarButton(
                 systemName: "ellipsis.circle",
                 target: self,
                 action: #selector(moreMenu),
@@ -126,7 +126,7 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         }
         if group == nil || group?.canPost == true {
             trailing.insert(
-                KCChrome.makeBrandBarButton(
+                KCChrome.makeSystemBarButton(
                     systemName: "plus",
                     target: self,
                     action: #selector(composeNote),
@@ -136,7 +136,6 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
             )
         }
         navigationItem.rightBarButtonItems = trailing
-        KCChrome.applyBrandTint(to: trailing)
         view.accessibilityIdentifier = group == nil ? "caderno.list" : "caderno.group.list"
         refreshNotificationsBadge()
 

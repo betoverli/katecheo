@@ -381,9 +381,9 @@ final class KCNotificationsBellButton: UIControl {
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.contentMode = .scaleAspectFit
-        iconView.tintColor = KCDesign.accent
-        // Brand-painted original — liquid-glass nav chrome bleaches template bells white.
-        iconView.image = KCChrome.brandBarImage("bell", pointSize: 20)
+        iconView.tintColor = .label
+        let bellConfig = UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)
+        iconView.image = UIImage(systemName: "bell", withConfiguration: bellConfig)
         iconView.isUserInteractionEnabled = false
         addSubview(iconView)
 

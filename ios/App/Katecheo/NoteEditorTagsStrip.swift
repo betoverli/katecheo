@@ -257,10 +257,10 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
             addField.isHidden = true
         } else {
             let add = UIButton(type: .system)
-            var config = UIButton.Configuration.plain()
+            var config = KCButtonStyle.glassConfiguration()
             config.image = UIImage(systemName: "plus")
             config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-            config.baseForegroundColor = KCDesign.accent
+            config.cornerStyle = .capsule
             config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
             add.configuration = config
             add.accessibilityLabel = String(localized: "Adicionar tags")
@@ -277,24 +277,25 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
     }
 
     private func configureSpeakerChip() {
-        var config = UIButton.Configuration.plain()
+        let title: String
+        let imageName: String
         if let speakerName {
-            config.title = speakerName
-            config.image = UIImage(systemName: "person.fill")
+            title = speakerName
+            imageName = "person.fill"
             speakerChip.accessibilityLabel = "\(String(localized: "Speaker da nota")): \(speakerName)"
         } else {
-            config.title = String(localized: "Speaker")
-            config.image = UIImage(systemName: "person.badge.plus")
+            title = String(localized: "Speaker")
+            imageName = "person.badge.plus"
             speakerChip.accessibilityLabel = String(localized: "Speaker da nota")
         }
+        var config = KCButtonStyle.glassConfiguration()
+        config.title = title
+        config.image = UIImage(systemName: imageName)
         config.imagePlacement = .leading
         config.imagePadding = 5
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        config.baseForegroundColor = KCDesign.accent
-        // Match tag-chip vertical rhythm; accentSoft fill like KCSpeakerChipView.
+        config.cornerStyle = .capsule
         config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
-        config.background.backgroundColor = KCDesign.accentSoft
-        config.background.cornerRadius = 12
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var next = incoming
             next.font = KCDesign.preferred(.footnote, weight: .semibold)
@@ -305,16 +306,14 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
 
     private func makeChip(_ tag: String) -> UIView {
         let chip = UIButton(type: .system)
-        var config = UIButton.Configuration.plain()
+        var config = KCButtonStyle.glassConfiguration()
         config.title = "#\(tag)"
         config.image = UIImage(systemName: "xmark")
         config.imagePlacement = .trailing
         config.imagePadding = 6
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 9, weight: .bold)
-        config.baseForegroundColor = KCDesign.accent
+        config.cornerStyle = .capsule
         config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 8)
-        config.background.backgroundColor = KCDesign.accent.withAlphaComponent(0.12)
-        config.background.cornerRadius = 12
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var next = incoming
             next.font = KCDesign.preferred(.footnote, weight: .medium)

@@ -82,12 +82,8 @@ final class OnboardingViewController: UIViewController, UIScrollViewDelegate {
         // Bottom chrome must receive taps; don't let a sibling scroll view steal them.
         view.clipsToBounds = true
 
-        skipButton.setTitle(String(localized: "Pular"), for: .normal)
-        skipButton.titleLabel?.font = KCDesign.headline()
-        skipButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        skipButton.tintColor = KCDesign.accent
+        KCButtonStyle.applySecondary(to: skipButton, title: String(localized: "Pular"))
         skipButton.addTarget(self, action: #selector(finishTapped), for: .touchUpInside)
-        skipButton.accessibilityLabel = String(localized: "Pular")
         skipButton.accessibilityHint = String(localized: "Pula a introdução e continua")
         skipButton.accessibilityIdentifier = "onboarding.skip"
         skipButton.translatesAutoresizingMaskIntoConstraints = false
@@ -424,7 +420,7 @@ final class OnboardingViewController: UIViewController, UIScrollViewDelegate {
     var testing_isSkipVisible: Bool { skipButton.alpha > 0.01 && skipButton.isUserInteractionEnabled }
     var testing_isStartVisible: Bool { startButton.alpha > 0.01 && startButton.isUserInteractionEnabled }
     var testing_pageCount: Int { pages.count }
-    var testing_skipTitle: String? { skipButton.title(for: .normal) }
+    var testing_skipTitle: String? { skipButton.configuration?.title ?? skipButton.title(for: .normal) }
     var testing_startTitle: String? { startButton.configuration?.title ?? startButton.title(for: .normal) }
     var testing_bottomBarFrameInView: CGRect { bottomBar.convert(bottomBar.bounds, to: view) }
     var testing_startButtonFrameInView: CGRect { startButton.convert(startButton.bounds, to: view) }

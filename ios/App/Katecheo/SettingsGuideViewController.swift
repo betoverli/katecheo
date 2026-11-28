@@ -32,12 +32,8 @@ final class SettingsGuideViewController: UIViewController {
         view.accessibilityIdentifier = "settingsGuide.root"
         _ = KCGlassMaterial.sdkHasLiquidGlass()
 
-        skipButton.setTitle(String(localized: "Pular"), for: .normal)
-        skipButton.titleLabel?.font = KCDesign.headline()
-        skipButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        skipButton.tintColor = KCDesign.accent
+        KCButtonStyle.applySecondary(to: skipButton, title: String(localized: "Pular"))
         skipButton.addTarget(self, action: #selector(skipTapped), for: .touchUpInside)
-        skipButton.accessibilityLabel = String(localized: "Pular")
         skipButton.accessibilityHint = String(localized: "Usa os padrões e continua")
         skipButton.accessibilityIdentifier = "settingsGuide.skip"
         skipButton.translatesAutoresizingMaskIntoConstraints = false
@@ -155,8 +151,7 @@ final class SettingsGuideViewController: UIViewController {
         secondaryButton.isHidden = step != .notifications
         listStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        skipButton.setTitle(String(localized: "Pular"), for: .normal)
-        skipButton.accessibilityLabel = String(localized: "Pular")
+        KCButtonStyle.applySecondary(to: skipButton, title: String(localized: "Pular"))
         skipButton.accessibilityHint = String(localized: "Usa os padrões e continua")
         skipButton.isHidden = false
 
@@ -197,8 +192,7 @@ final class SettingsGuideViewController: UIViewController {
             KCButtonStyle.applyPrimary(to: primaryButton, title: String(localized: "Ativar notificações"))
             KCButtonStyle.applySecondary(to: secondaryButton, title: String(localized: "Agora não"))
             secondaryButton.isHidden = false
-            skipButton.setTitle(String(localized: "Concluir"), for: .normal)
-            skipButton.accessibilityLabel = String(localized: "Concluir")
+            KCButtonStyle.applySecondary(to: skipButton, title: String(localized: "Concluir"))
             skipButton.accessibilityHint = String(localized: "Conclui a configuração")
         }
 
@@ -217,11 +211,11 @@ final class SettingsGuideViewController: UIViewController {
         button.accessibilityLabel = title
         button.accessibilityTraits = selected ? [.button, .selected] : .button
 
-        var config = UIButton.Configuration.plain()
+        var config = selected ? KCButtonStyle.prominentConfiguration() : KCButtonStyle.glassConfiguration()
         config.title = title
-        config.baseForegroundColor = .label
         config.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)
         config.titleAlignment = .leading
+        config.cornerStyle = .large
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = KCDesign.headline()
@@ -231,14 +225,7 @@ final class SettingsGuideViewController: UIViewController {
         config.imagePlacement = .trailing
         config.imagePadding = 12
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
-        config.baseBackgroundColor = selected ? KCDesign.accentSoft : KCDesign.surface
         button.configuration = config
-        button.tintColor = KCDesign.accent
-        button.backgroundColor = selected ? KCDesign.accentSoft : KCDesign.surface
-        button.layer.cornerRadius = KCDesign.Radius.md
-        button.layer.cornerCurve = .continuous
-        button.layer.borderWidth = 1
-        button.layer.borderColor = (selected ? KCDesign.accent : KCDesign.separator).cgColor
         button.contentHorizontalAlignment = .leading
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
 

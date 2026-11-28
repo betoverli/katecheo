@@ -121,7 +121,7 @@ final class NotificationsCenterViewController: UIViewController, UITableViewDele
     private func render() {
         tableView.reloadData()
         markAllButton?.isEnabled = viewModel.hasUnread
-        markAllButton?.tintColor = viewModel.hasUnread ? KCDesign.accent : .tertiaryLabel
+        markAllButton?.tintColor = viewModel.hasUnread ? .label : .tertiaryLabel
         let hasItems = !viewModel.items.isEmpty
         clearAllButton?.isEnabled = hasItems
         clearAllButton?.tintColor = hasItems ? KCDesign.danger : .tertiaryLabel
