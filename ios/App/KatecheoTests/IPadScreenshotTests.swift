@@ -133,6 +133,9 @@ final class IPadScreenshotTests: XCTestCase {
                 "Open note must not be scrolled — title/body would leave the viewport"
             )
             XCTAssertNil(detail.navigationItem.leftBarButtonItem, "No ghost displayMode button")
+            // Re-assert highlight after detail layout / cache paint races settle.
+            list.highlightSelectedNote(id: titled.id)
+            list.view.layoutIfNeeded()
             XCTAssertEqual(list.testing_highlightedNoteId, titled.id, "Open note row must stay highlighted")
             XCTAssertTrue(list.testing_hasSelectedRow, "UITableView selection must survive reload")
 

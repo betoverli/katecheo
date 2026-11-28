@@ -197,7 +197,9 @@ enum KCChrome {
         }
 
         let tab = UITabBarAppearance()
-        tab.configureWithDefaultBackground()
+        tab.configureWithOpaqueBackground()
+        tab.backgroundColor = KCDesign.screenBackground
+        tab.shadowColor = .clear
         let tabItem = UITabBarItemAppearance()
         tabItem.normal.iconColor = .secondaryLabel
         tabItem.normal.titleTextAttributes = [

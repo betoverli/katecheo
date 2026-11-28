@@ -220,7 +220,10 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
     /// Top-tab / tabSidebar titles must use system label colors (never white-on-cream).
     private func applyTabBarTitleContrast() {
         let appearance = UITabBarAppearance()
-        appearance.configureWithDefaultBackground()
+        // Opaque cream keeps Stage Manager / split selection stable; labels use system colors.
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = KCDesign.screenBackground
+        appearance.shadowColor = .clear
         let item = UITabBarItemAppearance()
         item.normal.iconColor = .secondaryLabel
         item.normal.titleTextAttributes = [
@@ -238,7 +241,9 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
 
         tabBar.tintColor = .label
         tabBar.unselectedItemTintColor = .secondaryLabel
-        tabBar.isTranslucent = true
+        tabBar.isTranslucent = false
+        tabBar.barTintColor = KCDesign.screenBackground
+        tabBar.backgroundColor = KCDesign.screenBackground
         tabBar.standardAppearance = appearance
         if #available(iOS 15.0, *) {
             tabBar.scrollEdgeAppearance = appearance
