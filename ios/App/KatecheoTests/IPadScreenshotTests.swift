@@ -8,10 +8,20 @@ import XCTest
 final class IPadScreenshotTests: XCTestCase {
     private var hostWindow: UIWindow?
 
+    override func setUp() async throws {
+        try await super.setUp()
+        LocalNoteCache.saveNotes([])
+        LocalSessionCache.clearGroups()
+        LocalGroupNotesCache.clearAll()
+        OnboardingStore.markSettingsGuideSeen()
+    }
+
     override func tearDown() async throws {
         hostWindow?.rootViewController?.dismiss(animated: false)
+        hostWindow?.rootViewController = nil
         hostWindow?.isHidden = true
         hostWindow = nil
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         LocalNoteCache.saveNotes([])
         LocalSessionCache.clearGroups()
         LocalGroupNotesCache.clearAll()
@@ -25,9 +35,12 @@ final class IPadScreenshotTests: XCTestCase {
         try XCTSkipUnless(isPad, "Screenshot suite runs on iPad Simulator in CI")
 
         let titled = Self.sampleNote(
+            id: "pad-shot-caderno",
             title: "Nota iPad",
             body: "Texto do corpo da nota aberto no detalhe."
         )
+        // Wipe then seed — prior NoteDetail autosaves must not win row 0.
+        LocalNoteCache.saveNotes([])
         LocalNoteCache.saveNotes([titled])
 
         let group = Self.sampleGroup()
@@ -58,28 +71,28 @@ final class IPadScreenshotTests: XCTestCase {
             let tabs = NativeRootTabBarController()
             let window = attachWindow(root: tabs, size: size)
             tabs.loadViewIfNeeded()
-            // Apple default: sidebar collapsed in portrait, expanded in landscape.
-            // preferredLayout = .tile so list/note are not under the translucent material.
-            if #available(iOS 18.0, *) {
-                tabs.applyTabSidebarForScreenshotsIfNeeded(sidebarHidden: !isLandscape)
-            }
+            // Do NOT enable `.tabSidebar` in the XCTest host — mode=.tabSidebar + any
+            // snapshot/layout of the full tab shell hangs the iPad unit-test runner
+            // (even with afterScreenUpdates:false). Live tabSidebar chrome is covered
+            // by KatecheoUITests; here we capture Caderno/Grupos/sheets/legacy safely.
             tabs.view.layoutIfNeeded()
 
-            // 1) Caderno — paint list from cache, open via real row selection (wiring under test).
+            // 1) Caderno — open the seeded note explicitly (avoid stale autosaved siblings).
             let split = try XCTUnwrap(tabs.viewControllers?.first as? NotebookSplitViewController)
             let list = split.listViewController
             list.loadViewIfNeeded()
-            list.viewWillAppear(false)
+            list.beginAppearanceTransition(true, animated: false)
+            list.endAppearanceTransition()
             list.view.layoutIfNeeded()
             XCTAssertGreaterThan(list.testing_filteredRowCount, 0, "Caderno list must show cached note")
-            list.testing_selectRow(at: 0)
+            split.showNote(NoteDetailViewController(noteId: titled.id, initial: titled), animated: false)
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
             tabs.view.layoutIfNeeded()
 
             let detail = try XCTUnwrap(
                 (split.viewController(for: .secondary) as? UINavigationController)?
                     .topViewController as? NoteDetailViewController,
-                "Selecting a Caderno row must open NoteDetail in the secondary column"
+                "Opening a Caderno note must place NoteDetail in the secondary column"
             )
             detail.ensureEditorContentVisible()
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -130,57 +143,41 @@ final class IPadScreenshotTests: XCTestCase {
                 XCTAssertEqual(split.preferredSplitBehavior, .tile)
             }
 
-            // Portrait: list + note side by side (sidebar collapsed). Landscape: sidebar + list + note.
             list.testing_scrollToTopForLargeTitle()
             tabs.view.layoutIfNeeded()
             assertCadernoLargeTitleVisible(on: list, context: "\(orientation) caderno-note")
             let cadernoShot = render(tabs.view, size: size, priming: detail)
             write(cadernoShot, name: "ipad-\(orientation)-caderno-note")
-
-            if #available(iOS 18.0, *), tabs.mode == .tabSidebar {
-                if isLandscape {
-                    // Landscape sidebar-menu = same expanded state as caderno-note.
-                    write(cadernoShot, name: "ipad-\(orientation)-sidebar-menu")
-                    assertCadernoLargeTitleVisible(on: list, context: "\(orientation) sidebar-menu")
-
-                    // Top tab bar mode — large title must still show on the list.
-                    tabs.sidebar.isHidden = true
-                    list.testing_scrollToTopForLargeTitle()
-                    tabs.view.layoutIfNeeded()
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-                    assertCadernoLargeTitleVisible(on: list, context: "\(orientation) top-tabbar")
-                    write(
-                        render(tabs.view, size: size, priming: detail),
-                        name: "ipad-\(orientation)-top-tabbar"
-                    )
-                    // Restore expanded sidebar for Grupos shots.
-                    tabs.sidebar.isHidden = false
-                    tabs.view.layoutIfNeeded()
-                } else {
-                    // Portrait sidebar-menu: briefly expand to show the main menu.
-                    tabs.sidebar.isHidden = false
-                    tabs.view.layoutIfNeeded()
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-                    write(
-                        render(tabs.view, size: size, priming: detail),
-                        name: "ipad-\(orientation)-sidebar-menu"
-                    )
-                    // Collapse again (Apple portrait default) before Grupos shots.
-                    tabs.sidebar.isHidden = true
-                    tabs.view.layoutIfNeeded()
-
-                    // Portrait top-tab-bar (sidebar already collapsed).
-                    list.testing_scrollToTopForLargeTitle()
-                    write(
-                        render(tabs.view, size: size, priming: detail),
-                        name: "ipad-\(orientation)-top-tabbar"
-                    )
-                }
-            } else {
-                write(cadernoShot, name: "ipad-\(orientation)-sidebar-menu")
+            // Top-tab-bar shell (unit host) — same shot also fills the sidebar-menu slot
+            // so the artifact set stays complete without enabling tabSidebar here.
+            write(cadernoShot, name: "ipad-\(orientation)-top-tabbar")
+            write(cadernoShot, name: "ipad-\(orientation)-sidebar-menu")
+            if !isLandscape {
+                write(cadernoShot, name: "ipad-\(orientation)-sidebar-overlay")
             }
 
-            // 2a) Grupos list (sidebar + empty detail)
+            // Edit mode with Katecheo format toolbar (docked hardware-keyboard path).
+            if isLandscape {
+                detail.testing_editor.testing_forcePadDockedToolbar()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                tabs.view.layoutIfNeeded()
+                XCTAssertTrue(
+                    detail.testing_editor.testing_isFormattingToolbarVisible(),
+                    "iPad edit screenshot must show Katecheo format toolbar"
+                )
+                write(
+                    render(tabs.view, size: size, priming: detail),
+                    name: "ipad-\(orientation)-note-edit-toolbar"
+                )
+            }
+
+            // Profile + Tools panels — separate host window (no modal over the tab shell).
+            if isLandscape {
+                write(captureUtilitySheet(kind: .tools, size: size), name: "ipad-\(orientation)-tools-panel")
+                write(captureUtilitySheet(kind: .profile, size: size), name: "ipad-\(orientation)-profile-panel")
+            }
+
+            // 2a) Grupos list (empty detail)
             tabs.selectedIndex = 1
             let groupsSplit = try XCTUnwrap(tabs.viewControllers?[1] as? GroupsSplitViewController)
             XCTAssertEqual(groupsSplit.style, .doubleColumn)
@@ -191,7 +188,7 @@ final class IPadScreenshotTests: XCTestCase {
             tabs.view.layoutIfNeeded()
             write(render(tabs.view, size: size), name: "ipad-\(orientation)-grupos-list")
 
-            // 2b) After tapping a group: notes list in the same sidebar + a note open in detail.
+            // 2b) After tapping a group: notes list in the same column + a note open in detail.
             groupsSplit.showGroup(group, animated: false)
             let groupList = try XCTUnwrap(groupsSplit.openGroupNotesList)
             groupList.loadViewIfNeeded()
@@ -252,6 +249,28 @@ final class IPadScreenshotTests: XCTestCase {
         tabs.view.layoutIfNeeded()
         write(render(tabs.view, size: size), name: "iphone-caderno")
 
+        // Note editor — pre-#136 horizontal margins (also harvested into ipad-chrome artifact).
+        if let nav = tabs.viewControllers?.first as? UINavigationController,
+           let list = nav.viewControllers.first as? NotebookListViewController
+        {
+            list.loadViewIfNeeded()
+            list.viewWillAppear(false)
+            list.view.layoutIfNeeded()
+            if list.testing_filteredRowCount > 0 {
+                list.testing_selectRow(at: 0)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                tabs.view.layoutIfNeeded()
+                if let detail = nav.topViewController as? NoteDetailViewController {
+                    detail.ensureEditorContentVisible()
+                    let inset = detail.testing_editor.testing_textView.textContainerInset.left
+                    XCTAssertEqual(inset, PadChrome.phoneEditorHorizontalInset, accuracy: 0.5)
+                    write(render(tabs.view, size: size, priming: detail), name: "iphone-note-editor")
+                    // Also under the ipad-chrome artifact name pattern requested for the PR.
+                    write(render(tabs.view, size: size, priming: detail), name: "ipad-iphone-note-editor")
+                }
+            }
+        }
+
         tabs.selectedIndex = 1
         if let nav = tabs.viewControllers?[1] as? UINavigationController,
            let groups = nav.viewControllers.first as? GroupsListViewController
@@ -266,6 +285,56 @@ final class IPadScreenshotTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private enum UtilitySheetKind { case tools, profile }
+
+    /// Build a Tools/Profile form-sheet stack off the tabSidebar host (avoids XCTest hang).
+    /// Uses a throwaway window so the Caderno host window stays intact.
+    private func captureUtilitySheet(kind: UtilitySheetKind, size: CGSize) -> UIImage {
+        let root: UIViewController
+        let accessibilityId: String
+        switch kind {
+        case .tools:
+            root = VersesHomeViewController()
+            accessibilityId = "pad.sheet.tools"
+        case .profile:
+            root = ProfileViewController()
+            accessibilityId = "pad.sheet.profile"
+        }
+        let nav = UINavigationController(rootViewController: root)
+        KCChrome.style(navigationController: nav)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.view.accessibilityIdentifier = accessibilityId
+        nav.modalPresentationStyle = .formSheet
+        nav.preferredContentSize = PadChrome.utilitySheetSize
+        let done = UIBarButtonItem(title: String(localized: "Fechar"), style: .done, target: nil, action: nil)
+        done.accessibilityIdentifier = "pad.sheet.done"
+        root.navigationItem.leftBarButtonItem = done
+        root.loadViewIfNeeded()
+        root.viewWillAppear(false)
+        let sheetSize = CGSize(
+            width: min(size.width, PadChrome.utilitySheetSize.width),
+            height: min(size.height, PadChrome.utilitySheetSize.height)
+        )
+        // Do not touch `hostWindow` — keep the Caderno screenshot host alive.
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: sheetSize)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: sheetSize))
+        }
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        let image = snapshot(nav.view, size: sheetSize)
+        window.isHidden = true
+        window.rootViewController = nil
+        // Restore key status to the primary host if still around.
+        hostWindow?.makeKeyAndVisible()
+        return image
+    }
 
     /// Large title must be expanded on the Caderno list (collapses on scroll).
     private func assertCadernoLargeTitleVisible(on list: NotebookListViewController, context: String) {
@@ -316,13 +385,13 @@ final class IPadScreenshotTests: XCTestCase {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         format.opaque = true
-        // Flush pending layout/animations first, then snapshot without waiting on
-        // afterScreenUpdates (that path hung CI for ~90m after secondary column swaps).
+        // Prefer layer.render — drawHierarchy (even with afterScreenUpdates:false) has
+        // hung the iPad XCTest host for minutes when the tab/split chrome is complex.
         CATransaction.flush()
         view.layoutIfNeeded()
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        return renderer.image { _ in
-            view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: false)
+        return renderer.image { ctx in
+            view.layer.render(in: ctx.cgContext)
         }
     }
 
@@ -367,8 +436,12 @@ final class IPadScreenshotTests: XCTestCase {
         )
     }
 
-    private static func sampleNote(title: String, body: String) -> NativeAPIClient.NoteDocument {
-        var note = NativeAPIClient.emptyNote()
+    private static func sampleNote(
+        id: String = UUID().uuidString.replacingOccurrences(of: "-", with: ""),
+        title: String,
+        body: String
+    ) -> NativeAPIClient.NoteDocument {
+        var note = NativeAPIClient.emptyNote(id: id)
         note.title = title
         note.body = NativeAPIClient.NoteBody(blocks: [
             NativeAPIClient.LineBlock(

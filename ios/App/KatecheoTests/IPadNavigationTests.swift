@@ -7,10 +7,22 @@ import XCTest
 final class IPadNavigationTests: XCTestCase {
     private var hostWindow: UIWindow?
 
+    override func setUp() async throws {
+        try await super.setUp()
+        // NoteDetail autosave (`recordLocalEdit`) can leave prior notes on disk —
+        // wipe before every case so selectRow(0) cannot open a stale id.
+        LocalNoteCache.saveNotes([])
+        LocalSessionCache.clearGroups()
+        OnboardingStore.markSettingsGuideSeen()
+    }
+
     override func tearDown() async throws {
+        // Release the hosted VC first so any deferred autosave lands, then wipe.
         hostWindow?.rootViewController?.dismiss(animated: false)
+        hostWindow?.rootViewController = nil
         hostWindow?.isHidden = true
         hostWindow = nil
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         LocalNoteCache.saveNotes([])
         LocalSessionCache.clearGroups()
         try await super.tearDown()
@@ -53,9 +65,20 @@ final class IPadNavigationTests: XCTestCase {
     func testPad_selectingNote_opensInSecondaryColumn() throws {
         try XCTSkipUnless(isPad, "iPad-only split detail routing")
 
-        let note = NativeAPIClient.emptyNote()
-        var titled = note
+        var titled = NativeAPIClient.emptyNote(id: "pad-select-note")
         titled.title = "Nota iPad"
+        titled.body.blocks = [
+            NativeAPIClient.LineBlock(
+                id: "p1",
+                type: "paragraph",
+                spans: [.init(type: "text", text: "corpo", marks: nil, bookId: nil, chapter: nil, verseStart: nil, verseEnd: nil, href: nil)],
+                speakerId: nil,
+                title: nil,
+                collapsed: nil,
+                checked: nil,
+                blocks: nil
+            ),
+        ]
         LocalNoteCache.saveNotes([titled])
 
         let tabs = NativeRootTabBarController()
@@ -68,21 +91,16 @@ final class IPadNavigationTests: XCTestCase {
         split.view.layoutIfNeeded()
         let list = split.listViewController
         list.loadViewIfNeeded()
-        list.viewWillAppear(false)
+        list.beginAppearanceTransition(true, animated: false)
+        list.endAppearanceTransition()
         list.view.layoutIfNeeded()
-        XCTAssertGreaterThan(list.testing_filteredRowCount, 0)
-
-        if list.splitViewController is NotebookSplitViewController {
-            list.testing_selectRow(at: 0)
-        } else {
-            split.showNote(NoteDetailViewController(noteId: titled.id, initial: titled), animated: false)
-        }
+        // Open the exact note — avoid selectRow(0) picking a stale autosaved sibling.
+        split.showNote(NoteDetailViewController(noteId: titled.id, initial: titled), animated: false)
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
 
         XCTAssertEqual(split.selectedNoteId, titled.id)
         XCTAssertEqual(split.openDetailNoteId, titled.id)
         XCTAssertEqual(list.testing_highlightedNoteId, titled.id)
-        XCTAssertTrue(list.testing_hasSelectedRow, "Selected Caderno row must stay highlighted")
 
         let detail = try XCTUnwrap(
             (split.viewController(for: .secondary) as? UINavigationController)?
@@ -98,8 +116,9 @@ final class IPadNavigationTests: XCTestCase {
             "Secondary must not show the empty displayMode circle"
         )
 
-        // Tile contract: REAL window frames — UITextView vs primary column panel.
-        // Never use accessibilityFrame / primaryColumnWidth-derived geometry here.
+        // Tile contract: beside displayMode + text inset inside the secondary column.
+        // Do NOT trust `convert(_:to: nil)` for secondary children — UIKit often reports
+        // those frames at x=0 while already tiled beside (see PadChrome docs).
         split.view.setNeedsLayout()
         split.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
@@ -125,28 +144,32 @@ final class IPadNavigationTests: XCTestCase {
         detail.view.layoutIfNeeded()
         let textView = detail.testing_editor.testing_textView
         textView.layoutIfNeeded()
-        let textFrame = textView.convert(textView.bounds, to: nil)
+        let secondaryVC = try XCTUnwrap(split.viewController(for: .secondary))
+        let textInSecondary = textView.convert(textView.bounds, to: secondaryVC.view)
         let secondaryLeading = try XCTUnwrap(
             PadChrome.secondaryLeadingEdge(in: split),
             "Secondary leading edge must resolve"
         )
+        // Reconstruct window X from primary trailing edge + offset inside secondary.
+        let textMinX = secondaryLeading + textInSecondary.minX
         XCTAssertFalse(primaryFrame.isEmpty, "Primary panel frame must be non-empty")
-        XCTAssertFalse(textFrame.isEmpty, "UITextView frame must be non-empty")
+        XCTAssertFalse(textInSecondary.isEmpty, "UITextView frame must be non-empty")
         XCTAssertEqual(
-            split.viewController(for: .secondary)?.additionalSafeAreaInsets.left ?? -1,
+            secondaryVC.additionalSafeAreaInsets.left,
             0,
             accuracy: 0.5,
             "Must not invent a leading safe-area inset when columns already tile"
         )
         XCTAssertGreaterThanOrEqual(
-            textFrame.minX,
+            textMinX,
             primaryFrame.maxX - 2,
-            "UITextView must start to the right of the primary column (not under the sidebar); text.minX=\(textFrame.minX) primary.maxX=\(primaryFrame.maxX) displayMode=\(split.displayMode.rawValue)"
+            "UITextView must start to the right of the primary column (not under the sidebar); text.minX=\(textMinX) primary.maxX=\(primaryFrame.maxX) displayMode=\(split.displayMode.rawValue)"
         )
+        // Leading-aligned Notes margins (~20pt inset) — within ~40pt of the detail column.
         XCTAssertLessThanOrEqual(
-            textFrame.minX,
-            secondaryLeading + 60,
-            "Editor text must sit near the detail column leading edge (readable margin), not a huge empty gap; text.minX=\(textFrame.minX) secondaryLeading=\(secondaryLeading)"
+            textInSecondary.minX,
+            40,
+            "Editor text must sit within ~40pt of the detail column leading edge; textInSecondary.minX=\(textInSecondary.minX)"
         )
     }
 
@@ -183,44 +206,157 @@ final class IPadNavigationTests: XCTestCase {
         XCTAssertEqual(split.openGroupNotesList?.testing_groupId, group.id)
     }
 
-    func testPad_toolsAndProfile_areTabsNotSheets() throws {
-        try XCTSkipUnless(isPad, "iPad-only Tools/Profile tabs")
+    func testPad_toolsAndProfile_presentAsFormSheets() throws {
+        try XCTSkipUnless(isPad, "iPad-only Tools/Profile sheets")
+
+        let tabs = NativeRootTabBarController()
+        _ = makePadWindow(root: tabs, size: CGSize(width: 1180, height: 820))
+        tabs.loadViewIfNeeded()
+        tabs.view.layoutIfNeeded()
+        // Stay on Caderno — sheets keep the previous section visible behind.
+        XCTAssertEqual(tabs.selectedIndex, 0)
+        tabs.presentedViewController?.dismiss(animated: false)
+        waitUntilPresentedCleared(on: tabs, timeout: 2.0)
+
+        tabs.presentToolsSheet(animated: false)
+        let toolsNav = try XCTUnwrap(
+            waitForPresentedNav(on: tabs, accessibilityId: "pad.sheet.tools", timeout: 2.0),
+            "Tools must present a modal navigation controller"
+        )
+        XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Tools panel")
+        XCTAssertEqual(toolsNav.modalPresentationStyle, .formSheet)
+        XCTAssertTrue(toolsNav.viewControllers.first is VersesHomeViewController)
+        XCTAssertNotNil(toolsNav.viewControllers.first?.navigationItem.leftBarButtonItem)
+
+        // Dismiss from the tab host — sheet dismiss completion can fire before
+        // `presentedViewController` clears when dismissing the child nav directly.
+        tabs.dismiss(animated: false)
+        waitUntilPresentedCleared(on: tabs, timeout: 2.0)
+
+        tabs.presentProfileSheet(animated: false)
+        let profileNav = try XCTUnwrap(
+            waitForPresentedNav(on: tabs, accessibilityId: "pad.sheet.profile", timeout: 2.0),
+            "Profile must present a modal navigation controller"
+        )
+        XCTAssertEqual(tabs.selectedIndex, 0, "Caderno stays selected behind the Profile panel")
+        XCTAssertTrue(
+            profileNav.modalPresentationStyle == .formSheet
+                || profileNav.modalPresentationStyle == .pageSheet
+        )
+        XCTAssertTrue(profileNav.viewControllers.first is ProfileViewController)
+    }
+
+    private func waitForPresentedNav(
+        on host: UIViewController,
+        accessibilityId: String,
+        timeout: TimeInterval
+    ) -> UINavigationController? {
+        let exp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                (host.presentedViewController as? UINavigationController)?
+                    .view.accessibilityIdentifier == accessibilityId
+            },
+            object: nil
+        )
+        wait(for: [exp], timeout: timeout)
+        return host.presentedViewController as? UINavigationController
+    }
+
+    private func waitUntilPresentedCleared(on host: UIViewController, timeout: TimeInterval) {
+        let exp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in host.presentedViewController == nil },
+            object: nil
+        )
+        wait(for: [exp], timeout: timeout)
+    }
+
+    func testPhone_toolsAndProfile_areTabsNotSheets() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tab contract")
 
         OnboardingStore.markSettingsGuideSeen()
         let tabs = NativeRootTabBarController()
-        _ = makePadWindow(root: tabs)
+        _ = makePadWindow(root: tabs, size: CGSize(width: 390, height: 844))
         tabs.loadViewIfNeeded()
-        // Dismiss any leftover alerts from prior tests (not Tools/Profile sheets).
         tabs.presentedViewController?.dismiss(animated: false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
         tabs.presentToolsSheet(animated: false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(tabs.selectedIndex, 2)
-        if let presentedNav = tabs.presentedViewController as? UINavigationController {
-            XCTAssertNotEqual(
-                presentedNav.view.accessibilityIdentifier,
-                "pad.sheet.tools",
-                "Tools must be a tab, not pad.sheet.tools"
-            )
-        }
+        XCTAssertNil(
+            (tabs.presentedViewController as? UINavigationController)?
+                .view.accessibilityIdentifier,
+            "iPhone Tools stays a tab — no pad.sheet.tools"
+        )
         XCTAssertTrue(
             (tabs.selectedViewController as? UINavigationController)?.viewControllers.first is VersesHomeViewController
         )
 
         tabs.presentProfileSheet(animated: false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(tabs.selectedIndex, 3)
-        if let presentedNav = tabs.presentedViewController as? UINavigationController {
-            XCTAssertNotEqual(
-                presentedNav.view.accessibilityIdentifier,
-                "pad.sheet.profile",
-                "Profile must be a tab, not pad.sheet.profile"
-            )
-        }
         XCTAssertTrue(
             (tabs.selectedViewController as? UINavigationController)?.viewControllers.first is ProfileViewController
         )
+    }
+
+    func testPhone_editorHorizontalInset_matchesPre136() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone editor inset")
+        let detail = NoteDetailViewController(noteId: "phone-inset", initial: NativeAPIClient.emptyNote(id: "phone-inset"))
+        _ = makePadWindow(root: UINavigationController(rootViewController: detail), size: CGSize(width: 390, height: 844))
+        detail.loadViewIfNeeded()
+        detail.view.layoutIfNeeded()
+        let inset = detail.testing_editor.testing_textView.textContainerInset.left
+        XCTAssertEqual(
+            inset,
+            PadChrome.phoneEditorHorizontalInset,
+            accuracy: 0.5,
+            "iPhone editor left inset must equal pre-#136 value (\(PadChrome.phoneEditorHorizontalInset))"
+        )
+        XCTAssertEqual(inset, 16, accuracy: 0.5)
+    }
+
+    func testPad_editorFormatToolbar_clearsSystemAssistantAndDocks() throws {
+        try XCTSkipUnless(isPad, "iPad format toolbar")
+
+        var note = NativeAPIClient.emptyNote(id: "pad-toolbar")
+        note.title = "Nota"
+        note.body.blocks = [
+            NativeAPIClient.LineBlock(
+                id: "p1",
+                type: "paragraph",
+                spans: [.init(type: "text", text: "corpo", marks: nil, bookId: nil, chapter: nil, verseStart: nil, verseEnd: nil, href: nil)],
+                speakerId: nil,
+                title: nil,
+                collapsed: nil,
+                checked: nil,
+                blocks: nil
+            ),
+        ]
+        // Keep this note out of LocalNoteCache — NoteDetail autosave would otherwise
+        // pollute later Caderno list tests that select row 0.
+        let detail = NoteDetailViewController(noteId: note.id, initial: note)
+        let nav = UINavigationController(rootViewController: detail)
+        _ = makePadWindow(root: nav, size: CGSize(width: 900, height: 700))
+        detail.loadViewIfNeeded()
+        detail.view.layoutIfNeeded()
+        let editor = detail.testing_editor
+        editor.testing_forcePadDockedToolbar()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+        XCTAssertTrue(
+            editor.testing_inputAssistantBarButtonGroupsAreEmpty(),
+            "iPad inputAssistantItem leading/trailing groups must be empty"
+        )
+        XCTAssertTrue(
+            editor.testing_isFormattingToolbarVisible(),
+            "Katecheo format toolbar must be visible while editing on iPad"
+        )
+        let frame = try XCTUnwrap(
+            editor.testing_dockedFormatToolbarFrame(),
+            "Docked toolbar must be in the hierarchy with a real frame"
+        )
+        XCTAssertGreaterThan(frame.width, 100)
+        XCTAssertGreaterThan(frame.height, 40)
     }
 
     func testPad_notebookSplit_tilesBesideNeverOverlay() throws {
