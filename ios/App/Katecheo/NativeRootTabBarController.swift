@@ -188,43 +188,19 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         paintSidebarOpaqueIfNeeded()
     }
 
-    /// Make the main-menu sidebar opaque so the Caderno list never ghosts through
-    /// when the menu opens as an overlay in portrait.
+    /// Keep tabSidebar tiled + opaque shell background so Caderno never ghosts
+    /// through a translucent system material. Do **not** walk the view hierarchy
+    /// painting subview backgrounds — that matched Caderno split columns and
+    /// could disturb tile geometry under XCUITest.
     @available(iOS 18.0, *)
     func paintSidebarOpaqueIfNeeded() {
         guard mode == .tabSidebar else { return }
-        // Tile displaces content (no translucent overlay ghosting of the list).
         if sidebar.preferredLayout != .tile {
             sidebar.preferredLayout = .tile
         }
         if view.backgroundColor != KCDesign.screenBackground {
             view.backgroundColor = KCDesign.screenBackground
         }
-        // Under XCTest, skip the hierarchy walk — mutating subview backgrounds during
-        // tabSidebar + drawHierarchy hangs the unit-test host.
-        let underXCTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        guard !underXCTest else { return }
-        paintSidebarSolidBackgrounds(in: view)
-    }
-
-    /// Paint likely sidebar chrome with an opaque screen background (no effect teardown).
-    private func paintSidebarSolidBackgrounds(in root: UIView) {
-        let maxSidebarWidth = max(root.bounds.width * 0.42, 280)
-        func walk(_ view: UIView) {
-            let looksLikeSidebarChrome = view.bounds.width > 40
-                && view.bounds.width <= maxSidebarWidth
-                && view.bounds.height > root.bounds.height * 0.45
-            if looksLikeSidebarChrome {
-                if view.backgroundColor != KCDesign.screenBackground {
-                    view.backgroundColor = KCDesign.screenBackground
-                }
-                view.isOpaque = true
-            }
-            for child in view.subviews {
-                walk(child)
-            }
-        }
-        walk(root)
     }
 
     /// True when the interface is landscape (window scene, else bounds).
