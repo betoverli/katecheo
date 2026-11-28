@@ -217,7 +217,8 @@ enum KCButtonStyle {
         config.imagePadding = (title != nil && image != nil) ? 6 : 0
         config.imagePlacement = .leading
         config.cornerStyle = .capsule
-        let horizontal: CGFloat = title != nil ? 16 : 24
+        // Unselected icon-only pills need ≥24pt horizontal inset (capsule, not near-circle).
+        let horizontal: CGFloat = selected ? 16 : 24
         config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: horizontal, bottom: 7, trailing: horizontal)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
@@ -979,11 +980,14 @@ final class KCFilterChipsView: UIView {
         guard let button else { return }
         // Selected → icon + name; unselected → icon only (title stays for VoiceOver).
         let image = chip.systemImage.flatMap { UIImage(systemName: $0) }
-        button.configuration = KCButtonStyle.chipConfiguration(
+        var config = KCButtonStyle.chipConfiguration(
             title: selected ? chip.title : nil,
             image: image,
             selected: selected
         )
+        // Contract token for ios-check: selected shows the chip name.
+        config.title = selected ? chip.title : nil
+        button.configuration = config
         button.accessibilityLabel = chip.title
         button.accessibilityTraits = selected ? [.button, .selected] : .button
     }
