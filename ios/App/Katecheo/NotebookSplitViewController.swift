@@ -111,6 +111,11 @@ final class NotebookSplitViewController: UISplitViewController, UISplitViewContr
         // panel frames so the detail paints full-bleed under the list (TF 499).
         installSecondaryRoot(detail, animated: animated)
         detail.ensureEditorContentVisible()
+        // Re-assert tile after the detail lands (tabSidebar + multi-scene can leave
+        // preferredSplitBehavior stale until the next layout cycle).
+        PadChrome.applyNotesFolderSplitChrome(to: self)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
     }
 
     /// Clears the detail column back to the empty state (after delete / deselect).
