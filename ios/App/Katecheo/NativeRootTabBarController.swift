@@ -10,6 +10,8 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
     private var didScheduleSettingsGuide = false
     /// Apply default sidebar visibility once per process (don't fight mid-session toggles).
     private var didApplyDefaultTabSidebarVisibility = false
+    /// Avoid painting sidebar chrome on every layout pass (layout loop / CI hang).
+    private var lastPaintedSidebarHidden: Bool?
 
     /// XCUITest opt-in: expand the production tabSidebar (tiled) so landscape honesty
     /// tests can tap a real hittable list row beside the editor.
@@ -116,8 +118,14 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // Only re-paint when sidebar visibility flips — mutating materials every
+        // layout pass can invalidate layout forever (90m Simulador cancel).
         if #available(iOS 18.0, *), PadChrome.isPad, mode == .tabSidebar {
-            paintSidebarOpaqueIfNeeded()
+            let hidden = sidebar.isHidden
+            if lastPaintedSidebarHidden != hidden {
+                lastPaintedSidebarHidden = hidden
+                paintSidebarOpaqueIfNeeded()
+            }
         }
     }
 
@@ -185,25 +193,27 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
     @available(iOS 18.0, *)
     func paintSidebarOpaqueIfNeeded() {
         guard mode == .tabSidebar else { return }
-        sidebar.preferredLayout = .tile
-        view.backgroundColor = KCDesign.screenBackground
-        paintSidebarMaterialOpaque(in: view)
+        // Tile displaces content (no translucent overlay ghosting of the list).
+        if sidebar.preferredLayout != .tile {
+            sidebar.preferredLayout = .tile
+        }
+        if view.backgroundColor != KCDesign.screenBackground {
+            view.backgroundColor = KCDesign.screenBackground
+        }
+        // Prefer solid backgrounds over tearing down UIVisualEffectView materials
+        // (mutating effects during layout caused CI hangs).
+        paintSidebarSolidBackgrounds(in: view)
     }
 
-    /// Replace translucent sidebar materials with a solid screen background.
-    private func paintSidebarMaterialOpaque(in root: UIView) {
+    /// Paint likely sidebar chrome with an opaque screen background (no effect teardown).
+    private func paintSidebarSolidBackgrounds(in root: UIView) {
         let maxSidebarWidth = max(root.bounds.width * 0.42, 280)
         func walk(_ view: UIView) {
-            let looksLikeSidebarChrome = view.frame.width > 40
-                && view.frame.width <= maxSidebarWidth
-                && view.frame.height > root.bounds.height * 0.5
-            if let effect = view as? UIVisualEffectView, looksLikeSidebarChrome || effect.frame.width <= maxSidebarWidth {
-                effect.effect = nil
-                effect.backgroundColor = KCDesign.screenBackground
-                effect.contentView.backgroundColor = KCDesign.screenBackground
-                effect.isOpaque = true
-            } else if looksLikeSidebarChrome {
-                if view.backgroundColor == nil || (view.backgroundColor?.cgColor.alpha ?? 1) < 0.95 {
+            let looksLikeSidebarChrome = view.bounds.width > 40
+                && view.bounds.width <= maxSidebarWidth
+                && view.bounds.height > root.bounds.height * 0.45
+            if looksLikeSidebarChrome {
+                if view.backgroundColor != KCDesign.screenBackground {
                     view.backgroundColor = KCDesign.screenBackground
                 }
                 view.isOpaque = true
