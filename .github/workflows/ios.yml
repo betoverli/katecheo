@@ -77,6 +77,7 @@ jobs:
           run_unit_tests() {
             local DEST="$1"
             echo "Running KatecheoTests on $DEST"
+            # Per-test allowance fails fast on layout/keyboard hangs instead of eating 90m.
             xcodebuild \
               -project ios/App/Katecheo.xcodeproj \
               -scheme Katecheo \
@@ -86,17 +87,44 @@ jobs:
               -derivedDataPath "${RUNNER_TEMP}/katecheo-ios" \
               -parallel-testing-enabled NO \
               -skip-testing:KatecheoUITests \
+              -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 90 \
+              -maximum-test-execution-time-allowance 180 \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
               DEVELOPMENT_TEAM="" \
               test
           }
+          # Hard cap per destination (~25m) so a stuck xcodebuild cannot burn the 90m job.
+          run_unit_tests_capped() {
+            local DEST="$1"
+            local LOG="${RUNNER_TEMP}/katecheo-tests-$(echo "$DEST" | tr -c 'A-Za-z0-9' '_').log"
+            set +e
+            run_unit_tests "$DEST" > >(tee "$LOG") 2>&1 &
+            local PID=$!
+            local ELAPSED=0
+            local LIMIT=1500
+            while kill -0 "$PID" 2>/dev/null; do
+              if [ "$ELAPSED" -ge "$LIMIT" ]; then
+                echo "::error::KatecheoTests exceeded ${LIMIT}s on $DEST — killing hung xcodebuild (pid $PID)"
+                kill -TERM "$PID" 2>/dev/null || true
+                sleep 5
+                kill -KILL "$PID" 2>/dev/null || true
+                wait "$PID" 2>/dev/null
+                return 124
+              fi
+              sleep 15
+              ELAPSED=$((ELAPSED + 15))
+            done
+            wait "$PID"
+            return $?
+          }
           set +e
-          run_unit_tests "$DEST_IPHONE"
+          run_unit_tests_capped "$DEST_IPHONE"
           TEST_STATUS=$?
           if [ "$TEST_STATUS" -eq 0 ]; then
-            run_unit_tests "$DEST_IPAD"
+            run_unit_tests_capped "$DEST_IPAD"
             TEST_STATUS=$?
           fi
           set -e

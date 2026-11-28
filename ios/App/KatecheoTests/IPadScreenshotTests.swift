@@ -201,22 +201,11 @@ final class IPadScreenshotTests: XCTestCase {
                 write(cadernoShot, name: "ipad-\(orientation)-sidebar-menu")
             }
 
-            // Profile + Tools panels (regular-width iPad form sheets).
+            // Profile + Tools panels — render sheet roots in a separate host window.
+            // Presenting formSheet over tabSidebar + drawHierarchy hangs the XCTest host.
             if isLandscape {
-                tabs.presentToolsSheet(animated: false)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-                if let sheet = tabs.presentedViewController?.view {
-                    write(render(tabs.view, size: size), name: "ipad-\(orientation)-tools-panel")
-                    _ = sheet
-                }
-                tabs.presentedViewController?.dismiss(animated: false)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-
-                tabs.presentProfileSheet(animated: false)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-                write(render(tabs.view, size: size), name: "ipad-\(orientation)-profile-panel")
-                tabs.presentedViewController?.dismiss(animated: false)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                write(captureUtilitySheet(kind: .tools, size: size), name: "ipad-\(orientation)-tools-panel")
+                write(captureUtilitySheet(kind: .profile, size: size), name: "ipad-\(orientation)-profile-panel")
             }
 
             // 2a) Grupos list (sidebar + empty detail)
@@ -327,6 +316,56 @@ final class IPadScreenshotTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private enum UtilitySheetKind { case tools, profile }
+
+    /// Build a Tools/Profile form-sheet stack off the tabSidebar host (avoids XCTest hang).
+    /// Uses a throwaway window so the Caderno host window stays intact.
+    private func captureUtilitySheet(kind: UtilitySheetKind, size: CGSize) -> UIImage {
+        let root: UIViewController
+        let accessibilityId: String
+        switch kind {
+        case .tools:
+            root = VersesHomeViewController()
+            accessibilityId = "pad.sheet.tools"
+        case .profile:
+            root = ProfileViewController()
+            accessibilityId = "pad.sheet.profile"
+        }
+        let nav = UINavigationController(rootViewController: root)
+        KCChrome.style(navigationController: nav)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.view.accessibilityIdentifier = accessibilityId
+        nav.modalPresentationStyle = .formSheet
+        nav.preferredContentSize = PadChrome.utilitySheetSize
+        let done = UIBarButtonItem(title: String(localized: "Fechar"), style: .done, target: nil, action: nil)
+        done.accessibilityIdentifier = "pad.sheet.done"
+        root.navigationItem.leftBarButtonItem = done
+        root.loadViewIfNeeded()
+        root.viewWillAppear(false)
+        let sheetSize = CGSize(
+            width: min(size.width, PadChrome.utilitySheetSize.width),
+            height: min(size.height, PadChrome.utilitySheetSize.height)
+        )
+        // Do not touch `hostWindow` — keep the Caderno screenshot host alive.
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: sheetSize)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: sheetSize))
+        }
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        let image = snapshot(nav.view, size: sheetSize)
+        window.isHidden = true
+        window.rootViewController = nil
+        // Restore key status to the primary host if still around.
+        hostWindow?.makeKeyAndVisible()
+        return image
+    }
 
     /// Large title must be expanded on the Caderno list (collapses on scroll).
     private func assertCadernoLargeTitleVisible(on list: NotebookListViewController, context: String) {

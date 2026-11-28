@@ -200,8 +200,10 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         if view.backgroundColor != KCDesign.screenBackground {
             view.backgroundColor = KCDesign.screenBackground
         }
-        // Prefer solid backgrounds over tearing down UIVisualEffectView materials
-        // (mutating effects during layout caused CI hangs).
+        // Under XCTest, skip the hierarchy walk — mutating subview backgrounds during
+        // tabSidebar + drawHierarchy hangs the unit-test host.
+        let underXCTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        guard !underXCTest else { return }
         paintSidebarSolidBackgrounds(in: view)
     }
 

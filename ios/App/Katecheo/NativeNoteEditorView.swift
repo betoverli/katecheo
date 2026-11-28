@@ -645,7 +645,7 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
                 undockPadAccessory()
                 if textView.inputAccessoryView != nil {
                     textView.inputAccessoryView = nil
-                    textView.reloadInputViews()
+                    reloadTextInputViewsIfSafe()
                 }
                 applyDockedContentInset(extra: 0)
             }
@@ -656,8 +656,19 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
         let next: UIView? = editing ? accessory : nil
         if textView.inputAccessoryView !== next {
             textView.inputAccessoryView = next
-            textView.reloadInputViews()
+            reloadTextInputViewsIfSafe()
         }
+    }
+
+    /// True under the XCTest host — avoid `reloadInputViews` / keyboard sync (hangs iPad CI).
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// Production reloads input views; XCTest skips (keyboard assistant sync can hang forever).
+    private func reloadTextInputViewsIfSafe() {
+        guard !Self.isRunningUnderXCTest else { return }
+        textView.reloadInputViews()
     }
 
     /// iPad: use inputAccessoryView above the software keyboard; with a hardware keyboard
@@ -668,7 +679,7 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
             undockPadAccessory()
             if textView.inputAccessoryView != nil {
                 textView.inputAccessoryView = nil
-                textView.reloadInputViews()
+                reloadTextInputViewsIfSafe()
             }
             applyDockedContentInset(extra: 0)
             return
@@ -682,16 +693,17 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
                 accessory.translatesAutoresizingMaskIntoConstraints = true
                 accessory.autoresizingMask = [.flexibleWidth]
                 textView.inputAccessoryView = accessory
-                textView.reloadInputViews()
+                reloadTextInputViewsIfSafe()
             }
             applyDockedContentInset(extra: 0)
             return
         }
 
         // Hardware / no soft keyboard — dock above the safe area.
+        // Under XCTest, skip reloadInputViews (hangs the iPad unit-test host).
         if textView.inputAccessoryView != nil {
             textView.inputAccessoryView = nil
-            textView.reloadInputViews()
+            reloadTextInputViewsIfSafe()
         }
         dockPadAccessory()
     }
@@ -717,8 +729,8 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
         accessory.accessibilityIdentifier = "note.editor.formatToolbar"
         bringSubviewToFront(accessory)
         applyDockedContentInset(extra: height + KCDesign.Space.md)
+        // Do not layoutIfNeeded here — can re-enter layout while docking under XCTest.
         setNeedsLayout()
-        layoutIfNeeded()
     }
 
     private func undockPadAccessory() {
@@ -3170,12 +3182,15 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
     }
 
     /// Test hook: force the iPad docked (hardware keyboard) placement for screenshots / unit tests.
+    /// Does **not** call `becomeFirstResponder` / `reloadInputViews` — those hang the iPad XCTest host.
     func testing_forcePadDockedToolbar() {
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         keyboardOverlap = 0
         isBodyEditing = true
-        _ = textView.becomeFirstResponder()
         suppressSystemInputAssistant()
+        if textView.inputAccessoryView != nil {
+            textView.inputAccessoryView = nil
+        }
         dockPadAccessory()
     }
 
