@@ -381,9 +381,12 @@ final class KCNotificationsBellButton: UIControl {
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.contentMode = .scaleAspectFit
-        iconView.tintColor = KCDesign.accent
-        iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)
-        iconView.image = UIImage(systemName: "bell")
+        // Template SF Symbol in the system bar-item foreground (matches plain bar items).
+        iconView.tintColor = .label
+        iconView.image = UIImage(
+            systemName: "bell",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+        )
         iconView.isUserInteractionEnabled = false
         addSubview(iconView)
 

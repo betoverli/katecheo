@@ -28,10 +28,11 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
         let createItem: UIBarButtonItem
         if PadChrome.isPad {
             // Compact + only — Tools/Profile live in the main menu / tab sidebar.
-            createItem = UIBarButtonItem(
-                barButtonSystemItem: .add,
+            createItem = KCChrome.makeSymbolBarButton(
+                systemName: "plus",
                 target: self,
-                action: #selector(createGroup)
+                action: #selector(createGroup),
+                accessibilityLabel: String(localized: "Novo grupo")
             )
         } else {
             createItem = UIBarButtonItem(
@@ -40,8 +41,8 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
                 target: self,
                 action: #selector(createGroup)
             )
+            createItem.accessibilityLabel = String(localized: "Novo grupo")
         }
-        createItem.accessibilityLabel = String(localized: "Novo grupo")
         navigationItem.rightBarButtonItems = [createItem]
 
         search.searchResultsUpdater = self

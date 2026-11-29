@@ -21,12 +21,6 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         super.viewDidLoad()
         KCChrome.styleScreen(view)
         delegate = self
-        tabBar.tintColor = KCDesign.accent
-        tabBar.unselectedItemTintColor = .secondaryLabel
-        tabBar.standardAppearance.backgroundColor = KCDesign.screenBackground
-        if #available(iOS 15.0, *) {
-            tabBar.scrollEdgeAppearance?.backgroundColor = KCDesign.screenBackground
-        }
 
         let notebook = NotebookChrome.makeTabRoot()
         notebook.tabBarItem = UITabBarItem(
@@ -201,6 +195,7 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         if view.backgroundColor != KCDesign.screenBackground {
             view.backgroundColor = KCDesign.screenBackground
         }
+        view.isOpaque = true
     }
 
     /// True when the interface is landscape (window scene, else bounds).

@@ -179,59 +179,15 @@ enum KCDesign {
 // MARK: - Chrome (nav + tab)
 
 enum KCChrome {
-    /// Apply brand tint + nav/tab appearances once at launch.
+    /// App-wide chrome setup. Intentionally empty of appearance proxies: the brand
+    /// accent comes from `window.tintColor` (SceneDelegate), and tab / nav / bar items
+    /// keep iOS 26 system rendering (Liquid Glass, template SF Symbols, system labels).
     static func applyAppWide() {
         precondition(Thread.isMainThread)
-        let accent = KCDesign.accent
-        UIView.appearance().tintColor = accent
-
-        // Opaque + identical in every state so the large-title band never flashes a
-        // lighter surface than the list (Profile-matched screenBackground).
-        let nav = makeNavigationBarAppearance()
-        let navProxy = UINavigationBar.appearance()
-        navProxy.tintColor = accent
-        navProxy.standardAppearance = nav
-        navProxy.compactAppearance = nav
-        navProxy.scrollEdgeAppearance = nav
-        if #available(iOS 15.0, *) {
-            navProxy.compactScrollEdgeAppearance = nav
-        }
-
-        let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundColor = KCDesign.screenBackground
-        tab.shadowColor = .clear
-        let tabItem = UITabBarItemAppearance()
-        tabItem.normal.iconColor = .secondaryLabel
-        tabItem.normal.titleTextAttributes = [
-            .foregroundColor: UIColor.secondaryLabel,
-            .font: KCDesign.caption(),
-        ]
-        tabItem.selected.iconColor = accent
-        tabItem.selected.titleTextAttributes = [
-            .foregroundColor: accent,
-            .font: KCDesign.caption(),
-        ]
-        tab.stackedLayoutAppearance = tabItem
-        tab.inlineLayoutAppearance = tabItem
-        tab.compactInlineLayoutAppearance = tabItem
-
-        let tabProxy = UITabBar.appearance()
-        tabProxy.tintColor = accent
-        tabProxy.unselectedItemTintColor = .secondaryLabel
-        tabProxy.standardAppearance = tab
-        if #available(iOS 15.0, *) {
-            tabProxy.scrollEdgeAppearance = tab
-        }
-
-        UIRefreshControl.appearance().tintColor = accent
-        UISearchBar.appearance().tintColor = accent
-        UIBarButtonItem.appearance().tintColor = accent
     }
 
     static func style(navigationController: UINavigationController) {
         navigationController.navigationBar.prefersLargeTitles = true
-        navigationController.navigationBar.tintColor = KCDesign.accent
         applyNavigationBarAppearance(to: navigationController.navigationBar)
         navigationController.view.backgroundColor = KCDesign.screenBackground
     }
@@ -244,22 +200,8 @@ enum KCChrome {
         nav.configureWithOpaqueBackground()
         nav.backgroundColor = background
         nav.backgroundEffect = nil
-        nav.titleTextAttributes = [
-            .foregroundColor: UIColor.label,
-            .font: KCDesign.preferred(.headline, weight: .semibold),
-        ]
-        nav.largeTitleTextAttributes = [
-            .foregroundColor: UIColor.label,
-            .font: KCDesign.preferred(.largeTitle, weight: .bold),
-        ]
+        // Background only — titles and bar button items keep system colors/rendering.
         nav.shadowColor = .clear
-        // Keep bar button titles/icons on accent — never white-on-beige (sheet Close).
-        let button = UIBarButtonItemAppearance()
-        button.normal.titleTextAttributes = [.foregroundColor: KCDesign.accent]
-        button.highlighted.titleTextAttributes = [.foregroundColor: KCDesign.accent]
-        button.disabled.titleTextAttributes = [.foregroundColor: KCDesign.accent.withAlphaComponent(0.4)]
-        nav.buttonAppearance = button
-        nav.doneButtonAppearance = button
         return nav
     }
 
@@ -277,6 +219,23 @@ enum KCChrome {
         bar.isTranslucent = false
         bar.barTintColor = background
         bar.backgroundColor = background
+    }
+
+    /// Plain template SF Symbol bar item — system Liquid Glass rendering, no recolor.
+    static func makeSymbolBarButton(
+        systemName: String,
+        target: Any?,
+        action: Selector,
+        accessibilityLabel: String
+    ) -> UIBarButtonItem {
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: systemName),
+            style: .plain,
+            target: target,
+            action: action
+        )
+        item.accessibilityLabel = accessibilityLabel
+        return item
     }
 
     /// Note-editor paper (warm canvas) — not tab chrome.

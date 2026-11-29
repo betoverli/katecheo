@@ -87,10 +87,14 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         applySyncState(.idle)
 
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), style: .plain, target: self, action: #selector(openMore)),
+            KCChrome.makeSymbolBarButton(
+                systemName: "ellipsis.circle",
+                target: self,
+                action: #selector(openMore),
+                accessibilityLabel: String(localized: "Mais opções da nota")
+            ),
             UIBarButtonItem(customView: syncButton),
         ]
-        navigationItem.rightBarButtonItems?.first?.accessibilityLabel = String(localized: "Mais opções da nota")
 
         // Whole-note speaker lives in the editor tags strip (scrolls with content) — no pinned top chrome.
         editor.delegate = self
@@ -99,9 +103,16 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
 
         editorTopConstraint = editor.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
         editorBottomConstraint = editor.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        // Leading-aligned (Apple Notes): fill the column — never center a narrow readable guide.
-        editorLeadingConstraint = editor.leadingAnchor.constraint(equalTo: view.leadingAnchor)
-        editorTrailingConstraint = editor.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        // Pin to the safe area so a tiled / floating primary column's leading inset
+        // actually clears the list (view.leadingAnchor ignored UIKit's tile inset and
+        // drew title/body under the Caderno panel). Still leading-aligned inside the
+        // detail column — never a centered readable guide.
+        editorLeadingConstraint = editor.leadingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.leadingAnchor
+        )
+        editorTrailingConstraint = editor.trailingAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.trailingAnchor
+        )
         editorTrailingConstraint?.priority = .defaultHigh
         editorMaxWidthConstraint = editor.widthAnchor.constraint(
             lessThanOrEqualToConstant: PadChrome.editorMaxReadableWidth
@@ -430,7 +441,7 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         switch state {
         case .idle, .synced:
             symbol = "checkmark.icloud"
-            color = KCDesign.accent.withAlphaComponent(state == .idle ? 0.35 : 0.85)
+            color = state == .idle ? .tertiaryLabel : .secondaryLabel
             label = String(localized: "Nota sincronizada")
         case .saving:
             symbol = "arrow.triangle.2.circlepath.icloud"
@@ -438,11 +449,13 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             label = String(localized: "Salvando…")
         case .pendingLocal:
             symbol = "icloud.and.arrow.up"
-            color = KCDesign.accent
+            color = .label
             label = String(localized: "Salvo neste aparelho")
         }
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        syncButton.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+        // Template glyph tinted with a semantic label color (system bar rendering).
+        let image = UIImage(systemName: symbol, withConfiguration: config)
+        syncButton.setImage(image, for: .normal)
         syncButton.tintColor = color
         syncButton.accessibilityLabel = label
         syncButton.accessibilityValue = label

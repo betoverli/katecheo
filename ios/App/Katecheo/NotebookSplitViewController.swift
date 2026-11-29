@@ -71,6 +71,9 @@ final class NotebookSplitViewController: UISplitViewController, UISplitViewContr
         super.viewDidLoad()
         KCChrome.styleScreen(view)
         view.accessibilityIdentifier = "caderno.split"
+        // Opaque list column so portrait overlay never ghosts editor ink underneath.
+        primaryNav.view.backgroundColor = KCDesign.screenBackground
+        primaryNav.view.isOpaque = true
         stampColumnAccessibilityIds()
         showEmptyDetail(animated: false)
     }
@@ -111,6 +114,11 @@ final class NotebookSplitViewController: UISplitViewController, UISplitViewContr
         // panel frames so the detail paints full-bleed under the list (TF 499).
         installSecondaryRoot(detail, animated: animated)
         detail.ensureEditorContentVisible()
+        // Re-assert tile after the detail lands (tabSidebar + multi-scene can leave
+        // preferredSplitBehavior stale until the next layout cycle).
+        PadChrome.applyNotesFolderSplitChrome(to: self)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
     }
 
     /// Clears the detail column back to the empty state (after delete / deselect).
@@ -278,8 +286,8 @@ final class NotebookEmptyDetailViewController: UIViewController {
         view.addSubview(empty)
         NSLayoutConstraint.activate([
             empty.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            empty.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            empty.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            empty.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            empty.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             empty.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         empty.show(

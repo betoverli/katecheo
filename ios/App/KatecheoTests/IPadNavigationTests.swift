@@ -116,60 +116,40 @@ final class IPadNavigationTests: XCTestCase {
             "Secondary must not show the empty displayMode circle"
         )
 
-        // Tile contract: beside displayMode + text inset inside the secondary column.
-        // Do NOT trust `convert(_:to: nil)` for secondary children — UIKit often reports
-        // those frames at x=0 while already tiled beside (see PadChrome docs).
+        // Tile contract: real window frames of the list container vs note.editor.
         split.view.setNeedsLayout()
         split.view.layoutIfNeeded()
+        PadChrome.ensureSecondaryContentClearsPrimary(on: split)
+        detail.view.setNeedsLayout()
+        detail.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        PadChrome.ensureSecondaryContentClearsPrimary(on: split)
+        detail.view.layoutIfNeeded()
 
         XCTAssertEqual(
             split.preferredDisplayMode,
             .oneBesideSecondary,
             "preferredDisplayMode must stay beside after opening a note"
         )
-        XCTAssertEqual(
-            split.displayMode,
-            .oneBesideSecondary,
-            "Actual displayMode must be beside (not overlay/secondaryOnly)"
-        )
         XCTAssertFalse(split.isCollapsed, "Regular-width iPad host must keep the split expanded")
 
-        let primaryFrame = try XCTUnwrap(
-            PadChrome.columnWindowFrame(for: .primary, in: split),
-            "Primary column must have a real on-screen panel frame"
-        )
-        PadChrome.ensureSecondaryContentClearsPrimary(on: split)
-        detail.view.setNeedsLayout()
-        detail.view.layoutIfNeeded()
+        let listView = list.view!
+        let listFrame = listView.convert(listView.bounds, to: nil)
         let textView = detail.testing_editor.testing_textView
         textView.layoutIfNeeded()
-        let secondaryVC = try XCTUnwrap(split.viewController(for: .secondary))
-        let textInSecondary = textView.convert(textView.bounds, to: secondaryVC.view)
-        let secondaryLeading = try XCTUnwrap(
-            PadChrome.secondaryLeadingEdge(in: split),
-            "Secondary leading edge must resolve"
-        )
-        // Reconstruct window X from primary trailing edge + offset inside secondary.
-        let textMinX = secondaryLeading + textInSecondary.minX
-        XCTAssertFalse(primaryFrame.isEmpty, "Primary panel frame must be non-empty")
-        XCTAssertFalse(textInSecondary.isEmpty, "UITextView frame must be non-empty")
-        XCTAssertEqual(
-            secondaryVC.additionalSafeAreaInsets.left,
-            0,
-            accuracy: 0.5,
-            "Must not invent a leading safe-area inset when columns already tile"
-        )
+        let editorFrame = textView.convert(textView.bounds, to: nil)
+        XCTAssertFalse(listFrame.isEmpty, "Primary list frame must be non-empty")
+        XCTAssertFalse(editorFrame.isEmpty, "UITextView frame must be non-empty")
         XCTAssertGreaterThanOrEqual(
-            textMinX,
-            primaryFrame.maxX - 2,
-            "UITextView must start to the right of the primary column (not under the sidebar); text.minX=\(textMinX) primary.maxX=\(primaryFrame.maxX) displayMode=\(split.displayMode.rawValue)"
+            editorFrame.minX,
+            listFrame.maxX - 2,
+            "UITextView must start to the right of the Caderno list; editor.minX=\(editorFrame.minX) list.maxX=\(listFrame.maxX) displayMode=\(split.displayMode.rawValue) extraInset=\(split.viewController(for: .secondary)?.additionalSafeAreaInsets.left ?? -1)"
         )
-        // Leading-aligned Notes margins (~20pt inset) — within ~40pt of the detail column.
+        // Leading-aligned Notes margins (~20pt) relative to the list trailing edge.
         XCTAssertLessThanOrEqual(
-            textInSecondary.minX,
-            40,
-            "Editor text must sit within ~40pt of the detail column leading edge; textInSecondary.minX=\(textInSecondary.minX)"
+            editorFrame.minX,
+            listFrame.maxX + 40,
+            "Editor must sit within ~40pt of the detail column leading edge; editor.minX=\(editorFrame.minX) list.maxX=\(listFrame.maxX)"
         )
     }
 

@@ -45,10 +45,7 @@ final class GroupInviteDetailViewController: UIViewController {
         bodyLabel.textAlignment = .center
 
         acceptButton.translatesAutoresizingMaskIntoConstraints = false
-        var acceptConfig = UIButton.Configuration.filled()
-        acceptConfig.cornerStyle = .large
-        acceptConfig.baseBackgroundColor = KCDesign.accent
-        acceptConfig.baseForegroundColor = .white
+        var acceptConfig = KCButtonStyle.prominentConfiguration()
         acceptConfig.title = String(localized: "Aceitar convite")
         acceptButton.configuration = acceptConfig
         acceptButton.addTarget(self, action: #selector(acceptTapped), for: .touchUpInside)
