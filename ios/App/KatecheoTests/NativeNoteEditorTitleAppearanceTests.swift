@@ -273,6 +273,7 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         editor.overrideUserInterfaceStyle = .light
         editor.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertLessThan(try bodyLuma(), 0.45, "back to light must be dark again (luma=\(try bodyLuma()))")
+        let backToLight = try bodyLuma()
+        XCTAssertLessThan(backToLight, 0.45, "back to light must be dark again (luma=\(backToLight))")
     }
 }
