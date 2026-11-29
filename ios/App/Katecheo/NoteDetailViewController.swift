@@ -89,9 +89,65 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         navigationItem.compactScrollEdgeAppearance = appearance
     }
 
+    /// Appearances of the item below us, saved while we make it transparent too.
+    private struct SavedBarAppearances {
+        weak var owner: UIViewController?
+        var standard: UINavigationBarAppearance?
+        var scrollEdge: UINavigationBarAppearance?
+        var compact: UINavigationBarAppearance?
+        var compactScrollEdge: UINavigationBarAppearance?
+    }
+    private var savedBelowAppearances: SavedBarAppearances?
+
     override func willMove(toParent parent: UIViewController?) {
         super.willMove(toParent: parent)
+        if let nav = parent as? UINavigationController {
+            makeItemBelowTransparent(in: nav)
+        }
         testing_lifecycleProbe?("willMove")
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        // Only fires once a pop has really completed (never for a cancelled swipe-back).
+        if parent == nil { restoreItemBelow() }
+    }
+
+    /// UIKit switches the shared bar to the DESTINATION item's appearance the moment a pop
+    /// starts. If that were the list's opaque dark fill, a dark band would cover the top of the
+    /// still-visible Light note. While the note is on the stack the list's own item therefore
+    /// carries the same transparent appearance (visually identical: the nav background behind it
+    /// is the same dark), and it is restored when the pop completes. Per-item only — the shared
+    /// bar, its appearance and its style are never touched.
+    private func makeItemBelowTransparent(in nav: UINavigationController) {
+        guard savedBelowAppearances == nil,
+              let below = nav.viewControllers.last(where: { $0 !== self })
+        else { return }
+        let item = below.navigationItem
+        savedBelowAppearances = SavedBarAppearances(
+            owner: below,
+            standard: item.standardAppearance,
+            scrollEdge: item.scrollEdgeAppearance,
+            compact: item.compactAppearance,
+            compactScrollEdge: item.compactScrollEdgeAppearance
+        )
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        appearance.shadowColor = .clear
+        item.standardAppearance = appearance
+        item.scrollEdgeAppearance = appearance
+        item.compactAppearance = appearance
+        item.compactScrollEdgeAppearance = appearance
+    }
+
+    private func restoreItemBelow() {
+        guard let saved = savedBelowAppearances else { return }
+        savedBelowAppearances = nil
+        guard let item = saved.owner?.navigationItem else { return }
+        item.standardAppearance = saved.standard
+        item.scrollEdgeAppearance = saved.scrollEdge
+        item.compactAppearance = saved.compact
+        item.compactScrollEdgeAppearance = saved.compactScrollEdge
     }
 
     /// Note id for split routing / selection highlight.

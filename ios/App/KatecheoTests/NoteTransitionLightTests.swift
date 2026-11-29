@@ -118,7 +118,16 @@ final class NoteTransitionLightTests: XCTestCase {
                 XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .dark, "\(context): bar / list title resolve Dark")
                 XCTAssertEqual(nav.traitCollection.userInterfaceStyle, .dark, "\(context): nav resolves Dark")
             }
-            guard noteOnScreen else { return }
+            guard noteOnScreen else {
+                XCTAssertNil(list.navigationItem.standardAppearance, "\(context): list item appearance restored (unset)")
+                XCTAssertNil(list.navigationItem.scrollEdgeAppearance, "\(context): list item scroll-edge appearance restored (unset)")
+                return
+            }
+            // While the note is up the list's own item is transparent too, so the bar UIKit
+            // switches to at pop start can't cover the note's top with an opaque dark band.
+            let below = list.navigationItem.standardAppearance
+            XCTAssertNotNil(below, "\(context): list item carries the transparent appearance")
+            XCTAssertNil(below?.backgroundColor, "\(context): …with no fill")
             XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note VC Light")
             XCTAssertEqual(detail.testing_editor.overrideUserInterfaceStyle, .light, "\(context): editor Light")
             if darkPropagated, detail.isViewLoaded {
