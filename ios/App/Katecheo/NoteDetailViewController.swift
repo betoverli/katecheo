@@ -87,7 +87,7 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         applySyncState(.idle)
 
         navigationItem.rightBarButtonItems = [
-            KCChrome.makeBrandBarButton(
+            KCChrome.makeSymbolBarButton(
                 systemName: "ellipsis.circle",
                 target: self,
                 action: #selector(openMore),
@@ -95,7 +95,6 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             ),
             UIBarButtonItem(customView: syncButton),
         ]
-        KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
 
         // Whole-note speaker lives in the editor tags strip (scrolls with content) — no pinned top chrome.
         editor.delegate = self
@@ -379,8 +378,6 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         if let nav = navigationController {
             KCChrome.applyNavigationBarAppearance(to: nav.navigationBar, background: KCDesign.canvas)
             nav.view.backgroundColor = KCDesign.canvas
-            KCChrome.applyBrandTint(to: navigationItem.rightBarButtonItems)
-            KCChrome.applyBrandTint(to: navigationItem.leftBarButtonItems)
         }
     }
 
@@ -444,7 +441,7 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         switch state {
         case .idle, .synced:
             symbol = "checkmark.icloud"
-            color = KCDesign.accent.withAlphaComponent(state == .idle ? 0.35 : 0.85)
+            color = state == .idle ? .tertiaryLabel : .secondaryLabel
             label = String(localized: "Nota sincronizada")
         case .saving:
             symbol = "arrow.triangle.2.circlepath.icloud"
@@ -452,13 +449,12 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             label = String(localized: "Salvando…")
         case .pendingLocal:
             symbol = "icloud.and.arrow.up"
-            color = KCDesign.accent
+            color = .label
             label = String(localized: "Salvo neste aparelho")
         }
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        // `.alwaysOriginal` — liquid-glass nav chrome bleaches template glyphs to white.
-        let image = UIImage(systemName: symbol, withConfiguration: config)?
-            .withTintColor(color.resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal)
+        // Template glyph tinted with a semantic label color (system bar rendering).
+        let image = UIImage(systemName: symbol, withConfiguration: config)
         syncButton.setImage(image, for: .normal)
         syncButton.tintColor = color
         syncButton.accessibilityLabel = label

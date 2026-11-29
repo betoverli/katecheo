@@ -21,7 +21,6 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         super.viewDidLoad()
         KCChrome.styleScreen(view)
         delegate = self
-        applyTabBarTitleContrast()
 
         let notebook = NotebookChrome.makeTabRoot()
         notebook.tabBarItem = UITabBarItem(
@@ -67,7 +66,6 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         if UITestSeed.preferGruposTab {
             selectedIndex = 1
         }
-        applyTabItemTitleColors()
 
         if PadChrome.isPad {
             // iPadOS 18+: system sidebar ↔ top tab bar (user toggle, system-persisted).
@@ -198,56 +196,6 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
             view.backgroundColor = KCDesign.screenBackground
         }
         view.isOpaque = true
-    }
-
-    /// Per-item title colors — iPadOS top-tab / liquid glass can ignore appearance proxies.
-    private func applyTabItemTitleColors() {
-        let normal: [NSAttributedString.Key: Any] = [
-            .foregroundColor: UIColor.secondaryLabel,
-            .font: KCDesign.caption(),
-        ]
-        let selected: [NSAttributedString.Key: Any] = [
-            .foregroundColor: KCDesign.accent,
-            .font: KCDesign.caption(),
-        ]
-        for item in viewControllers?.compactMap(\.tabBarItem) ?? [] {
-            item.setTitleTextAttributes(normal, for: .normal)
-            item.setTitleTextAttributes(selected, for: .selected)
-            item.setTitleTextAttributes(selected, for: .highlighted)
-        }
-    }
-
-    /// Cream `screenBackground` + iPadOS top-tab chrome can leave title glyphs white
-    /// (invisible). Re-apply the full opaque appearance with brand/secondary labels.
-    private func applyTabBarTitleContrast() {
-        let appearance = UITabBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = KCDesign.screenBackground
-        appearance.shadowColor = .clear
-        let item = UITabBarItemAppearance()
-        item.normal.iconColor = .secondaryLabel
-        item.normal.titleTextAttributes = [
-            .foregroundColor: UIColor.secondaryLabel,
-            .font: KCDesign.caption(),
-        ]
-        item.selected.iconColor = KCDesign.accent
-        item.selected.titleTextAttributes = [
-            .foregroundColor: KCDesign.accent,
-            .font: KCDesign.caption(),
-        ]
-        appearance.stackedLayoutAppearance = item
-        appearance.inlineLayoutAppearance = item
-        appearance.compactInlineLayoutAppearance = item
-
-        tabBar.tintColor = KCDesign.accent
-        tabBar.unselectedItemTintColor = .secondaryLabel
-        tabBar.isTranslucent = false
-        tabBar.barTintColor = KCDesign.screenBackground
-        tabBar.backgroundColor = KCDesign.screenBackground
-        tabBar.standardAppearance = appearance
-        if #available(iOS 15.0, *) {
-            tabBar.scrollEdgeAppearance = appearance
-        }
     }
 
     /// True when the interface is landscape (window scene, else bounds).

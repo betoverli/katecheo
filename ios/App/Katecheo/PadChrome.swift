@@ -257,15 +257,13 @@ enum PadChrome {
 
     @MainActor
     private static func installDoneButton(on root: UIViewController, nav: UINavigationController) {
+        // Standard system close (xmark) — no prominent/tinted "done" pill.
         let done = UIBarButtonItem(
-            title: String(localized: "Fechar"),
-            style: .done,
-            target: nil,
-            action: nil
+            systemItem: .close,
+            primaryAction: UIAction { [weak nav] _ in
+                nav?.dismiss(animated: true)
+            }
         )
-        done.primaryAction = UIAction { [weak nav] _ in
-            nav?.dismiss(animated: true)
-        }
         done.accessibilityLabel = String(localized: "Fechar")
         done.accessibilityIdentifier = "pad.sheet.done"
         if root.navigationItem.leftBarButtonItem == nil {
