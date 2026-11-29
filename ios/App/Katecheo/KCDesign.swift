@@ -46,6 +46,12 @@ enum KCDesign {
     }
 
     /// Concrete title/body ink on `canvas` — not dynamic `.label` (washes out in split snapshots).
+    /// Live editor ink: resolves against the text view's current traits, so a
+    /// light↔dark flip repaints existing text without reloading the note.
+    static let editorInkDynamic = UIColor { traits in
+        editorInk(for: traits.userInterfaceStyle == .dark ? .dark : .light)
+    }
+
     static func editorInk(for style: UIUserInterfaceStyle) -> UIColor {
         if style == .dark {
             return UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1)

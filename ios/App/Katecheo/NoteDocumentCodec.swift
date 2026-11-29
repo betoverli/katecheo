@@ -405,8 +405,8 @@ enum NoteDocumentCodec {
         // Breathing room between paragraphs (reading + editing) — not blank lines.
         style.paragraphSpacing = 10
         var font = UIFont.preferredFont(forTextStyle: .body)
-        // Concrete ink — dynamic `.label` can wash out on warm canvas in split snapshots.
-        var foreground: UIColor = KCDesign.editorInk(for: .light)
+        // Dynamic editor ink (light/dark ink tokens) — repaints live on trait changes.
+        var foreground: UIColor = KCDesign.editorInkDynamic
         switch type {
         case "heading":
             font = UIFont.preferredFont(forTextStyle: id == "title" ? .title1 : .title2)
@@ -418,7 +418,7 @@ enum NoteDocumentCodec {
             font = KCDesign.preferred(.title3, weight: .semibold)
             style.paragraphSpacingBefore = 14
             style.paragraphSpacing = 8
-            foreground = KCDesign.editorInk(for: .light)
+            foreground = KCDesign.editorInkDynamic
             _ = speakers
         case "bullet", "numbered", "check":
             // Marker on first line; wraps hang by the measured marker width (TF210).
@@ -433,8 +433,10 @@ enum NoteDocumentCodec {
             style.firstLineHeadIndent = quoteInset
             style.tailIndent = -4
             style.lineSpacing = 2
-            style.paragraphSpacingBefore = 4
-            style.paragraphSpacing = 4
+            // Breathing room around the quote block; consecutive quote paragraphs are
+            // tightened to `quoteInnerSpacing` by `normalizeQuoteRunSpacing`.
+            style.paragraphSpacingBefore = quoteOuterSpacing
+            style.paragraphSpacing = quoteOuterSpacing
             font = UIFont.preferredFont(forTextStyle: .body).italic()
         default:
             // Normal paragraphs: aligned wraps (web `.note-line` — no hanging indent).
@@ -516,6 +518,37 @@ enum NoteDocumentCodec {
             }
         }
         return text
+    }
+
+    /// Space before / after a quote block (comfortable, ~Apple Notes).
+    static let quoteOuterSpacing: CGFloat = 14
+    /// Space between paragraphs inside one quote block.
+    static let quoteInnerSpacing: CGFloat = 4
+
+    /// Outer spacing only on the first/last paragraph of each quote run. Returns true if changed.
+    @discardableResult
+    static func normalizeQuoteRunSpacing(in storage: NSMutableAttributedString) -> Bool {
+        var changed = false
+        let ns = storage.string as NSString
+        for spec in quoteBlockSpecs(in: storage) {
+            var paragraphs: [NSRange] = []
+            ns.enumerateSubstrings(in: spec, options: [.byParagraphs, .substringNotRequired]) { _, range, _, _ in
+                paragraphs.append(range)
+            }
+            for (i, range) in paragraphs.enumerated() where range.location < storage.length {
+                guard let old = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle else { continue }
+                let before = i == 0 ? quoteOuterSpacing : quoteInnerSpacing
+                let after = i == paragraphs.count - 1 ? quoteOuterSpacing : quoteInnerSpacing
+                if abs(old.paragraphSpacingBefore - before) < 0.01, abs(old.paragraphSpacing - after) < 0.01 { continue }
+                let style = (old.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                style.paragraphSpacingBefore = before
+                style.paragraphSpacing = after
+                let full = NSRange(location: range.location, length: min(NSMaxRange(range) + 1, storage.length) - range.location)
+                storage.addAttribute(.paragraphStyle, value: style, range: full)
+                changed = true
+            }
+        }
+        return changed
     }
 
     /// Merged character ranges for consecutive quote paragraphs (one continuous chrome block).
