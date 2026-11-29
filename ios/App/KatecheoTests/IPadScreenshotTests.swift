@@ -10,6 +10,9 @@ final class IPadScreenshotTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
+        // Drop in-memory SWR notes so Caderno paints the seeded disk list (not a
+        // stale suite cache that omits the screenshot note id → selection assert fails).
+        NativeSWR.invalidate(.notes, .granted)
         LocalNoteCache.saveNotes([])
         LocalSessionCache.clearGroups()
         LocalGroupNotesCache.clearAll()
@@ -22,6 +25,7 @@ final class IPadScreenshotTests: XCTestCase {
         hostWindow?.isHidden = true
         hostWindow = nil
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        NativeSWR.invalidate(.notes, .granted)
         LocalNoteCache.saveNotes([])
         LocalSessionCache.clearGroups()
         LocalGroupNotesCache.clearAll()
@@ -39,7 +43,8 @@ final class IPadScreenshotTests: XCTestCase {
             title: "Nota iPad",
             body: "Texto do corpo da nota aberto no detalhe."
         )
-        // Wipe then seed — prior NoteDetail autosaves must not win row 0.
+        // Wipe then seed — prior NoteDetail autosaves / SWR memory must not win row 0.
+        NativeSWR.invalidate(.notes, .granted)
         LocalNoteCache.saveNotes([])
         LocalNoteCache.saveNotes([titled])
 
@@ -134,10 +139,14 @@ final class IPadScreenshotTests: XCTestCase {
             )
             XCTAssertNil(detail.navigationItem.leftBarButtonItem, "No ghost displayMode button")
             // Re-assert highlight after detail layout / cache paint races settle.
+            XCTAssertGreaterThan(list.testing_filteredRowCount, 0, "Caderno list must still have the seeded note")
             list.highlightSelectedNote(id: titled.id)
             list.view.layoutIfNeeded()
             XCTAssertEqual(list.testing_highlightedNoteId, titled.id, "Open note row must stay highlighted")
-            XCTAssertTrue(list.testing_hasSelectedRow, "UITableView selection must survive reload")
+            XCTAssertTrue(
+                list.testing_hasSelectedRow,
+                "UITableView selection must survive reload (filtered=\(list.testing_filteredRowCount))"
+            )
 
             // Real frame tile: editor clears the Caderno list container.
             XCTAssertEqual(split.preferredDisplayMode, .oneBesideSecondary)
@@ -281,6 +290,8 @@ final class IPadScreenshotTests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone screenshot")
 
         let titled = Self.sampleNote(title: "Nota iPhone", body: "Corpo no Caderno.")
+        NativeSWR.invalidate(.notes, .granted)
+        LocalNoteCache.saveNotes([])
         LocalNoteCache.saveNotes([titled])
         let group = Self.sampleGroup()
         LocalSessionCache.saveGroups([group])
