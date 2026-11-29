@@ -15,21 +15,17 @@ enum PadChrome {
     /// Minimum horizontal text-container inset on regular-width iPad (Notes-like margin).
     static let editorHorizontalInset: CGFloat = 20
 
-    /// Symmetric iPad editor margin for a column of `width`: grows with the window
-    /// (~4% per side) and, on very wide columns, centers a readable measure — the
-    /// same value is used for left and right so both margins always match.
+    /// Symmetric iPad editor margin, a pure function of the editor's OWN width — never of
+    /// split columns, display mode or window kind. ~6% per side, clamped 20–96pt, so it
+    /// adapts to columns shown/hidden, Split View, Slide Over, rotation and window resize.
     static func editorHorizontalInset(forWidth width: CGFloat) -> CGFloat {
         guard width > 0 else { return editorHorizontalInset }
-        let proportional = min(max(width * 0.04, editorHorizontalInset), 48)
-        let centering = (width - editorMaxReadableWidth) / 2
-        return max(proportional, centering)
+        return min(max(width * 0.06, editorHorizontalInset), 96)
     }
 
     /// Pre-#136 iPhone / compact text-container inset (`KCDesign.Space.md`).
     static let phoneEditorHorizontalInset: CGFloat = 16
 
-    /// Max text measure on very wide windows (extra width becomes equal side margins).
-    static let editorMaxReadableWidth: CGFloat = 820
 
     /// Large form sheet size (Profile / Tools) — App Store account–like panel.
     static let utilitySheetSize = CGSize(width: 540, height: 720)

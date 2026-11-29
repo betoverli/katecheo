@@ -412,13 +412,18 @@ final class IPadNavigationTests: XCTestCase {
     }
 
     func testPad_editorInset_isDynamicWithWidthAndSymmetric() {
-        let narrow = PadChrome.editorHorizontalInset(forWidth: 600)
-        let mid = PadChrome.editorHorizontalInset(forWidth: 820)
-        let wide = PadChrome.editorHorizontalInset(forWidth: 1366)
-        XCTAssertGreaterThanOrEqual(narrow, PadChrome.editorHorizontalInset)
-        XCTAssertGreaterThanOrEqual(mid, narrow)
-        XCTAssertGreaterThan(wide, mid, "margins grow with the window; both sides use the same value")
-        // Text measure never exceeds the readable cap.
-        XCTAssertLessThanOrEqual(1366 - 2 * wide, PadChrome.editorMaxReadableWidth + 0.5)
+        var previous: CGFloat = 0
+        for width in stride(from: CGFloat(320), through: 1500, by: 60) {
+            let inset = PadChrome.editorHorizontalInset(forWidth: width)
+            XCTAssertGreaterThanOrEqual(inset, PadChrome.editorHorizontalInset)
+            XCTAssertLessThanOrEqual(inset, 96)
+            XCTAssertGreaterThanOrEqual(inset, previous, "margin never shrinks as the editor widens")
+            previous = inset
+        }
+        XCTAssertGreaterThan(
+            PadChrome.editorHorizontalInset(forWidth: 1180),
+            PadChrome.editorHorizontalInset(forWidth: 805),
+            "margins follow the editor width (columns hidden → wider note → wider margins)"
+        )
     }
 }

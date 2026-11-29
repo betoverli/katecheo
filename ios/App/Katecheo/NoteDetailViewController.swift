@@ -178,6 +178,9 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // Margins derive only from the editor's own width — re-check on every layout
+        // (column show/hide, Split View / Slide Over, rotation, window resize).
+        updateEditorReadingInsets()
         // Split secondary often loads at width 0; once the column has size, force glyphs.
         let width = view.bounds.width
         if width > 1, !didEnsureGlyphsForCurrentBounds {
