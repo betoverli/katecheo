@@ -401,7 +401,14 @@ final class IPadScreenshotTests: XCTestCase {
     func testCapture_iPhone_formatToolbar() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone screenshot")
         let size = CGSize(width: 390, height: 220)
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        // Scene-attached (an unattached window drawHierarchy-renders black).
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        }
         // Deliberately NOT setting window.tintColor — the keyboard window is untinted.
         let host = UIViewController()
         host.view.backgroundColor = KCDesign.screenBackground
