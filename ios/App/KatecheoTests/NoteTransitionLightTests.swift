@@ -105,20 +105,25 @@ final class NoteTransitionLightTests: XCTestCase {
             ))
         }
 
-        /// The note is Light; the list, the shared nav + bar (and so the list's large title) are
-        /// untouched: never overridden and, when the app Dark override propagates, resolving Dark.
+        let lightTrait = UITraitCollection(userInterfaceStyle: .light)
+
+        /// The note is Light; the list (body + title), the nav controller and the shared bar's
+        /// appearance stay the app's. The bar's STYLE is Light only while the note is up (light
+        /// glass pills) — which is safe for the list title because it carries fixed colours.
         func assertState(_ context: String, noteOnScreen: Bool) {
-            XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified, "\(context): shared bar is never overridden")
             XCTAssertEqual(nav.overrideUserInterfaceStyle, .dark, "\(context): nav keeps the app theme (no Light override)")
             XCTAssertEqual(list.overrideUserInterfaceStyle, .unspecified, "\(context): list VC never overridden")
             XCTAssertEqual(nav.navigationBar.standardAppearance.backgroundColor, barBg, "\(context): shared bar appearance untouched")
             XCTAssertEqual(nav.view.backgroundColor, navBgBefore, "\(context): nav background untouched")
             if darkPropagated {
                 XCTAssertEqual(list.view.traitCollection.userInterfaceStyle, .dark, "\(context): list body resolves Dark")
-                XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .dark, "\(context): bar / list title resolve Dark")
                 XCTAssertEqual(nav.traitCollection.userInterfaceStyle, .dark, "\(context): nav resolves Dark")
             }
             guard noteOnScreen else {
+                XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified, "\(context): bar back to the app style")
+                if darkPropagated {
+                    XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .dark, "\(context): list pills / title resolve Dark")
+                }
                 XCTAssertNil(list.navigationItem.standardAppearance, "\(context): list item appearance restored (unset)")
                 XCTAssertNil(list.navigationItem.scrollEdgeAppearance, "\(context): list item scroll-edge appearance restored (unset)")
                 return
@@ -128,6 +133,16 @@ final class NoteTransitionLightTests: XCTestCase {
             let below = list.navigationItem.standardAppearance
             XCTAssertNotNil(below, "\(context): list item carries the transparent appearance")
             XCTAssertNil(below?.backgroundColor, "\(context): …with no fill")
+            // The list title must stay white whatever the bar's style is: FIXED colours (not the
+            // dynamic label), bright even when resolved against a Light trait.
+            for (name, attrs) in [("title", below?.titleTextAttributes), ("large title", below?.largeTitleTextAttributes)] {
+                let ink = attrs?[.foregroundColor] as? UIColor
+                XCTAssertNotNil(ink, "\(context): list \(name) colour is explicit")
+                if darkPropagated, let ink {
+                    XCTAssertGreaterThan(luma(ink.resolvedColor(with: lightTrait)), 0.7, "\(context): list \(name) stays white even under a Light bar")
+                    XCTAssertGreaterThan(luma(ink.resolvedColor(with: nav.navigationBar.traitCollection)), 0.7, "\(context): list \(name) is white under the bar's current style")
+                }
+            }
             XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note VC Light")
             XCTAssertEqual(detail.testing_editor.overrideUserInterfaceStyle, .light, "\(context): editor Light")
             if darkPropagated, detail.isViewLoaded {
@@ -149,9 +164,17 @@ final class NoteTransitionLightTests: XCTestCase {
         assertState("push, first frame", noteOnScreen: true)
         spin(0.05)
         NSLog("KC_TRANSITION push-mid coordinator=\(nav.transitionCoordinator != nil)")
+        waitUntil { nav.navigationBar.overrideUserInterfaceStyle == .light }
         assertState("push, mid transition", noteOnScreen: true)
         spin(0.8)
         assertState("push, settled", noteOnScreen: true)
+        // SETTLED note: the bar is Light (light glass pills, as in app-light) while the list /
+        // nav stay Dark and the list title is still white.
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "settled note: bar is Light")
+        if darkPropagated {
+            XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .light, "settled note: bar resolves Light")
+            XCTAssertEqual(list.view.traitCollection.userInterfaceStyle, .dark, "settled note: list body still Dark")
+        }
 
         // The note's own item carries the transparent per-item appearance (note canvas shows
         // under the glass bar) — the shared bar's appearance stays the list's.
@@ -166,11 +189,11 @@ final class NoteTransitionLightTests: XCTestCase {
         let willDisappear = try XCTUnwrap(samples.first { $0.phase == "viewWillDisappear" }, "viewWillDisappear ran")
         XCTAssertEqual(willDisappear.detail, .light, "viewWillDisappear: note override kept")
         XCTAssertEqual(willDisappear.editor, .light, "viewWillDisappear: editor override kept")
-        XCTAssertEqual(willDisappear.navBar, .unspecified, "viewWillDisappear: shared bar not overridden")
         XCTAssertEqual(willDisappear.nav, .dark, "viewWillDisappear: nav not overridden to Light")
         assertState("pop, first frame", noteOnScreen: true)
         spin(0.05)
         NSLog("KC_TRANSITION pop-mid coordinator=\(nav.transitionCoordinator != nil)")
+        waitUntil { nav.navigationBar.overrideUserInterfaceStyle == .unspecified }
         assertState("pop, mid transition", noteOnScreen: true)
         spin(0.9)
         XCTAssertNil(detail.parent, "pop completed")
@@ -196,9 +219,14 @@ final class NoteTransitionLightTests: XCTestCase {
         for s in samples {
             XCTAssertEqual(s.detail, .light, "\(s.phase): note VC Light")
             XCTAssertEqual(s.editor, .light, "\(s.phase): editor Light")
-            XCTAssertEqual(s.navBar, .unspecified, "\(s.phase): shared bar not overridden")
             XCTAssertEqual(s.nav, .dark, "\(s.phase): nav not overridden")
         }
+        XCTAssertEqual(samples.first { $0.phase == "willMove" }?.navBar, .unspecified, "willMove: bar still the app style")
+        waitUntil { nav.navigationBar.overrideUserInterfaceStyle == .light }
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "note on top: bar Light (light glass pills)")
+        nav.popViewController(animated: false)
+        waitUntil { nav.navigationBar.overrideUserInterfaceStyle == .unspecified }
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified, "after pop: bar back to the app style")
     }
 
     func testLightNotesOff_neverOverrides() throws {
@@ -208,8 +236,19 @@ final class NoteTransitionLightTests: XCTestCase {
         let detail = NoteDetailViewController(noteId: "note-transition-off", initial: makeNote("note-transition-off"))
         XCTAssertEqual(detail.overrideUserInterfaceStyle, .unspecified)
         nav.pushViewController(detail, animated: false)
+        spin(0.1)
         XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified)
         XCTAssertEqual(nav.overrideUserInterfaceStyle, .dark)
         XCTAssertEqual(detail.testing_editor.overrideUserInterfaceStyle, .unspecified)
+    }
+
+    /// End-state rule for the bar style (also what a cancelled swipe-back settles to: the real
+    /// top item decides, so a cancelled pop leaves the bar Light for the note still on top).
+    func testBarStyleRule() {
+        AppAppearance.setKeepEditorInLightMode(true)
+        XCTAssertEqual(NoteDetailViewController.barStyle(noteOnTop: true), .light)
+        XCTAssertEqual(NoteDetailViewController.barStyle(noteOnTop: false), .unspecified)
+        AppAppearance.setKeepEditorInLightMode(false)
+        XCTAssertEqual(NoteDetailViewController.barStyle(noteOnTop: true), .unspecified)
     }
 }

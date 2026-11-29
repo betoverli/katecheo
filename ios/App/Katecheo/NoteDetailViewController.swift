@@ -79,14 +79,51 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
     /// Per-item bar appearance: transparent, so the note's own canvas shows behind the glass
     /// bar. UIKit applies it only while this item is on top — the list's bar (opaque, app
     /// theme) is never touched, so its large title can't flash light.
-    private func applyNoteBarAppearance() {
+    private func applyNoteBarAppearance(largeTitleInk: UIColor? = nil) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         appearance.shadowColor = .clear
+        if let ink = largeTitleInk {
+            // The note never shows a large title, but UIKit may draw the OUTGOING list title with
+            // the destination item's attributes — keep them the list's fixed colour.
+            appearance.largeTitleTextAttributes = [.foregroundColor: ink]
+        }
         navigationItem.standardAppearance = appearance
         navigationItem.scrollEdgeAppearance = appearance
         navigationItem.compactAppearance = appearance
         navigationItem.compactScrollEdgeAppearance = appearance
+    }
+
+    // MARK: Bar style (light glass pills)
+
+    /// Bar style for an end state: `.light` (when "light notes" is on) while a note is the top
+    /// item, so the glass pills render as light glass over the light note; the app theme otherwise.
+    static func barStyle(noteOnTop: Bool) -> UIUserInterfaceStyle {
+        noteOnTop ? lightNotesStyle : .unspecified
+    }
+
+    /// Sets the (shared) bar's style for `noteWillBeTop`, alongside the transition so it animates
+    /// with the push / pop, and re-derives it from the REAL top item when the transition ends —
+    /// which also covers a cancelled interactive swipe-back (the note is top again → Light).
+    /// Safe for the list's title: while a note is on the stack the list item carries fixed,
+    /// pre-resolved title colours (see `makeItemBelowTransparent`), so the bar's style never
+    /// reaches it.
+    private func syncBarStyle(noteWillBeTop: Bool) {
+        guard let nav = navigationController else { return }
+        let bar = nav.navigationBar
+        let settle: () -> Void = { [weak nav, weak bar] in
+            guard let nav, let bar else { return }
+            bar.overrideUserInterfaceStyle = Self.barStyle(noteOnTop: nav.topViewController is NoteDetailViewController)
+        }
+        let now: () -> Void = { [weak bar] in
+            bar?.overrideUserInterfaceStyle = Self.barStyle(noteOnTop: noteWillBeTop)
+        }
+        if let coordinator = transitionCoordinator {
+            let queued = coordinator.animate(alongsideTransition: { _ in now() }, completion: { _ in settle() })
+            if !queued { now() }
+        } else {
+            now()
+        }
     }
 
     /// Appearances of the item below us, saved while we make it transparent too.
@@ -131,13 +168,20 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             compact: item.compactAppearance,
             compactScrollEdge: item.compactScrollEdgeAppearance
         )
+        // Fixed, pre-resolved title colours (resolved against the list's CURRENT style, before the
+        // bar is ever switched to Light for the note) — so the list's large / inline title stays
+        // white in a dark app no matter what style the bar has while the note is on top.
+        let ink = UIColor.label.resolvedColor(with: nav.view.traitCollection)
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         appearance.shadowColor = .clear
+        appearance.titleTextAttributes = [.foregroundColor: ink]
+        appearance.largeTitleTextAttributes = [.foregroundColor: ink]
         item.standardAppearance = appearance
         item.scrollEdgeAppearance = appearance
         item.compactAppearance = appearance
         item.compactScrollEdgeAppearance = appearance
+        applyNoteBarAppearance(largeTitleInk: ink)
     }
 
     private func restoreItemBelow() {
@@ -285,6 +329,7 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        syncBarStyle(noteWillBeTop: true) // light glass pills while the note is up
         // Keep the nav compact while editing (parent Caderno uses large titles).
         navigationController?.navigationBar.prefersLargeTitles = false
         applySplitSecondaryChrome()
@@ -397,6 +442,13 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         defer { testing_lifecycleProbe?("viewWillDisappear") }
+        if let nav = navigationController {
+            let top = nav.topViewController
+            if top !== self || isMovingFromParent {
+                // Popping to the list (→ app style again) or replaced by another note (stays Light).
+                syncBarStyle(noteWillBeTop: top is NoteDetailViewController && top !== self)
+            }
+        }
         if isMovingFromParent || isBeingDismissed {
             if !isGrantedReadOnly {
                 // Flush editor document (incl. tags + noteSpeakerId on documentBase)

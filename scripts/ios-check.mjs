@@ -1881,8 +1881,20 @@ try {
   ) {
     errors.push("NoteDetail tem de pintar o canvas sob uma barra transparente por navigationItem (standard/scrollEdge/compact).");
   }
-  if (/navigationBar\.overrideUserInterfaceStyle|navigationController\?\.overrideUserInterfaceStyle|nav\.overrideUserInterfaceStyle|applyNavigationBarAppearance/.test(noteDetail)) {
-    errors.push("NoteDetail não pode sobrepor estilo nem restilizar a UINavigationBar/NavigationController partilhada (pisca o título da lista).");
+  // The bar STYLE may be Light only while a note is on top (light glass pills), set alongside the
+  // transition, and only because the list item below carries FIXED title colours. The nav
+  // controller itself and the shared bar APPEARANCE must never be touched.
+  if (/navigationController\?\.overrideUserInterfaceStyle|nav\.overrideUserInterfaceStyle|applyNavigationBarAppearance/.test(noteDetail)) {
+    errors.push("NoteDetail não pode sobrepor o estilo do NavigationController nem restilizar a aparência partilhada da UINavigationBar.");
+  }
+  if (
+    !noteDetail.includes("syncBarStyle") ||
+    !noteDetail.includes("coordinator.animate(alongsideTransition") ||
+    !noteDetail.includes("titleTextAttributes") ||
+    !noteDetail.includes("largeTitleTextAttributes") ||
+    !noteDetail.includes("resolvedColor(with: nav.view.traitCollection)")
+  ) {
+    errors.push("NoteDetail: o estilo Light da barra tem de ser aplicado junto da transição e o título da lista tem de ter cores fixas (sem piscar).");
   }
   const codec = read("ios/App/Katecheo/NoteDocumentCodec.swift");
   if (!codec.includes("final class BibleRefPillAttachment") || !codec.includes("renderedInterfaceStyle")) {
