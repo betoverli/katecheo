@@ -142,16 +142,8 @@ final class IPadScreenshotTests: XCTestCase {
                 XCTAssertEqual(split.preferredSplitBehavior, .tile)
             }
             assertEditorClearsList(list: list, detail: detail, context: "\(orientation) caderno-note")
-            try assertBarButtonsUseBrandTint(
-                on: list.navigationController?.navigationBar,
-                items: list.navigationItem.rightBarButtonItems,
-                context: "\(orientation) caderno list"
-            )
-            try assertBarButtonsUseBrandTint(
-                on: detail.navigationController?.navigationBar,
-                items: detail.navigationItem.rightBarButtonItems,
-                context: "\(orientation) caderno editor"
-            )
+            assertSystemBarItems(list.navigationItem.rightBarButtonItems, context: "\(orientation) caderno list")
+            assertSystemBarItems(detail.navigationItem.rightBarButtonItems, context: "\(orientation) caderno editor")
 
             list.testing_scrollToTopForLargeTitle()
             tabs.view.layoutIfNeeded()
@@ -160,6 +152,16 @@ final class IPadScreenshotTests: XCTestCase {
             write(cadernoShot, name: "ipad-\(orientation)-caderno-note")
             // Top tab bar (sidebar collapsed) — titles must contrast on cream.
             write(cadernoShot, name: "ipad-\(orientation)-top-tabbar")
+            if isLandscape {
+                // Same screen in Dark Mode — chrome must stay legible in both appearances.
+                window.overrideUserInterfaceStyle = .dark
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                tabs.view.layoutIfNeeded()
+                write(render(tabs.view, size: size, priming: detail), name: "ipad-\(orientation)-caderno-note-dark")
+                window.overrideUserInterfaceStyle = .unspecified
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                tabs.view.layoutIfNeeded()
+            }
 
             // Edit mode with Katecheo format toolbar (docked hardware-keyboard path).
             if isLandscape {
@@ -288,6 +290,13 @@ final class IPadScreenshotTests: XCTestCase {
         tabs.loadViewIfNeeded()
         tabs.view.layoutIfNeeded()
         write(render(tabs.view, size: size), name: "iphone-caderno")
+        window.overrideUserInterfaceStyle = .dark
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        tabs.view.layoutIfNeeded()
+        write(render(tabs.view, size: size), name: "iphone-caderno-dark")
+        window.overrideUserInterfaceStyle = .unspecified
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        tabs.view.layoutIfNeeded()
 
         // Note editor — pre-#136 horizontal margins (also harvested into ipad-chrome artifact).
         if let nav = tabs.viewControllers?.first as? UINavigationController,
@@ -320,6 +329,12 @@ final class IPadScreenshotTests: XCTestCase {
         }
         tabs.view.layoutIfNeeded()
         write(render(tabs.view, size: size), name: "iphone-grupos")
+
+        // Perfil tab (iPhone keeps Tools / Profile as tab roots).
+        tabs.selectedIndex = 3
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        tabs.view.layoutIfNeeded()
+        write(render(tabs.view, size: size), name: "iphone-profile")
         window.isHidden = true
         hostWindow = nil
     }
@@ -381,50 +396,21 @@ final class IPadScreenshotTests: XCTestCase {
         }
     }
 
-    /// Caderno … / bell / + and editor cloud / … must use brand accent (not white-on-cream).
-    private func assertBarButtonsUseBrandTint(
-        on bar: UINavigationBar?,
-        items: [UIBarButtonItem]?,
-        context: String
-    ) throws {
-        let bar = try XCTUnwrap(bar, "\(context): navigation bar")
-        let traits = bar.traitCollection
-        let expected = KCDesign.accent.resolvedColor(with: traits)
-        assertResolvedColor(
-            (bar.tintColor ?? .clear).resolvedColor(with: traits),
-            equals: expected,
-            context: "\(context): navigationBar.tintColor"
-        )
-        // Brand glyph hosts (… / +) — skip sync custom view (state-dependent alpha).
-        let brandLabels: Set<String> = [
-            String(localized: "Mais opções"),
-            String(localized: "Mais opções da nota"),
-            String(localized: "Nova nota"),
-            String(localized: "Novo grupo"),
-        ]
-        var sawBrandButton = false
-        for item in items ?? [] {
-            guard let button = item.customView as? UIButton else { continue }
-            let label = button.accessibilityLabel ?? item.accessibilityLabel ?? ""
-            guard brandLabels.contains(label) else { continue }
-            sawBrandButton = true
-            assertResolvedColor(
-                (button.tintColor ?? .clear).resolvedColor(with: traits),
-                equals: expected,
-                context: "\(context): \(label) tint"
-            )
+    /// Bar items stay native: template SF Symbols, no per-item tint / recolor hacks.
+    private func assertSystemBarItems(_ items: [UIBarButtonItem]?, context: String) {
+        let items = items ?? []
+        XCTAssertFalse(items.isEmpty, "\(context): expected trailing bar items")
+        for item in items {
+            let label = item.accessibilityLabel ?? item.customView?.accessibilityLabel ?? "?"
+            XCTAssertNil(item.tintColor, "\(context): \(label) must keep the system bar tint")
+            if let image = item.image {
+                XCTAssertNotEqual(
+                    image.renderingMode,
+                    .alwaysOriginal,
+                    "\(context): \(label) must be a template SF Symbol"
+                )
+            }
         }
-        XCTAssertTrue(sawBrandButton, "\(context): expected a brand …/+ bar button to assert")
-    }
-
-    private func assertResolvedColor(_ actual: UIColor, equals expected: UIColor, context: String) {
-        var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0, aa: CGFloat = 0
-        var er: CGFloat = 0, eg: CGFloat = 0, eb: CGFloat = 0, ea: CGFloat = 0
-        XCTAssertTrue(actual.getRed(&ar, green: &ag, blue: &ab, alpha: &aa), "\(context): actual RGB")
-        XCTAssertTrue(expected.getRed(&er, green: &eg, blue: &eb, alpha: &ea), "\(context): expected RGB")
-        XCTAssertEqual(ar, er, accuracy: 0.02, "\(context): red")
-        XCTAssertEqual(ag, eg, accuracy: 0.02, "\(context): green")
-        XCTAssertEqual(ab, eb, accuracy: 0.02, "\(context): blue")
     }
 
     /// Honest tile geometry: note.editor window frame clears the Caderno list container.
@@ -489,6 +475,14 @@ final class IPadScreenshotTests: XCTestCase {
             CATransaction.flush()
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
             view.layoutIfNeeded()
+        }
+        // Honest capture: the composited window (Liquid Glass, vibrancy, tab titles)
+        // via drawHierarchy. `layer.render` cannot draw iOS 26 glass and produced
+        // white / duplicated labels that do not exist on device.
+        if let window = view.window {
+            CATransaction.flush()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            return snapshotWindow(window, size: size)
         }
         return snapshot(view, size: size)
     }
