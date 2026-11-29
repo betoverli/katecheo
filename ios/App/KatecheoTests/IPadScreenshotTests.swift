@@ -443,6 +443,86 @@ final class IPadScreenshotTests: XCTestCase {
         hostWindow = nil
     }
 
+    /// App Dark + light notes: capture the note (and its nav bar) right before the push,
+    /// early and mid push, settled, early and mid pop, and after the pop. Everything that
+    /// belongs to the note must be Light in every frame.
+    func testCapture_noteTransition_lightNotesInDarkApp() throws {
+        let prefix = isPad ? "ipad" : "iphone"
+        let size = isPad ? CGSize(width: 820, height: 1000) : CGSize(width: 390, height: 844)
+        AppAppearance.setTheme("dark")
+        AppAppearance.setKeepEditorInLightMode(true)
+        defer {
+            AppAppearance.setKeepEditorInLightMode(false)
+            AppAppearance.setTheme("system")
+        }
+        let note = Self.sampleNote(id: "transition-shot", title: "Nota de teste", body: "Texto do corpo para ver a transição de entrada e saída da nota.")
+        LocalNoteCache.saveNotes([note])
+
+        let list = UIViewController()
+        list.view.backgroundColor = KCDesign.screenBackground
+        list.title = "Caderno"
+        let nav = UINavigationController(rootViewController: list)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.overrideUserInterfaceStyle = .dark
+        let window = attachWindow(root: nav, size: size)
+        window.overrideUserInterfaceStyle = .dark
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let darkPropagated = list.view.traitCollection.userInterfaceStyle == .dark
+
+        let detail = NoteDetailViewController(noteId: note.id, initial: note)
+        // PNG encode + attachment writes take longer than the 0.35s transition, so grab the
+        // frames in memory back-to-back and write them to disk only at the end.
+        var pending: [(String, UIImage)] = []
+        func grab(_ name: String) {
+            pending.append((name, snapshotWindow(window, size: size)))
+        }
+        func assertLight(_ context: String) {
+            // Only while a transition is really in flight: once the pop has completed the shared
+            // bar is (correctly) handed back to the list.
+            if context.hasPrefix("pop"), nav.transitionCoordinator == nil {
+                NSLog("KC_TRANSITION \(context): pop already completed, skipping in-flight assert")
+                return
+            }
+            NSLog("KC_TRANSITION \(context): in flight=\(nav.transitionCoordinator != nil) bar=\(nav.navigationBar.overrideUserInterfaceStyle.rawValue)")
+            XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note Light")
+            XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "\(context): nav bar Light")
+            if darkPropagated, detail.isViewLoaded {
+                XCTAssertEqual(detail.view.traitCollection.userInterfaceStyle, .light, "\(context): note view Light")
+                XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .light, "\(context): bar Light")
+            }
+        }
+        grab("\(prefix)-transition-1-before-push")
+
+        nav.pushViewController(detail, animated: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        assertLight("push early")
+        grab("\(prefix)-transition-2-push-early")
+        assertLight("push mid")
+        grab("\(prefix)-transition-3-push-mid")
+        assertLight("push late")
+        grab("\(prefix)-transition-3b-push-late")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        assertLight("push settled")
+        detail.ensureEditorContentVisible()
+        grab("\(prefix)-transition-4-push-end")
+
+        nav.popViewController(animated: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        assertLight("pop early")
+        grab("\(prefix)-transition-5-pop-early")
+        assertLight("pop mid")
+        grab("\(prefix)-transition-6-pop-mid")
+        assertLight("pop late")
+        grab("\(prefix)-transition-6b-pop-late")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        grab("\(prefix)-transition-7-after-pop")
+        for (name, image) in pending { write(image, name: name) }
+        // Let the pop's async persist land before tearDown wipes the note cache.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        window.isHidden = true
+        hostWindow = nil
+    }
+
     /// iPhone format toolbar as it appears in the keyboard window (no app-window tint):
     /// icons must match the iPad bar's accent, light and dark.
     func testCapture_iPhone_formatToolbar() throws {

@@ -113,6 +113,7 @@
 		TBTENT12FED7965001685TB /* NativeNoteEditorTitleEnterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBTENT11FED7965001685TB /* NativeNoteEditorTitleEnterTests.swift */; };
 		TBHQTE12FED7965001685TB /* NativeNoteEditorHeaderQuoteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBHQTE11FED7965001685TB /* NativeNoteEditorHeaderQuoteTests.swift */; };
 		TBACBAR2FED7965001685TB /* NativeNoteEditorAccessoryBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBACBAR1FED7965001685TB /* NativeNoteEditorAccessoryBarTests.swift */; };
+		TBNTRANS2FED7965001685TB /* NoteTransitionLightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBNTRANS1FED7965001685TB /* NoteTransitionLightTests.swift */; };
 		KCONB12FED7965001685V2 /* OnboardingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCONB11FED7965001685V2 /* OnboardingStore.swift */; };
 		KCUISEED2FED7965001685V2 /* UITestSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCUISEED1FED7965001685V2 /* UITestSeed.swift */; };
 		KCONB22FED7965001685V2 /* OnboardingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCONB21FED7965001685V2 /* OnboardingViewController.swift */; };
@@ -223,6 +224,7 @@
 		TBTENT11FED7965001685TB /* NativeNoteEditorTitleEnterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeNoteEditorTitleEnterTests.swift; sourceTree = "<group>"; };
 		TBHQTE11FED7965001685TB /* NativeNoteEditorHeaderQuoteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeNoteEditorHeaderQuoteTests.swift; sourceTree = "<group>"; };
 		TBACBAR1FED7965001685TB /* NativeNoteEditorAccessoryBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeNoteEditorAccessoryBarTests.swift; sourceTree = "<group>"; };
+		TBNTRANS1FED7965001685TB /* NoteTransitionLightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTransitionLightTests.swift; sourceTree = "<group>"; };
 		F5A2C0112FED796500168570 /* GroupsListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupsListViewController.swift; sourceTree = "<group>"; };
 		F5A3D0112FED796500168580 /* ProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileViewController.swift; sourceTree = "<group>"; };
 		F5A3D0132FED796500168580 /* ProfileSettingsScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSettingsScreens.swift; sourceTree = "<group>"; };
@@ -452,6 +454,7 @@
 				TBTENT11FED7965001685TB /* NativeNoteEditorTitleEnterTests.swift */,
 				TBHQTE11FED7965001685TB /* NativeNoteEditorHeaderQuoteTests.swift */,
 				TBACBAR1FED7965001685TB /* NativeNoteEditorAccessoryBarTests.swift */,
+				TBNTRANS1FED7965001685TB /* NoteTransitionLightTests.swift */,
 				KCSWR21FED7965001685V2 /* NativeSWRCacheTests.swift */,
 				KCOFFL21FED7965001685OF /* OfflineNotePersistenceTests.swift */,
 				KCCARET1FED7965001685CA /* NoteDetailCaretPreservationTests.swift */,
@@ -767,6 +770,7 @@
 				TBTENT12FED7965001685TB /* NativeNoteEditorTitleEnterTests.swift in Sources */,
 				TBHQTE12FED7965001685TB /* NativeNoteEditorHeaderQuoteTests.swift in Sources */,
 				TBACBAR2FED7965001685TB /* NativeNoteEditorAccessoryBarTests.swift in Sources */,
+				TBNTRANS2FED7965001685TB /* NoteTransitionLightTests.swift in Sources */,
 				KCSWR22FED7965001685V2 /* NativeSWRCacheTests.swift in Sources */,
 				KCOFFL22FED7965001685OF /* OfflineNotePersistenceTests.swift in Sources */,
 				KCCARET2FED7965001685CA /* NoteDetailCaretPreservationTests.swift in Sources */,

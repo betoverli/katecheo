@@ -29,7 +29,7 @@ final class Build238FeedbackTests: XCTestCase {
         detail.loadViewIfNeeded()
         detail.viewWillAppear(false)
         XCTAssertEqual(detail.overrideUserInterfaceStyle, .light)
-        XCTAssertEqual(nav.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "nav bar (not the whole nav) is Light")
         detail.viewWillDisappear(false)
         // Simulate pop
         detail.removeFromParent()
