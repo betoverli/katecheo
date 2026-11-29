@@ -164,6 +164,16 @@ final class IPadScreenshotTests: XCTestCase {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.3))
                 tabs.view.layoutIfNeeded()
                 write(render(tabs.view, size: size, priming: detail), name: "ipad-\(orientation)-caderno-note-dark")
+                // App Dark + "light notes" switched ON while this note is open: it flips live.
+                AppAppearance.setKeepEditorInLightMode(true)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                tabs.view.layoutIfNeeded()
+                XCTAssertEqual(
+                    detail.testing_editor.testing_textView.traitCollection.userInterfaceStyle, .light,
+                    "light-notes toggle must apply to the open iPad note without reopening"
+                )
+                write(render(tabs.view, size: size, priming: detail), name: "ipad-\(orientation)-note-light-in-dark-app")
+                AppAppearance.setKeepEditorInLightMode(false)
                 window.overrideUserInterfaceStyle = .unspecified
                 RunLoop.current.run(until: Date().addingTimeInterval(0.3))
                 tabs.view.layoutIfNeeded()
@@ -199,6 +209,32 @@ final class IPadScreenshotTests: XCTestCase {
                 if !isLandscape {
                     // Opaque overlay shot — list covers leading edge; editor stays full layout.
                     write(sidebarShot, name: "ipad-\(orientation)-sidebar-overlay")
+                }
+                // Columns shown / hidden x light / dark: the note's margins come from the
+                // editor's own width, so they stay equal left/right at every width.
+                if isLandscape {
+                    for style in [UIUserInterfaceStyle.light, .dark] {
+                        window.overrideUserInterfaceStyle = style
+                        for hidden in [false, true] {
+                            tabs.applyTabSidebarForScreenshotsIfNeeded(sidebarHidden: hidden)
+                            PadChrome.ensureSecondaryContentClearsPrimary(on: split)
+                            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                            tabs.view.layoutIfNeeded()
+                            detail.ensureEditorContentVisible()
+                            assertEditorMarginsSymmetric(detail: detail, context: "columns \(hidden ? "hidden" : "shown") \(style == .dark ? "dark" : "light")")
+                            let inset = detail.testing_editor.testing_textView.textContainerInset
+                            let width = detail.testing_editor.bounds.width
+                            XCTAssertEqual(inset.left, PadChrome.editorHorizontalInset(forWidth: width), accuracy: 0.5, "margin derives from editor width \(width)")
+                            write(
+                                render(tabs.view, size: size, priming: detail),
+                                name: "ipad-landscape-columns-\(hidden ? "hidden" : "shown")-\(style == .dark ? "dark" : "light")"
+                            )
+                        }
+                    }
+                    window.overrideUserInterfaceStyle = .unspecified
+                    tabs.applyTabSidebarForScreenshotsIfNeeded(sidebarHidden: false)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                    tabs.view.layoutIfNeeded()
                 }
                 // Restore top-tab shell for Grupos / sheet captures (avoids lingering sidebar).
                 tabs.sidebar.isHidden = true
@@ -320,6 +356,21 @@ final class IPadScreenshotTests: XCTestCase {
                     let inset = detail.testing_editor.testing_textView.textContainerInset.left
                     XCTAssertEqual(inset, PadChrome.phoneEditorHorizontalInset, accuracy: 0.5)
                     write(render(tabs.view, size: size, priming: detail), name: "iphone-note-editor")
+                    // App Dark + "light notes" ON while the note is open → flips live.
+                    window.overrideUserInterfaceStyle = .dark
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                    AppAppearance.setKeepEditorInLightMode(true)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                    tabs.view.layoutIfNeeded()
+                    XCTAssertEqual(
+                        detail.testing_editor.testing_textView.traitCollection.userInterfaceStyle, .light,
+                        "light-notes toggle must apply to the open iPhone note without reopening"
+                    )
+                    write(render(tabs.view, size: size, priming: detail), name: "iphone-note-light-in-dark-app")
+                    AppAppearance.setKeepEditorInLightMode(false)
+                    window.overrideUserInterfaceStyle = .unspecified
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                    tabs.view.layoutIfNeeded()
                     // Also under the ipad-chrome artifact name pattern requested for the PR.
                     write(render(tabs.view, size: size, priming: detail), name: "ipad-iphone-note-editor")
                 }
@@ -341,6 +392,43 @@ final class IPadScreenshotTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         tabs.view.layoutIfNeeded()
         write(render(tabs.view, size: size), name: "iphone-profile")
+        window.isHidden = true
+        hostWindow = nil
+    }
+
+    /// iPhone format toolbar as it appears in the keyboard window (no app-window tint):
+    /// icons must match the iPad bar's accent, light and dark.
+    func testCapture_iPhone_formatToolbar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone screenshot")
+        let size = CGSize(width: 390, height: 220)
+        // Scene-attached (an unattached window drawHierarchy-renders black).
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        }
+        // Deliberately NOT setting window.tintColor — the keyboard window is untinted.
+        let host = UIViewController()
+        host.view.backgroundColor = KCDesign.screenBackground
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        hostWindow = window
+        let bar = NoteEditorAccessoryBar()
+        bar.frame = CGRect(x: 0, y: size.height - bar.intrinsicContentSize.height - 20, width: size.width, height: bar.intrinsicContentSize.height)
+        host.view.addSubview(bar)
+        bar.layoutIfNeeded()
+        for (style, name) in [(UIUserInterfaceStyle.light, "iphone-note-toolbar"), (.dark, "iphone-note-toolbar-dark")] {
+            window.overrideUserInterfaceStyle = style
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            host.view.layoutIfNeeded()
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            for button in bar.testing_buttons {
+                XCTAssertEqual(button.tintColor.resolvedColor(with: traits), KCDesign.accent.resolvedColor(with: traits), "\(name): accent tint")
+            }
+            write(snapshotWindow(window, size: size), name: name)
+        }
         window.isHidden = true
         hostWindow = nil
     }

@@ -132,6 +132,13 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             name: .nativeNoteDidChange,
             object: nil
         )
+        // "Light notes" toggled while this note is open — apply live, no leave/reopen.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(editorLightSettingDidChange),
+            name: AppAppearance.keepEditorLightDidChange,
+            object: nil
+        )
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(outboxDidFlush),
@@ -171,6 +178,9 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // Margins derive only from the editor's own width — re-check on every layout
+        // (column show/hide, Split View / Slide Over, rotation, window resize).
+        updateEditorReadingInsets()
         // Split secondary often loads at width 0; once the column has size, force glyphs.
         let width = view.bounds.width
         if width > 1, !didEnsureGlyphsForCurrentBounds {
@@ -262,6 +272,24 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
             split.clearDetailAfterDeletingNote(id: noteId)
         } else {
             navigationController?.popViewController(animated: true)
+        }
+    }
+
+    /// Re-apply the Light-notes override (or clear it) on the open editor and re-resolve
+    /// background, nav chrome, title/body ink and baked attachments for the new traits.
+    @objc private func editorLightSettingDidChange() {
+        guard isViewLoaded else { return }
+        func reapply() {
+            applyEditorAppearanceOverride()
+            applyEditorChrome()
+            editor.refreshAppearanceForCurrentTraits(forceAttachments: true)
+            refreshSpeakerChip()
+        }
+        reapply()
+        // Trait propagation of a cleared override can land a runloop later — re-resolve once more.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isViewLoaded else { return }
+            self.editor.refreshAppearanceForCurrentTraits(forceAttachments: true)
         }
     }
 
