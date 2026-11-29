@@ -3837,8 +3837,7 @@ final class NoteEditorAccessoryBar: UIView {
         config.image = UIImage(systemName: symbol)
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
         config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
-        // Accent tint doubles as the active / pressed highlight (same as before).
-        config.baseForegroundColor = KCDesign.accent
+        // Plain template SF Symbol — inherits the system/app tint (no forced color).
         button.configuration = config
         button.accessibilityLabel = label
         button.addAction(UIAction { [weak self] _ in

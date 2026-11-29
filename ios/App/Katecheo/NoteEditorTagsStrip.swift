@@ -277,7 +277,8 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
     }
 
     private func configureSpeakerChip() {
-        var config = UIButton.Configuration.plain()
+        // Native iOS 26 glass chip — system foreground, no custom fill.
+        var config = KCButtonStyle.glassConfiguration()
         if let speakerName {
             config.title = speakerName
             config.image = UIImage(systemName: "person.fill")
@@ -290,11 +291,8 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
         config.imagePlacement = .leading
         config.imagePadding = 5
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        config.baseForegroundColor = KCDesign.accent
-        // Match tag-chip vertical rhythm; accentSoft fill like KCSpeakerChipView.
         config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
-        config.background.backgroundColor = KCDesign.accentSoft
-        config.background.cornerRadius = 12
+        config.cornerStyle = .capsule
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var next = incoming
             next.font = KCDesign.preferred(.footnote, weight: .semibold)
@@ -305,16 +303,14 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
 
     private func makeChip(_ tag: String) -> UIView {
         let chip = UIButton(type: .system)
-        var config = UIButton.Configuration.plain()
+        var config = KCButtonStyle.glassConfiguration()
         config.title = "#\(tag)"
         config.image = UIImage(systemName: "xmark")
         config.imagePlacement = .trailing
         config.imagePadding = 6
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 9, weight: .bold)
-        config.baseForegroundColor = KCDesign.accent
         config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 8)
-        config.background.backgroundColor = KCDesign.accent.withAlphaComponent(0.12)
-        config.background.cornerRadius = 12
+        config.cornerStyle = .capsule
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var next = incoming
             next.font = KCDesign.preferred(.footnote, weight: .medium)
