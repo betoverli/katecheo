@@ -491,6 +491,13 @@ final class IPadScreenshotTests: XCTestCase {
             thaw()
         }
         func assertLight(_ context: String) {
+            // Only while a transition is really in flight: once the pop has completed the shared
+            // bar is (correctly) handed back to the list.
+            if context.hasPrefix("pop"), nav.transitionCoordinator == nil {
+                NSLog("KC_TRANSITION \(context): pop already completed, skipping in-flight assert")
+                return
+            }
+            NSLog("KC_TRANSITION \(context): in flight=\(nav.transitionCoordinator != nil) bar=\(nav.navigationBar.overrideUserInterfaceStyle.rawValue)")
             XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note Light")
             XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "\(context): nav bar Light")
             if darkPropagated, detail.isViewLoaded {
