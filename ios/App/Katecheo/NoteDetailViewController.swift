@@ -60,7 +60,7 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         // frame of the push (and every frame of a pop) is already Light. The override lives on
         // THIS view controller only (its view + editor) — never on the shared navigation
         // controller / bar, which also draws the Caderno list's title.
-        overrideUserInterfaceStyle = Self.lightNotesStyle
+        applyEditorAppearanceOverride() // VC + editor, before any view / transition exists
         // The note's canvas runs under the (transparent) glass bar up to the top edge.
         edgesForExtendedLayout = .all
         extendedLayoutIncludesOpaqueBars = true
