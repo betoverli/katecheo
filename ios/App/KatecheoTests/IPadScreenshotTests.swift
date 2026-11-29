@@ -134,7 +134,7 @@ final class IPadScreenshotTests: XCTestCase {
             )
             XCTAssertNil(detail.navigationItem.leftBarButtonItem, "No ghost displayMode button")
             XCTAssertEqual(list.testing_highlightedNoteId, titled.id, "Open note row must stay highlighted")
-            XCTAssertTrue(list.testing_hasSelectedRow, "UITableView selection must survive reload")
+            XCTAssertTrue(list.testing_hasSelectedRow, "UITableView selection must survive reload — \(list.testing_selectionDebug)")
 
             // Real frame tile: editor clears the Caderno list container.
             XCTAssertEqual(split.preferredDisplayMode, .oneBesideSecondary)
