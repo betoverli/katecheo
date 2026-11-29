@@ -153,4 +153,21 @@ final class NativeNoteEditorAccessoryBarTests: XCTestCase {
             "system inputAssistantItem groups must stay empty while our toolbar is active"
         )
     }
+
+    /// Wide (iPad) host: the capsule hugs the icons, centered, with no trailing gap.
+    func testCapsule_hugsContentOnWideHost() {
+        let bar = NoteEditorAccessoryBar()
+        bar.bounds = CGRect(x: 0, y: 0, width: 1000, height: bar.intrinsicContentSize.height)
+        bar.layoutIfNeeded()
+        let capsule = bar.testing_shadowHost.frame
+        let scroll = bar.testing_scrollView
+        XCTAssertLessThan(capsule.width, 1000 - 2 * bar.testing_capsuleHorizontalInset - 100, "capsule must not span the host")
+        XCTAssertEqual(capsule.midX, 500, accuracy: 1, "capsule is centered")
+        XCTAssertEqual(
+            scroll.contentSize.width + scroll.contentInset.left + scroll.contentInset.right,
+            scroll.bounds.width,
+            accuracy: 1,
+            "no empty space after the last icon"
+        )
+    }
 }

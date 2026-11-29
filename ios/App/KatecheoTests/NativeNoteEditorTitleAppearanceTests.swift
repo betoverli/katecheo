@@ -236,4 +236,38 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
             "body caret must still show the formatting toolbar"
         )
     }
+
+    /// Live light→dark flip (window style only — no manual refresh, no note switch):
+    /// body ink must already resolve light for the text view's current traits.
+    func testBodyInk_followsLiveUserInterfaceStyleWithoutReload() throws {
+        var note = NativeAPIClient.emptyNote(id: "note-live-ink")
+        note.title = "Título"
+        note.body.blocks = [
+            NativeAPIClient.LineBlock(
+                id: "p1",
+                type: "paragraph",
+                spans: [.init(type: "text", text: "Corpo da nota", marks: nil, bookId: nil, chapter: nil, verseStart: nil, verseEnd: nil, href: nil)],
+                speakerId: nil, title: nil, collapsed: nil, checked: nil, blocks: nil
+            ),
+        ]
+        hostWindow?.overrideUserInterfaceStyle = .light
+        editor.pushNote(note, speakers: [])
+        let storage = editor.testing_textView.textStorage
+        let bodyIndex = (storage.string as NSString).range(of: "Corpo").location
+        XCTAssertNotEqual(bodyIndex, NSNotFound)
+
+        func bodyLuma() throws -> CGFloat {
+            let fg = try XCTUnwrap(storage.attribute(.foregroundColor, at: bodyIndex, effectiveRange: nil) as? UIColor)
+            return luma(fg.resolvedColor(with: editor.testing_textView.traitCollection))
+        }
+        XCTAssertLessThan(try bodyLuma(), 0.45, "light mode body ink must be dark")
+
+        hostWindow?.overrideUserInterfaceStyle = .dark
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertGreaterThan(try bodyLuma(), 0.55, "dark mode body ink must be light immediately (no note switch)")
+
+        hostWindow?.overrideUserInterfaceStyle = .light
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertLessThan(try bodyLuma(), 0.45, "back to light must be dark again")
+    }
 }

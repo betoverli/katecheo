@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class NoteDocumentCodecTests: XCTestCase {
-    func testEmptyNoteProducesStyledAttributeRuns() {
+    func testEmptyNoteProducesStyledAttributeRuns() throws {
         let note = NativeAPIClient.emptyNote()
         let attributed = NoteDocumentCodec.attributedString(from: note)
         XCTAssertGreaterThan(attributed.length, 0, "Empty notes must keep real attribute runs for typingAttributes")
@@ -13,7 +13,11 @@ final class NoteDocumentCodecTests: XCTestCase {
         XCTAssertEqual(titleAttrs[NoteDocumentCodec.blockIdKey] as? String, "title")
         XCTAssertNotNil(titleAttrs[.font] as? UIFont)
         XCTAssertNotNil(titleAttrs[.paragraphStyle] as? NSParagraphStyle)
-        XCTAssertEqual(titleAttrs[.foregroundColor] as? UIColor, KCDesign.editorInk(for: .light))
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        let ink = try XCTUnwrap(titleAttrs[.foregroundColor] as? UIColor)
+        XCTAssertEqual(ink.resolvedColor(with: light), KCDesign.editorInk(for: .light))
+        XCTAssertEqual(ink.resolvedColor(with: dark), KCDesign.editorInk(for: .dark), "ink must be dynamic")
 
         let style = titleAttrs[.paragraphStyle] as! NSParagraphStyle
         XCTAssertEqual(
@@ -253,5 +257,30 @@ final class NoteDocumentCodecTests: XCTestCase {
             }
         }
         XCTAssertTrue(foundBody)
+    }
+
+    func testQuote_hasComfortableSpacingOnlyAroundTheBlock() {
+        func block(_ id: String, _ type: String, _ text: String) -> NativeAPIClient.LineBlock {
+            NativeAPIClient.LineBlock(
+                id: id, type: type,
+                spans: [.init(type: "text", text: text, marks: nil, bookId: nil, chapter: nil, verseStart: nil, verseEnd: nil, href: nil)],
+                speakerId: nil, title: nil, collapsed: nil, checked: nil, blocks: nil
+            )
+        }
+        var note = NativeAPIClient.emptyNote(id: "quote-spacing")
+        note.title = "T"
+        note.body.blocks = [block("a", "paragraph", "antes"), block("q1", "quote", "um"), block("q2", "quote", "dois"), block("b", "paragraph", "depois")]
+        let storage = NSMutableAttributedString(attributedString: NoteDocumentCodec.attributedString(from: note))
+        NoteDocumentCodec.normalizeQuoteRunSpacing(in: storage)
+        func style(_ word: String) -> NSParagraphStyle {
+            let loc = (storage.string as NSString).range(of: word).location
+            return storage.attribute(.paragraphStyle, at: loc, effectiveRange: nil) as! NSParagraphStyle
+        }
+        XCTAssertGreaterThanOrEqual(NoteDocumentCodec.quoteOuterSpacing, 12)
+        XCTAssertLessThanOrEqual(NoteDocumentCodec.quoteOuterSpacing, 16)
+        XCTAssertEqual(style("um").paragraphSpacingBefore, NoteDocumentCodec.quoteOuterSpacing, accuracy: 0.1)
+        XCTAssertEqual(style("um").paragraphSpacing, NoteDocumentCodec.quoteInnerSpacing, accuracy: 0.1)
+        XCTAssertEqual(style("dois").paragraphSpacingBefore, NoteDocumentCodec.quoteInnerSpacing, accuracy: 0.1)
+        XCTAssertEqual(style("dois").paragraphSpacing, NoteDocumentCodec.quoteOuterSpacing, accuracy: 0.1)
     }
 }
