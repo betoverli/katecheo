@@ -298,9 +298,18 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         ]
         let detail = NoteDetailViewController(noteId: note.id, initial: note)
         let nav = UINavigationController(rootViewController: detail)
+        // Mirror `AppAppearance.apply`: the app theme is an override on the window AND its
+        // root VC (the tab controller in the app) — the note's nav sits below that root.
+        let root = UIViewController()
+        root.overrideUserInterfaceStyle = .dark
+        root.addChild(nav)
+        nav.view.frame = root.view.bounds
+        nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.view.addSubview(nav.view)
+        nav.didMove(toParent: root)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1000))
         window.overrideUserInterfaceStyle = .dark // app is Dark
-        window.rootViewController = nav
+        window.rootViewController = root
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         detail.loadViewIfNeeded()
