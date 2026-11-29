@@ -47,10 +47,7 @@ final class KCEmptyStateView: UIView {
         messageLabel.numberOfLines = 0
         messageLabel.adjustsFontForContentSizeCategory = true
 
-        var config = UIButton.Configuration.filled()
-        config.cornerStyle = .large
-        config.baseBackgroundColor = KCDesign.accent
-        config.baseForegroundColor = .white
+        var config = KCButtonStyle.prominentConfiguration()
         config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
@@ -189,12 +186,10 @@ final class KCStatusBanner: UILabel {
 // MARK: - Primary / secondary buttons
 
 enum KCButtonStyle {
+    /// Primary CTA — iOS 26 `prominentGlass` (app accent tint); older OS `borderedProminent`.
     static func applyPrimary(to button: UIButton, title: String) {
-        var config = UIButton.Configuration.filled()
+        var config = Self.prominentConfiguration()
         config.title = title
-        config.baseBackgroundColor = KCDesign.accent
-        config.baseForegroundColor = .white
-        config.cornerStyle = .large
         config.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
@@ -205,22 +200,34 @@ enum KCButtonStyle {
         button.accessibilityLabel = title
     }
 
+    /// Secondary CTA — iOS 26 `glass`; older OS `gray`. System foreground, no custom fill.
     static func applySecondary(to button: UIButton, title: String) {
-        var config = UIButton.Configuration.gray()
+        var config = Self.glassConfiguration()
         config.title = title
-        config.baseForegroundColor = .label
-        config.baseBackgroundColor = KCDesign.surface
-        config.cornerStyle = .large
         config.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = KCDesign.headline()
             return out
         }
-        config.background.strokeColor = KCDesign.separator
-        config.background.strokeWidth = 1
         button.configuration = config
         button.accessibilityLabel = title
+    }
+
+    /// Native iOS 26 glass button configuration (fallback: `.gray()`).
+    static func glassConfiguration() -> UIButton.Configuration {
+        if #available(iOS 26.0, *) {
+            return .glass()
+        }
+        return .gray()
+    }
+
+    /// Native iOS 26 prominent glass — primary action only (fallback: `.borderedProminent()`).
+    static func prominentConfiguration() -> UIButton.Configuration {
+        if #available(iOS 26.0, *) {
+            return .prominentGlass()
+        }
+        return .borderedProminent()
     }
 }
 
@@ -958,7 +965,9 @@ final class KCFilterChipsView: UIView {
 
     private func applyStyle(to button: UIButton?, chip: KCFilterChip, selected: Bool) {
         guard let button else { return }
-        var config = UIButton.Configuration.filled()
+        // Every chip (Caderno filters, Ferramentas Livros/Temas/Listas/Leitura) uses the
+        // same native glass; selection = icon + name. No custom fill / forced colors.
+        var config = KCButtonStyle.glassConfiguration()
         // Selected → icon + name; unselected → icon only (title stays for VoiceOver).
         config.title = selected ? chip.title : nil
         if let systemImage = chip.systemImage {
@@ -975,18 +984,6 @@ final class KCFilterChipsView: UIView {
             var out = incoming
             out.font = KCDesign.preferred(.subheadline, weight: .semibold)
             return out
-        }
-        if selected {
-            config.baseBackgroundColor = KCDesign.accent
-            config.baseForegroundColor = .white
-        } else {
-            config.baseBackgroundColor = UIColor { traits in
-                if traits.userInterfaceStyle == .dark {
-                    return UIColor(white: 1, alpha: 0.12)
-                }
-                return UIColor(white: 0, alpha: 0.08)
-            }
-            config.baseForegroundColor = .label
         }
         button.configuration = config
         button.accessibilityLabel = chip.title
@@ -1085,9 +1082,18 @@ final class KCModeToggle: UIView {
     }
 
     private func style(_ button: UIButton, selected: Bool) {
-        var config = button.configuration ?? .plain()
-        config.baseForegroundColor = selected ? .white : .secondaryLabel
-        config.background.backgroundColor = selected ? KCDesign.accent : .clear
+        let previous = button.configuration
+        var config = selected ? KCButtonStyle.glassConfiguration() : UIButton.Configuration.plain()
+        config.title = previous?.title
+        config.image = previous?.image
+        config.imagePadding = previous?.imagePadding ?? 0
+        config.contentInsets = previous?.contentInsets ?? config.contentInsets
+        config.titleTextAttributesTransformer = previous?.titleTextAttributesTransformer
+        config.preferredSymbolConfigurationForImage = previous?.preferredSymbolConfigurationForImage
+        config.cornerStyle = .capsule
+        if !selected {
+            config.baseForegroundColor = .secondaryLabel
+        }
         button.configuration = config
     }
 
