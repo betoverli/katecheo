@@ -361,11 +361,28 @@ final class IPadScreenshotTests: XCTestCase {
         case .profile:
             host.presentProfileSheet(animated: false)
         }
-        let deadline = Date().addingTimeInterval(2.0)
-        while host.presentedViewController == nil, Date() < deadline {
+        // Wait for *this* sheet to be on screen (not a lingering previous one), then let
+        // the render server commit it — drawHierarchy(afterScreenUpdates:false) shows
+        // the last committed frame.
+        let expectedId = kind == .tools ? "pad.sheet.tools" : "pad.sheet.profile"
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            if let presented = host.presentedViewController,
+               presented.view.accessibilityIdentifier == expectedId,
+               presented.view.window != nil,
+               !presented.isBeingPresented
+            {
+                break
+            }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        XCTAssertEqual(
+            host.presentedViewController?.view.accessibilityIdentifier,
+            expectedId,
+            "Utility sheet must be presented before capture"
+        )
+        CATransaction.flush()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         host.view.layoutIfNeeded()
         host.presentedViewController?.view.layoutIfNeeded()
         let window = hostWindow ?? host.view.window
@@ -461,6 +478,8 @@ final class IPadScreenshotTests: XCTestCase {
         } else {
             window = UIWindow(frame: CGRect(origin: .zero, size: size))
         }
+        // Mirror SceneDelegate: the app accent is the window tint (no appearance proxies).
+        window.tintColor = KCDesign.accent
         window.rootViewController = root
         window.makeKeyAndVisible()
         hostWindow = window
@@ -481,7 +500,8 @@ final class IPadScreenshotTests: XCTestCase {
         // white / duplicated labels that do not exist on device.
         if let window = view.window {
             CATransaction.flush()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            // Let glass / layout transitions settle and commit before capturing.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
             return snapshotWindow(window, size: size)
         }
         return snapshot(view, size: size)
