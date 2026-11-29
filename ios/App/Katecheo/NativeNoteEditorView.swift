@@ -3688,6 +3688,11 @@ final class NoteEditorAccessoryBar: UIView {
         let initialWidth = Self.preferredAccessoryWidth()
         super.init(frame: CGRect(x: 0, y: 0, width: initialWidth, height: totalHeight))
         autoresizingMask = [.flexibleWidth]
+        // On iPhone the bar is the text view's `inputAccessoryView`, which lives in the
+        // keyboard window and never inherits the app window's accent tint (SceneDelegate)
+        // — template icons fell back to system blue. Set the same accent the docked iPad
+        // bar inherits from the app window so both look identical.
+        tintColor = KCDesign.accent
         // Transparent host — no full-width bar strip behind the capsule.
         backgroundColor = .clear
         isOpaque = false
@@ -3896,6 +3901,7 @@ final class NoteEditorAccessoryBar: UIView {
     var testing_capsule: UIView { capsule }
     var testing_shadowHost: UIView { shadowHost }
     var testing_scrollView: UIScrollView { scroll }
+    var testing_buttons: [UIButton] { stack.arrangedSubviews.compactMap { $0 as? UIButton } }
     var testing_capsuleHorizontalInset: CGFloat { Self.capsuleHorizontalInset }
     var testing_capsuleCornerRadius: CGFloat { capsule.layer.cornerRadius }
     var testing_capsuleClipsToBounds: Bool { capsule.clipsToBounds }

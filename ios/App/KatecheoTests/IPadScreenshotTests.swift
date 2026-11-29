@@ -345,6 +345,36 @@ final class IPadScreenshotTests: XCTestCase {
         hostWindow = nil
     }
 
+    /// iPhone format toolbar as it appears in the keyboard window (no app-window tint):
+    /// icons must match the iPad bar's accent, light and dark.
+    func testCapture_iPhone_formatToolbar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone screenshot")
+        let size = CGSize(width: 390, height: 220)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        // Deliberately NOT setting window.tintColor — the keyboard window is untinted.
+        let host = UIViewController()
+        host.view.backgroundColor = KCDesign.screenBackground
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        hostWindow = window
+        let bar = NoteEditorAccessoryBar()
+        bar.frame = CGRect(x: 0, y: size.height - bar.intrinsicContentSize.height - 20, width: size.width, height: bar.intrinsicContentSize.height)
+        host.view.addSubview(bar)
+        bar.layoutIfNeeded()
+        for (style, name) in [(UIUserInterfaceStyle.light, "iphone-note-toolbar"), (.dark, "iphone-note-toolbar-dark")] {
+            window.overrideUserInterfaceStyle = style
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            host.view.layoutIfNeeded()
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            for button in bar.testing_buttons {
+                XCTAssertEqual(button.tintColor.resolvedColor(with: traits), KCDesign.accent.resolvedColor(with: traits), "\(name): accent tint")
+            }
+            write(snapshotWindow(window, size: size), name: name)
+        }
+        window.isHidden = true
+        hostWindow = nil
+    }
+
     // MARK: - Helpers
 
     private enum UtilitySheetKind { case tools, profile }

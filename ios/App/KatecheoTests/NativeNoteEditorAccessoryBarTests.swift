@@ -170,4 +170,33 @@ final class NativeNoteEditorAccessoryBarTests: XCTestCase {
             "no empty space after the last icon"
         )
     }
+
+    /// iPhone: the bar lives in the keyboard window (no app-window tint inheritance) —
+    /// its icons must still resolve to the Katecheo accent, not system blue.
+    func testIcons_useAccentTintInIsolatedWindow() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 200))
+        window.tintColor = .systemBlue // simulates a window that never got the app tint
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let bar = NoteEditorAccessoryBar()
+        bar.frame = CGRect(x: 0, y: 100, width: 390, height: bar.intrinsicContentSize.height)
+        host.view.addSubview(bar)
+        bar.layoutIfNeeded()
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let expected = KCDesign.accent.resolvedColor(with: traits)
+            let buttons = bar.testing_buttons
+            XCTAssertFalse(buttons.isEmpty)
+            for button in buttons {
+                XCTAssertEqual(
+                    button.tintColor.resolvedColor(with: traits),
+                    expected,
+                    "toolbar icon tint must be the Katecheo accent in \(style.rawValue), not system blue"
+                )
+            }
+        }
+        window.isHidden = true
+    }
 }
