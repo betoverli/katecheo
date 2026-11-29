@@ -7,20 +7,29 @@ enum PadChrome {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
-    /// Notes-folder list column — kept modest so portrait + tabSidebar still tiles.
-    static let notebookPrimaryFraction: CGFloat = 0.28
-    static let notebookPrimaryMin: CGFloat = 220
-    static let notebookPrimaryMax: CGFloat = 320
+    /// Mail-like message-list width (~340–375pt on iPad), still tiling beside the editor.
+    static let notebookPrimaryFraction: CGFloat = 0.34
+    static let notebookPrimaryMin: CGFloat = 320
+    static let notebookPrimaryMax: CGFloat = 375
 
-    /// Horizontal text-container inset on regular-width iPad (Notes-like leading margin).
-    /// Editor pins to the column leading edge — not a centered readable column.
+    /// Minimum horizontal text-container inset on regular-width iPad (Notes-like margin).
     static let editorHorizontalInset: CGFloat = 20
+
+    /// Symmetric iPad editor margin for a column of `width`: grows with the window
+    /// (~4% per side) and, on very wide columns, centers a readable measure — the
+    /// same value is used for left and right so both margins always match.
+    static func editorHorizontalInset(forWidth width: CGFloat) -> CGFloat {
+        guard width > 0 else { return editorHorizontalInset }
+        let proportional = min(max(width * 0.04, editorHorizontalInset), 48)
+        let centering = (width - editorMaxReadableWidth) / 2
+        return max(proportional, centering)
+    }
 
     /// Pre-#136 iPhone / compact text-container inset (`KCDesign.Space.md`).
     static let phoneEditorHorizontalInset: CGFloat = 16
 
-    /// Cap line length only on very wide Stage Manager windows; keep leading alignment.
-    static let editorMaxReadableWidth: CGFloat = 720
+    /// Max text measure on very wide windows (extra width becomes equal side margins).
+    static let editorMaxReadableWidth: CGFloat = 820
 
     /// Large form sheet size (Profile / Tools) — App Store account–like panel.
     static let utilitySheetSize = CGSize(width: 540, height: 720)

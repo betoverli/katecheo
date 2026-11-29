@@ -35,7 +35,6 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
     private var editorLeadingConstraint: NSLayoutConstraint?
     private var editorTrailingConstraint: NSLayoutConstraint?
     /// Caps line length on very wide windows while keeping leading alignment (not centered).
-    private var editorMaxWidthConstraint: NSLayoutConstraint?
     /// Avoid re-laying out glyphs on every Auto Layout pass once the column has size.
     private var didEnsureGlyphsForCurrentBounds = false
 
@@ -113,18 +112,12 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         editorTrailingConstraint = editor.trailingAnchor.constraint(
             equalTo: view.safeAreaLayoutGuide.trailingAnchor
         )
-        editorTrailingConstraint?.priority = .defaultHigh
-        editorMaxWidthConstraint = editor.widthAnchor.constraint(
-            lessThanOrEqualToConstant: PadChrome.editorMaxReadableWidth
-        )
-        editorMaxWidthConstraint?.priority = .required
 
         NSLayoutConstraint.activate([
             editorTopConstraint!,
             editorBottomConstraint!,
             editorLeadingConstraint!,
             editorTrailingConstraint!,
-            editorMaxWidthConstraint!,
         ])
         // Text-container insets own the comfortable margins (16pt phone / ~20pt iPad).
         updateEditorReadingInsets()
@@ -259,9 +252,6 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
     private func updateEditorReadingInsets() {
         let padRegular = PadChrome.isPad && traitCollection.horizontalSizeClass == .regular
         editor.applyPadReadingInsets(padRegular)
-        // Width cap only matters on very wide iPad windows; phone ignores via trailing fill.
-        editorMaxWidthConstraint?.isActive = padRegular
-        editorTrailingConstraint?.priority = padRegular ? .defaultHigh : .required
     }
 
     /// Pop on compact; empty secondary column on regular split (Caderno or Grupos).

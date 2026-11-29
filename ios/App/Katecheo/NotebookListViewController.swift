@@ -40,6 +40,12 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
     var testing_highlightedNoteId: String? { highlightedNoteId }
     /// Test hook — whether the table currently has a selected row (warm state).
     var testing_hasSelectedRow: Bool { tableView.indexPathForSelectedRow != nil }
+    /// Test hook — selection / data snapshot for assertion messages.
+    var testing_selectionDebug: String {
+        "highlighted=\(highlightedNoteId ?? "nil") selected=\(String(describing: tableView.indexPathForSelectedRow)) "
+            + "filtered=\(filtered.map(\.id)) notes=\(notes.count) hidden=\(tableView.isHidden) "
+            + "rows=\(tableView.numberOfRows(inSection: 0)) pad=\(PadChrome.isPad) group=\(group != nil)"
+    }
 
     convenience init(group: NativeAPIClient.GroupDTO) {
         self.init(nibName: nil, bundle: nil)
@@ -364,6 +370,15 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
     @objc private func openNotificationsCenter() {
         KCHaptics.selection()
         navigationController?.pushViewController(NotificationsCenterViewController(), animated: true)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // UIKit can drop the table selection when the column is resized / re-tiled;
+        // the open note (by id) must stay highlighted across any relayout.
+        if highlightedNoteId != nil, tableView.indexPathForSelectedRow == nil {
+            restoreHighlightedSelection()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
