@@ -517,6 +517,8 @@ final class IPadScreenshotTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1.0))
         grab("\(prefix)-transition-7-after-pop")
         for (name, image) in pending { write(image, name: name) }
+        // Let the pop's async persist land before tearDown wipes the note cache.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         window.isHidden = true
         hostWindow = nil
     }

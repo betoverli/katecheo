@@ -14,6 +14,9 @@ final class NoteTransitionLightTests: XCTestCase {
         window = nil
         AppAppearance.setKeepEditorInLightMode(false)
         AppAppearance.setTheme("system")
+        // Popping a note flushes it through `persist()` asynchronously — let that land, then
+        // wipe the cache so later suites (row 0 of Caderno) never see this suite's notes.
+        spin(0.5)
         LocalNoteCache.saveNotes([])
         try await super.tearDown()
     }
@@ -82,7 +85,9 @@ final class NoteTransitionLightTests: XCTestCase {
         spin(0.2)
         let darkPropagated = list.view.traitCollection.userInterfaceStyle == .dark
 
-        let detail = NoteDetailViewController(noteId: "note-transition-light", initial: makeNote("note-transition-light"))
+        let seed = makeNote("note-transition-light")
+        LocalNoteCache.saveNotes([seed]) // on disk already: popping must not restamp/rewrite it
+        let detail = NoteDetailViewController(noteId: seed.id, initial: seed)
         XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "override is set in init — before the push")
 
         var samples: [Sample] = []
