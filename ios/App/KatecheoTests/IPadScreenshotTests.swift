@@ -443,6 +443,68 @@ final class IPadScreenshotTests: XCTestCase {
         hostWindow = nil
     }
 
+    /// App Dark + light notes: capture the note (and its nav bar) right before the push,
+    /// early and mid push, settled, early and mid pop, and after the pop. Everything that
+    /// belongs to the note must be Light in every frame.
+    func testCapture_noteTransition_lightNotesInDarkApp() throws {
+        let prefix = isPad ? "ipad" : "iphone"
+        let size = isPad ? CGSize(width: 820, height: 1000) : CGSize(width: 390, height: 844)
+        AppAppearance.setTheme("dark")
+        AppAppearance.setKeepEditorInLightMode(true)
+        defer {
+            AppAppearance.setKeepEditorInLightMode(false)
+            AppAppearance.setTheme("system")
+        }
+        let note = Self.sampleNote(id: "transition-shot", title: "Nota de teste", body: "Texto do corpo para ver a transição de entrada e saída da nota.")
+        LocalNoteCache.saveNotes([note])
+
+        let list = UIViewController()
+        list.view.backgroundColor = KCDesign.screenBackground
+        list.title = "Caderno"
+        let nav = UINavigationController(rootViewController: list)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.overrideUserInterfaceStyle = .dark
+        let window = attachWindow(root: nav, size: size)
+        window.overrideUserInterfaceStyle = .dark
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let darkPropagated = list.view.traitCollection.userInterfaceStyle == .dark
+
+        let detail = NoteDetailViewController(noteId: note.id, initial: note)
+        func assertLight(_ context: String) {
+            XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note Light")
+            XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "\(context): nav bar Light")
+            if darkPropagated, detail.isViewLoaded {
+                XCTAssertEqual(detail.view.traitCollection.userInterfaceStyle, .light, "\(context): note view Light")
+                XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .light, "\(context): bar Light")
+            }
+        }
+        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-1-before-push")
+
+        nav.pushViewController(detail, animated: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+        assertLight("push early")
+        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-2-push-early")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.11))
+        assertLight("push mid")
+        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-3-push-mid")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.9))
+        assertLight("push settled")
+        detail.ensureEditorContentVisible()
+        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-4-push-end")
+
+        nav.popViewController(animated: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+        assertLight("pop early")
+        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-5-pop-early")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.11))
+        assertLight("pop mid")
+        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-6-pop-mid")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.9))
+        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-7-after-pop")
+        window.isHidden = true
+        hostWindow = nil
+    }
+
     /// iPhone format toolbar as it appears in the keyboard window (no app-window tint):
     /// icons must match the iPad bar's accent, light and dark.
     func testCapture_iPhone_formatToolbar() throws {
