@@ -470,25 +470,11 @@ final class IPadScreenshotTests: XCTestCase {
         let darkPropagated = list.view.traitCollection.userInterfaceStyle == .dark
 
         let detail = NoteDetailViewController(noteId: note.id, initial: note)
-        // Snapshots + PNG writes take far longer than a 0.35s transition, so freeze Core
-        // Animation time while capturing: the frame really is the mid-transition one.
-        func freeze() {
-            let layer = window.layer
-            layer.timeOffset = layer.convertTime(CACurrentMediaTime(), from: nil)
-            layer.speed = 0
-        }
-        func thaw() {
-            let layer = window.layer
-            let paused = layer.timeOffset
-            layer.speed = 1
-            layer.timeOffset = 0
-            layer.beginTime = 0
-            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
-        }
-        func frozenShot(_ name: String) {
-            freeze()
-            write(snapshotWindow(window, size: size), name: name)
-            thaw()
+        // PNG encode + attachment writes take longer than the 0.35s transition, so grab the
+        // frames in memory back-to-back and write them to disk only at the end.
+        var pending: [(String, UIImage)] = []
+        func grab(_ name: String) {
+            pending.append((name, snapshotWindow(window, size: size)))
         }
         func assertLight(_ context: String) {
             // Only while a transition is really in flight: once the pop has completed the shared
@@ -505,29 +491,32 @@ final class IPadScreenshotTests: XCTestCase {
                 XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .light, "\(context): bar Light")
             }
         }
-        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-1-before-push")
+        grab("\(prefix)-transition-1-before-push")
 
         nav.pushViewController(detail, animated: true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         assertLight("push early")
-        frozenShot("\(prefix)-transition-2-push-early")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.11))
+        grab("\(prefix)-transition-2-push-early")
         assertLight("push mid")
-        frozenShot("\(prefix)-transition-3-push-mid")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.9))
+        grab("\(prefix)-transition-3-push-mid")
+        assertLight("push late")
+        grab("\(prefix)-transition-3b-push-late")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
         assertLight("push settled")
         detail.ensureEditorContentVisible()
-        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-4-push-end")
+        grab("\(prefix)-transition-4-push-end")
 
         nav.popViewController(animated: true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         assertLight("pop early")
-        frozenShot("\(prefix)-transition-5-pop-early")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.11))
+        grab("\(prefix)-transition-5-pop-early")
         assertLight("pop mid")
-        frozenShot("\(prefix)-transition-6-pop-mid")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.9))
-        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-7-after-pop")
+        grab("\(prefix)-transition-6-pop-mid")
+        assertLight("pop late")
+        grab("\(prefix)-transition-6b-pop-late")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        grab("\(prefix)-transition-7-after-pop")
+        for (name, image) in pending { write(image, name: name) }
         window.isHidden = true
         hostWindow = nil
     }
