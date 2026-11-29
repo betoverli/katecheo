@@ -307,7 +307,14 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         root.view.addSubview(nav.view)
         nav.didMove(toParent: root)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1000))
+        // Scene-attached window (like the real app) so the app-level Dark override propagates.
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 820, height: 1000)
+        } else {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1000))
+        }
         window.overrideUserInterfaceStyle = .dark // app is Dark
         window.rootViewController = root
         window.makeKeyAndVisible()
@@ -317,6 +324,11 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         let editor = detail.testing_editor
         let textView = editor.testing_textView
         let storage = textView.textStorage
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        try XCTSkipUnless(
+            textView.traitCollection.userInterfaceStyle == .dark,
+            "host has no window scene to propagate the app-level Dark override (covered by the screenshot tests)"
+        )
         let bodyIndex = (storage.string as NSString).range(of: "Corpo").location
         XCTAssertNotEqual(bodyIndex, NSNotFound)
 
