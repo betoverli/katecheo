@@ -142,6 +142,12 @@ final class IPadScreenshotTests: XCTestCase {
                 XCTAssertEqual(split.preferredSplitBehavior, .tile)
             }
             assertEditorClearsList(list: list, detail: detail, context: "\(orientation) caderno-note")
+            assertEditorMarginsSymmetric(detail: detail, context: "\(orientation) caderno-note")
+            if isLandscape {
+                // Mail-like list column (system default width range for a split list).
+                let listWidth = list.view.convert(list.view.bounds, to: nil).width
+                XCTAssertGreaterThanOrEqual(listWidth, PadChrome.notebookPrimaryMin - 1, "\(orientation) list column too narrow")
+            }
             assertSystemBarItems(list.navigationItem.rightBarButtonItems, context: "\(orientation) caderno list")
             assertSystemBarItems(detail.navigationItem.rightBarButtonItems, context: "\(orientation) caderno editor")
 
@@ -451,6 +457,22 @@ final class IPadScreenshotTests: XCTestCase {
         )
     }
 
+    /// iPad editor: equal left/right text insets and the editor reaches the column's trailing edge.
+    private func assertEditorMarginsSymmetric(detail: NoteDetailViewController, context: String) {
+        let textView = detail.testing_editor.testing_textView
+        detail.view.layoutIfNeeded()
+        let inset = textView.textContainerInset
+        XCTAssertEqual(inset.left, inset.right, accuracy: 0.5, "\(context): text insets must be symmetric")
+        XCTAssertGreaterThanOrEqual(inset.left, PadChrome.editorHorizontalInset - 0.5, "\(context): margin")
+        let editorFrame = textView.convert(textView.bounds, to: detail.view)
+        XCTAssertEqual(
+            editorFrame.maxX,
+            detail.view.bounds.maxX - detail.view.safeAreaInsets.right,
+            accuracy: 1,
+            "\(context): editor must fill the column (no pinned-left max width)"
+        )
+    }
+
     /// Large title must be expanded on the Caderno list (collapses on scroll).
     private func assertCadernoLargeTitleVisible(on list: NotebookListViewController, context: String) {
         list.testing_scrollToTopForLargeTitle()
@@ -567,16 +589,14 @@ final class IPadScreenshotTests: XCTestCase {
         title: String,
         body: String
     ) -> NativeAPIClient.NoteDocument {
-        var note = NativeAPIClient.emptyNote(id: id)
-        note.title = title
-        note.body = NativeAPIClient.NoteBody(blocks: [
+        func block(_ type: String, _ text: String) -> NativeAPIClient.LineBlock {
             NativeAPIClient.LineBlock(
                 id: UUID().uuidString.replacingOccurrences(of: "-", with: ""),
-                type: "paragraph",
+                type: type,
                 spans: [
                     .init(
                         type: "text",
-                        text: body,
+                        text: text,
                         marks: nil,
                         bookId: nil,
                         chapter: nil,
@@ -590,7 +610,16 @@ final class IPadScreenshotTests: XCTestCase {
                 collapsed: nil,
                 checked: nil,
                 blocks: nil
-            ),
+            )
+        }
+        var note = NativeAPIClient.emptyNote(id: id)
+        note.title = title
+        // Long paragraph so both margins are visible when the line wraps, then a quote
+        // sandwiched between paragraphs to show the spacing before / after it.
+        note.body = NativeAPIClient.NoteBody(blocks: [
+            block("paragraph", body + " Esta frase longa existe para que o texto quebre linha e as margens esquerda e direita fiquem visiveis e simetricas na captura, em qualquer largura de janela."),
+            block("quote", "Citação: a palavra do Senhor permanece para sempre, e esta linha também quebra para mostrar o recuo da barra."),
+            block("paragraph", "Parágrafo depois da citação, com espaço confortável acima."),
         ])
         return note
     }

@@ -410,4 +410,15 @@ final class IPadNavigationTests: XCTestCase {
             published: nil
         )
     }
+
+    func testPad_editorInset_isDynamicWithWidthAndSymmetric() {
+        let narrow = PadChrome.editorHorizontalInset(forWidth: 600)
+        let mid = PadChrome.editorHorizontalInset(forWidth: 820)
+        let wide = PadChrome.editorHorizontalInset(forWidth: 1366)
+        XCTAssertGreaterThanOrEqual(narrow, PadChrome.editorHorizontalInset)
+        XCTAssertGreaterThanOrEqual(mid, narrow)
+        XCTAssertGreaterThan(wide, mid, "margins grow with the window; both sides use the same value")
+        // Text measure never exceeds the readable cap.
+        XCTAssertLessThanOrEqual(1366 - 2 * wide, PadChrome.editorMaxReadableWidth + 0.5)
+    }
 }

@@ -27,6 +27,8 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
     private var baseBottomInset: CGFloat = KCDesign.Space.lg
     /// Horizontal text inset — bumped on regular iPad so the editor fills the column with Notes-like margins.
     private var baseHorizontalInset: CGFloat = KCDesign.Space.md
+    private var padReadingInsetsEnabled = false
+    private var inLayoutPass = false
     private var keyboardOverlap: CGFloat = 0
     private var isBodyEditing = false
     /// iPad hardware-keyboard path: accessory docked at the editor bottom (not inputAccessoryView).
@@ -109,7 +111,7 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
         textView.layoutManager.allowsNonContiguousLayout = false
         // Solid ink on canvas — dynamic `.label` can resolve near-white under ambient Dark
         // during split-column snapshots and wash out on the warm paper.
-        textView.textColor = KCDesign.editorInk(for: .light)
+        textView.textColor = KCDesign.editorInkDynamic
         textView.isOpaque = true
         // Sentence autocap for title + every new body/list line. Custom path also
         // capitalizes after list markers (plain "• " defeats UIKit sentence detection).
@@ -260,6 +262,9 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        inLayoutPass = true
+        updateHorizontalInsetForWidth()
+        inLayoutPass = false
         ensureTextContainerMatchesBounds()
         repositionTagsStrip()
         repositionPlaceholders()
@@ -470,15 +475,14 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
                 storage.addAttribute(.foregroundColor, value: KCDesign.bookmark, range: range)
                 return
             }
-            let style = effectiveEditorInterfaceStyle()
-            storage.addAttribute(.foregroundColor, value: KCDesign.editorInk(for: style), range: range)
+            storage.addAttribute(.foregroundColor, value: KCDesign.editorInkDynamic, range: range)
             // Quote chrome is layout-manager fill only — strip any leftover text-run highlight.
             if (attrs[NoteDocumentCodec.blockTypeKey] as? String) == "quote" {
                 storage.removeAttribute(.backgroundColor, range: range)
             }
         }
         storage.endEditing()
-        textView.textColor = KCDesign.editorInk(for: effectiveEditorInterfaceStyle())
+        textView.textColor = KCDesign.editorInkDynamic
         // Nudge layout so glyph colors rebuild against the current trait collection.
         textView.setNeedsDisplay()
         textView.layoutManager.invalidateLayout(
@@ -541,6 +545,13 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
     }
 
     private func refreshSpeakerRails() {
+        let normalizedQuotes = NoteDocumentCodec.normalizeQuoteRunSpacing(in: textView.textStorage)
+        if normalizedQuotes, textView.textStorage.length > 0 {
+            textView.layoutManager.invalidateLayout(
+                forCharacterRange: NSRange(location: 0, length: textView.textStorage.length),
+                actualCharacterRange: nil
+            )
+        }
         railLayoutManager.rails = NoteDocumentCodec.speakerRailSpecs(
             in: textView.textStorage,
             speakers: speakers
@@ -1135,7 +1146,15 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
     /// the initial load (or when switching to a different note id).
     /// Regular iPad: Notes-like horizontal insets. Phone / compact: pre-#136 16pt.
     func applyPadReadingInsets(_ enabled: Bool) {
-        let next = enabled ? PadChrome.editorHorizontalInset : PadChrome.phoneEditorHorizontalInset
+        padReadingInsetsEnabled = enabled
+        updateHorizontalInsetForWidth()
+    }
+
+    /// iPad: symmetric left/right inset that follows the column width. Phone: 16pt.
+    private func updateHorizontalInsetForWidth() {
+        let next = padReadingInsetsEnabled
+            ? PadChrome.editorHorizontalInset(forWidth: bounds.width)
+            : PadChrome.phoneEditorHorizontalInset
         guard abs(baseHorizontalInset - next) > 0.5 else { return }
         baseHorizontalInset = next
         var inset = textView.textContainerInset
@@ -1143,7 +1162,7 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
         inset.right = next
         textView.textContainerInset = inset
         setNeedsLayout()
-        layoutIfNeeded()
+        if window != nil, !inLayoutPass { layoutIfNeeded() }
     }
 
     func pushNote(_ note: NativeAPIClient.NoteDocument, speakers: [NativeAPIClient.SpeakerDTO] = [], readOnly: Bool = false) {
@@ -3747,10 +3766,19 @@ final class NoteEditorAccessoryBar: UIView {
             }
         }
 
+        let hugWidth = shadowHost.widthAnchor.constraint(
+            equalTo: stack.widthAnchor,
+            constant: scroll.contentInset.left + scroll.contentInset.right
+        )
+        hugWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             shadowHost.topAnchor.constraint(equalTo: topAnchor, constant: Self.capsuleTopInset),
-            shadowHost.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.capsuleHorizontalInset),
-            shadowHost.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.capsuleHorizontalInset),
+            // Hug the icons: centered capsule = stack width + scroll insets (no trailing gap).
+            // On narrow phones the edge bounds win and the icons scroll inside the capsule.
+            shadowHost.centerXAnchor.constraint(equalTo: centerXAnchor),
+            shadowHost.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Self.capsuleHorizontalInset),
+            shadowHost.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Self.capsuleHorizontalInset),
+            hugWidth,
             shadowHost.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.capsuleBottomInset),
 
             capsule.topAnchor.constraint(equalTo: shadowHost.topAnchor),
