@@ -396,6 +396,53 @@ final class IPadScreenshotTests: XCTestCase {
         hostWindow = nil
     }
 
+    /// TRUE full-width note: a real `UISplitViewController` showing only the secondary
+    /// column (`.secondaryOnly`), no list / sidebar. Margins come from the editor's own
+    /// width, so left and right must be equal and match the width-only formula.
+    func testCapture_iPad_fullWidthNote_columnsHidden() throws {
+        try XCTSkipUnless(isPad, "iPad full-width screenshot")
+        let note = Self.sampleNote(id: "pad-fullwidth", title: "Nota iPad", body: "Texto do corpo da nota aberto em largura total.")
+        LocalNoteCache.saveNotes([note])
+        let size = CGSize(width: 1180, height: 820)
+
+        let split = UISplitViewController(style: .doubleColumn)
+        let primary = UIViewController()
+        primary.view.backgroundColor = KCDesign.screenBackground
+        let detail = NoteDetailViewController(noteId: note.id, initial: note)
+        let secondary = UINavigationController(rootViewController: detail)
+        split.setViewController(primary, for: .primary)
+        split.setViewController(secondary, for: .secondary)
+        split.preferredSplitBehavior = .tile
+        split.preferredDisplayMode = .secondaryOnly
+        let window = attachWindow(root: split, size: size)
+        split.loadViewIfNeeded()
+        split.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        split.view.layoutIfNeeded()
+        detail.ensureEditorContentVisible()
+        XCTAssertEqual(split.displayMode, .secondaryOnly, "only the detail column is shown")
+
+        for (style, name) in [(UIUserInterfaceStyle.light, "ipad-fullwidth-light"), (.dark, "ipad-fullwidth-dark")] {
+            window.overrideUserInterfaceStyle = style
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            split.view.layoutIfNeeded()
+            detail.view.layoutIfNeeded()
+            let editor = detail.testing_editor
+            let inset = editor.testing_textView.textContainerInset
+            let frame = editor.convert(editor.bounds, to: nil)
+            let leftMargin = frame.minX + inset.left
+            let rightMargin = window.bounds.width - (frame.maxX - inset.right)
+            NSLog("KC_FULLWIDTH \(name) editorWidth=\(editor.bounds.width) insetLeft=\(inset.left) insetRight=\(inset.right) windowLeftMargin=\(leftMargin) windowRightMargin=\(rightMargin)")
+            XCTAssertGreaterThan(editor.bounds.width, size.width - 60, "\(name): note spans the full width")
+            XCTAssertEqual(inset.left, inset.right, accuracy: 0.01, "\(name): inset left == right")
+            XCTAssertEqual(leftMargin, rightMargin, accuracy: 1, "\(name): on-screen left == right margin")
+            XCTAssertEqual(inset.left, PadChrome.editorHorizontalInset(forWidth: editor.bounds.width), accuracy: 0.5, "\(name): width-only formula")
+            write(render(split.view, size: size, priming: detail), name: name)
+        }
+        window.isHidden = true
+        hostWindow = nil
+    }
+
     /// iPhone format toolbar as it appears in the keyboard window (no app-window tint):
     /// icons must match the iPad bar's accent, light and dark.
     func testCapture_iPhone_formatToolbar() throws {
