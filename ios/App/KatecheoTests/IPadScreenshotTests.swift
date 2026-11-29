@@ -210,6 +210,32 @@ final class IPadScreenshotTests: XCTestCase {
                     // Opaque overlay shot — list covers leading edge; editor stays full layout.
                     write(sidebarShot, name: "ipad-\(orientation)-sidebar-overlay")
                 }
+                // Columns shown / hidden x light / dark: the note's margins come from the
+                // editor's own width, so they stay equal left/right at every width.
+                if isLandscape {
+                    for style in [UIUserInterfaceStyle.light, .dark] {
+                        window.overrideUserInterfaceStyle = style
+                        for hidden in [false, true] {
+                            tabs.applyTabSidebarForScreenshotsIfNeeded(sidebarHidden: hidden)
+                            PadChrome.ensureSecondaryContentClearsPrimary(on: split)
+                            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                            tabs.view.layoutIfNeeded()
+                            detail.ensureEditorContentVisible()
+                            assertEditorMarginsSymmetric(detail: detail, context: "columns \(hidden ? "hidden" : "shown") \(style == .dark ? "dark" : "light")")
+                            let inset = detail.testing_editor.testing_textView.textContainerInset
+                            let width = detail.testing_editor.bounds.width
+                            XCTAssertEqual(inset.left, PadChrome.editorHorizontalInset(forWidth: width), accuracy: 0.5, "margin derives from editor width \(width)")
+                            write(
+                                render(tabs.view, size: size, priming: detail),
+                                name: "ipad-landscape-columns-\(hidden ? "hidden" : "shown")-\(style == .dark ? "dark" : "light")"
+                            )
+                        }
+                    }
+                    window.overrideUserInterfaceStyle = .unspecified
+                    tabs.applyTabSidebarForScreenshotsIfNeeded(sidebarHidden: false)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                    tabs.view.layoutIfNeeded()
+                }
                 // Restore top-tab shell for Grupos / sheet captures (avoids lingering sidebar).
                 tabs.sidebar.isHidden = true
                 tabs.view.layoutIfNeeded()

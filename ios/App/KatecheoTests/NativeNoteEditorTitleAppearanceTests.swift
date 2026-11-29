@@ -323,6 +323,12 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         }
 
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let baselineInset = textView.textContainerInset
+        func assertMarginsUnchanged(_ context: String) {
+            let inset = textView.textContainerInset
+            XCTAssertEqual(inset.left, inset.right, accuracy: 0.01, "\(context): margins equal")
+            XCTAssertEqual(inset.left, baselineInset.left, accuracy: 0.01, "\(context): margin unchanged by appearance")
+        }
         let dark = try snapshot()
         XCTAssertEqual(dark.style, .dark, "baseline: app Dark, setting off")
         XCTAssertGreaterThan(dark.inkLuma, 0.55, "baseline dark ink is light")
@@ -337,6 +343,7 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         XCTAssertGreaterThan(light.canvasLuma, 0.7, "editor background must be light")
         XCTAssertGreaterThan(light.tvCanvasLuma, 0.7, "text view background must be light")
         XCTAssertEqual(detail.view.traitCollection.userInterfaceStyle, .light, "note view follows the override")
+        assertMarginsUnchanged("after toggling light notes ON")
 
         // Toggle OFF — back to the app's Dark, again live.
         AppAppearance.setKeepEditorInLightMode(false)
@@ -345,5 +352,48 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         XCTAssertEqual(back.style, .dark, "clearing the setting returns the open note to Dark")
         XCTAssertGreaterThan(back.inkLuma, 0.55)
         XCTAssertLessThan(back.canvasLuma, 0.3)
+        assertMarginsUnchanged("after toggling light notes OFF")
+    }
+
+    /// Margins are a pure function of the editor's own width: equal left/right and stable
+    /// across widths (columns shown/hidden, Split View, rotation, resize) and repeated
+    /// light/dark flips — in both directions.
+    func testEditorMargins_equalAndStableAcrossWidthsAndAppearanceFlips() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1400, height: 900))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let editor = NativeNoteEditorView(frame: CGRect(x: 0, y: 0, width: 805, height: 800))
+        host.view.addSubview(editor)
+        var note = NativeAPIClient.emptyNote(id: "margins")
+        note.title = "Título"
+        editor.pushNote(note, speakers: [])
+        editor.applyPadReadingInsets(true)
+
+        func assertMargins(width: CGFloat, _ context: String) {
+            let inset = editor.testing_textView.textContainerInset
+            XCTAssertEqual(inset.left, inset.right, accuracy: 0.01, "\(context): left == right")
+            XCTAssertEqual(
+                inset.left, PadChrome.editorHorizontalInset(forWidth: width), accuracy: 0.5,
+                "\(context): margin comes from the editor width only"
+            )
+        }
+
+        // Widths: Slide Over-ish, half split, list+note, full width, wide, back to narrow.
+        for width in [507, 678, 805, 1024, 1180, 1366, 805, 507, 1180] as [CGFloat] {
+            editor.frame = CGRect(x: 0, y: 0, width: width, height: 800)
+            editor.setNeedsLayout()
+            editor.layoutIfNeeded()
+            assertMargins(width: width, "width \(width)")
+            // Several appearance flips at this width must not move the margins.
+            for style in [UIUserInterfaceStyle.dark, .light, .dark, .light] {
+                editor.overrideUserInterfaceStyle = style
+                editor.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                editor.layoutIfNeeded()
+                assertMargins(width: width, "width \(width) \(style == .dark ? "dark" : "light")")
+            }
+        }
     }
 }
