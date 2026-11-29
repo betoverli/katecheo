@@ -317,6 +317,13 @@ final class IPadNavigationTests: XCTestCase {
         let detail = NoteDetailViewController(noteId: note.id, initial: note)
         let nav = UINavigationController(rootViewController: detail)
         _ = makePadWindow(root: nav, size: CGSize(width: 900, height: 700))
+        // Closing the note flushes it through an async `persist()`; do that here, let it land and
+        // wipe the cache so the flush can't leak into the next suite's Caderno list (row 0).
+        defer {
+            nav.setViewControllers([UIViewController()], animated: false)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            LocalNoteCache.saveNotes([])
+        }
         detail.loadViewIfNeeded()
         detail.view.layoutIfNeeded()
         let editor = detail.testing_editor
