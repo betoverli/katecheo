@@ -262,12 +262,17 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         }
         XCTAssertLessThan(try bodyLuma(), 0.45, "light mode body ink must be dark")
 
+        // Trait flip only (as the system / app theme does) — no refresh call, no note reload.
         hostWindow?.overrideUserInterfaceStyle = .dark
+        editor.overrideUserInterfaceStyle = .dark
+        editor.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         XCTAssertGreaterThan(try bodyLuma(), 0.55, "dark mode body ink must be light immediately (no note switch)")
 
         hostWindow?.overrideUserInterfaceStyle = .light
+        editor.overrideUserInterfaceStyle = .light
+        editor.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertLessThan(try bodyLuma(), 0.45, "back to light must be dark again")
+        XCTAssertLessThan(try bodyLuma(), 0.45, "back to light must be dark again (luma=\(try bodyLuma()))")
     }
 }
