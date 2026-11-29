@@ -70,6 +70,12 @@ final class NoteTransitionLightTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
+    /// Appearance callbacks can land a runloop turn after the push/pop call returns.
+    private func waitUntil(_ timeout: TimeInterval = 2, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { spin(0.01) }
+    }
+
     func testLightNotes_overrideHeldFromFirstFrameOfPushToLastFrameOfPop() throws {
         AppAppearance.setKeepEditorInLightMode(true)
         let (nav, list) = makeHost()
@@ -120,6 +126,7 @@ final class NoteTransitionLightTests: XCTestCase {
         // POP (animated, as with the back button)
         samples.removeAll()
         nav.popViewController(animated: true)
+        waitUntil { samples.contains { $0.phase == "viewWillDisappear" } }
         XCTAssertTrue(samples.contains { $0.phase == "viewWillDisappear" }, "viewWillDisappear ran")
         try assertLightNow("pop, first frame (after viewWillDisappear)")
         spin(0.05)
@@ -150,6 +157,7 @@ final class NoteTransitionLightTests: XCTestCase {
             samples.append(Sample(phase: phase, detail: detail.overrideUserInterfaceStyle, bar: nav.navigationBar.overrideUserInterfaceStyle, editor: detail.testing_editor.overrideUserInterfaceStyle))
         }
         nav.pushViewController(detail, animated: false)
+        waitUntil { samples.contains { $0.phase == "viewWillAppear" } }
         let phases = samples.map(\.phase)
         XCTAssertEqual(phases.first, "willMove", "willMove precedes viewWillAppear")
         XCTAssertTrue(phases.contains("viewWillAppear"))

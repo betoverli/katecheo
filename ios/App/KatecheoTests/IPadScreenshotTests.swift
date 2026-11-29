@@ -470,6 +470,26 @@ final class IPadScreenshotTests: XCTestCase {
         let darkPropagated = list.view.traitCollection.userInterfaceStyle == .dark
 
         let detail = NoteDetailViewController(noteId: note.id, initial: note)
+        // Snapshots + PNG writes take far longer than a 0.35s transition, so freeze Core
+        // Animation time while capturing: the frame really is the mid-transition one.
+        func freeze() {
+            let layer = window.layer
+            layer.timeOffset = layer.convertTime(CACurrentMediaTime(), from: nil)
+            layer.speed = 0
+        }
+        func thaw() {
+            let layer = window.layer
+            let paused = layer.timeOffset
+            layer.speed = 1
+            layer.timeOffset = 0
+            layer.beginTime = 0
+            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
+        }
+        func frozenShot(_ name: String) {
+            freeze()
+            write(snapshotWindow(window, size: size), name: name)
+            thaw()
+        }
         func assertLight(_ context: String) {
             XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note Light")
             XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "\(context): nav bar Light")
@@ -483,10 +503,10 @@ final class IPadScreenshotTests: XCTestCase {
         nav.pushViewController(detail, animated: true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.04))
         assertLight("push early")
-        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-2-push-early")
+        frozenShot("\(prefix)-transition-2-push-early")
         RunLoop.current.run(until: Date().addingTimeInterval(0.11))
         assertLight("push mid")
-        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-3-push-mid")
+        frozenShot("\(prefix)-transition-3-push-mid")
         RunLoop.current.run(until: Date().addingTimeInterval(0.9))
         assertLight("push settled")
         detail.ensureEditorContentVisible()
@@ -495,10 +515,10 @@ final class IPadScreenshotTests: XCTestCase {
         nav.popViewController(animated: true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.04))
         assertLight("pop early")
-        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-5-pop-early")
+        frozenShot("\(prefix)-transition-5-pop-early")
         RunLoop.current.run(until: Date().addingTimeInterval(0.11))
         assertLight("pop mid")
-        write(snapshotWindow(window, size: size), name: "\(prefix)-transition-6-pop-mid")
+        frozenShot("\(prefix)-transition-6-pop-mid")
         RunLoop.current.run(until: Date().addingTimeInterval(0.9))
         write(snapshotWindow(window, size: size), name: "\(prefix)-transition-7-after-pop")
         window.isHidden = true
