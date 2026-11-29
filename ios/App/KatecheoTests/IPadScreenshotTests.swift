@@ -477,15 +477,30 @@ final class IPadScreenshotTests: XCTestCase {
             pending.append((name, snapshotWindow(window, size: size)))
         }
         let barBg = nav.navigationBar.standardAppearance.backgroundColor
-        func assertLight(_ context: String) {
+        func assertLight(_ context: String, bar expectedBar: UIUserInterfaceStyle? = nil) {
             NSLog("KC_TRANSITION \(context): in flight=\(nav.transitionCoordinator != nil)")
-            // Shared nav/bar (the list's title) is never overridden or restyled.
-            XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified, "\(context): bar not overridden")
+            // The shared bar's appearance is never restyled; its STYLE is Light only while the note
+            // is settled on top (light glass pills).
+            if let expectedBar {
+                XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, expectedBar, "\(context): bar style")
+                if darkPropagated {
+                    XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, expectedBar == .light ? .light : .dark, "\(context): bar resolves")
+                }
+            }
+            // The list's title colour is fixed (white in dark) whatever the bar's style is.
+            if let below = list.navigationItem.standardAppearance, darkPropagated {
+                for attrs in [below.titleTextAttributes, below.largeTitleTextAttributes] {
+                    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                    let ink = (attrs[.foregroundColor] as? UIColor)?.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+                    XCTAssertNotNil(ink, "\(context): list title colour explicit")
+                    ink?.getRed(&r, green: &g, blue: &b, alpha: &a)
+                    XCTAssertGreaterThan(0.2126 * r + 0.7152 * g + 0.0722 * b, 0.7, "\(context): list title white")
+                }
+            }
             XCTAssertEqual(nav.navigationBar.standardAppearance.backgroundColor, barBg, "\(context): bar appearance untouched")
             XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note Light")
             if darkPropagated {
                 XCTAssertEqual(list.view.traitCollection.userInterfaceStyle, .dark, "\(context): list Dark")
-                XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .dark, "\(context): bar / list title Dark")
                 if detail.isViewLoaded {
                     XCTAssertEqual(detail.view.traitCollection.userInterfaceStyle, .light, "\(context): note view Light")
                 }
@@ -502,7 +517,7 @@ final class IPadScreenshotTests: XCTestCase {
         assertLight("push late")
         grab("\(prefix)-transition-3b-push-late")
         RunLoop.current.run(until: Date().addingTimeInterval(1.0))
-        assertLight("push settled")
+        assertLight("push settled", bar: .light)
         detail.ensureEditorContentVisible()
         grab("\(prefix)-transition-4-push-end")
 
@@ -515,6 +530,8 @@ final class IPadScreenshotTests: XCTestCase {
         assertLight("pop late")
         grab("\(prefix)-transition-6b-pop-late")
         RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified, "after pop: bar back to the app style")
+        XCTAssertNil(list.navigationItem.standardAppearance, "after pop: list item appearance restored")
         grab("\(prefix)-transition-7-after-pop")
         for (name, image) in pending { write(image, name: name) }
         // Let the pop's async persist land before tearDown wipes the note cache.
