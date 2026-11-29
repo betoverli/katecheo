@@ -108,8 +108,13 @@ enum AppAppearance {
         apply()
     }
 
+    /// Posted when the "light notes" setting changes so an already-open note re-applies
+    /// its override and re-resolves its colors immediately (no navigation needed).
+    static let keepEditorLightDidChange = Notification.Name("katecheo.appearance.editorLightDidChange")
+
     @MainActor
     static func setKeepEditorInLightMode(_ enabled: Bool) {
         keepEditorInLightMode = enabled
+        NotificationCenter.default.post(name: keepEditorLightDidChange, object: nil)
     }
 }

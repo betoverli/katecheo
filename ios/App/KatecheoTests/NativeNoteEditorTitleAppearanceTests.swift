@@ -276,4 +276,74 @@ final class NativeNoteEditorTitleAppearanceTests: XCTestCase {
         let backToLight = try bodyLuma()
         XCTAssertLessThan(backToLight, 0.45, "back to light must be dark again (luma=\(backToLight))")
     }
+
+    /// "Light notes" toggled while a note is open (app Dark): the open editor must flip
+    /// light immediately — background, text view, ink — and back to dark when switched off.
+    func testLightNotesSetting_appliesLiveToOpenNote() throws {
+        let key = AppAppearance.keepEditorLightKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        AppAppearance.keepEditorInLightMode = false
+
+        var note = NativeAPIClient.emptyNote(id: "note-live-light-setting")
+        note.title = "Título"
+        note.body.blocks = [
+            NativeAPIClient.LineBlock(
+                id: "p1", type: "paragraph",
+                spans: [.init(type: "text", text: "Corpo da nota", marks: nil, bookId: nil, chapter: nil, verseStart: nil, verseEnd: nil, href: nil)],
+                speakerId: nil, title: nil, collapsed: nil, checked: nil, blocks: nil
+            ),
+        ]
+        let detail = NoteDetailViewController(noteId: note.id, initial: note)
+        let nav = UINavigationController(rootViewController: detail)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1000))
+        window.overrideUserInterfaceStyle = .dark // app is Dark
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        detail.loadViewIfNeeded()
+        detail.view.layoutIfNeeded()
+        let editor = detail.testing_editor
+        let textView = editor.testing_textView
+        let storage = textView.textStorage
+        let bodyIndex = (storage.string as NSString).range(of: "Corpo").location
+        XCTAssertNotEqual(bodyIndex, NSNotFound)
+
+        func snapshot() throws -> (style: UIUserInterfaceStyle, inkLuma: CGFloat, canvasLuma: CGFloat, tvCanvasLuma: CGFloat) {
+            let fg = try XCTUnwrap(storage.attribute(.foregroundColor, at: bodyIndex, effectiveRange: nil) as? UIColor)
+            let tv = textView.traitCollection
+            return (
+                tv.userInterfaceStyle,
+                luma(fg.resolvedColor(with: tv)),
+                luma(try XCTUnwrap(editor.backgroundColor).resolvedColor(with: editor.traitCollection)),
+                luma(try XCTUnwrap(textView.backgroundColor).resolvedColor(with: tv))
+            )
+        }
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let dark = try snapshot()
+        XCTAssertEqual(dark.style, .dark, "baseline: app Dark, setting off")
+        XCTAssertGreaterThan(dark.inkLuma, 0.55, "baseline dark ink is light")
+        XCTAssertLessThan(dark.canvasLuma, 0.3, "baseline dark canvas")
+
+        // Toggle ON while the note is open — no navigation, no reopen.
+        AppAppearance.setKeepEditorInLightMode(true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let light = try snapshot()
+        XCTAssertEqual(light.style, .light, "open editor must go Light immediately")
+        XCTAssertLessThan(light.inkLuma, 0.45, "ink must be dark on the light note")
+        XCTAssertGreaterThan(light.canvasLuma, 0.7, "editor background must be light")
+        XCTAssertGreaterThan(light.tvCanvasLuma, 0.7, "text view background must be light")
+        XCTAssertEqual(detail.view.traitCollection.userInterfaceStyle, .light, "note view follows the override")
+
+        // Toggle OFF — back to the app's Dark, again live.
+        AppAppearance.setKeepEditorInLightMode(false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let back = try snapshot()
+        XCTAssertEqual(back.style, .dark, "clearing the setting returns the open note to Dark")
+        XCTAssertGreaterThan(back.inkLuma, 0.55)
+        XCTAssertLessThan(back.canvasLuma, 0.3)
+    }
 }

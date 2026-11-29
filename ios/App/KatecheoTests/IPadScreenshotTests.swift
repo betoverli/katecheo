@@ -164,6 +164,16 @@ final class IPadScreenshotTests: XCTestCase {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.3))
                 tabs.view.layoutIfNeeded()
                 write(render(tabs.view, size: size, priming: detail), name: "ipad-\(orientation)-caderno-note-dark")
+                // App Dark + "light notes" switched ON while this note is open: it flips live.
+                AppAppearance.setKeepEditorInLightMode(true)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                tabs.view.layoutIfNeeded()
+                XCTAssertEqual(
+                    detail.testing_editor.testing_textView.traitCollection.userInterfaceStyle, .light,
+                    "light-notes toggle must apply to the open iPad note without reopening"
+                )
+                write(render(tabs.view, size: size, priming: detail), name: "ipad-\(orientation)-note-light-in-dark-app")
+                AppAppearance.setKeepEditorInLightMode(false)
                 window.overrideUserInterfaceStyle = .unspecified
                 RunLoop.current.run(until: Date().addingTimeInterval(0.3))
                 tabs.view.layoutIfNeeded()
@@ -320,6 +330,21 @@ final class IPadScreenshotTests: XCTestCase {
                     let inset = detail.testing_editor.testing_textView.textContainerInset.left
                     XCTAssertEqual(inset, PadChrome.phoneEditorHorizontalInset, accuracy: 0.5)
                     write(render(tabs.view, size: size, priming: detail), name: "iphone-note-editor")
+                    // App Dark + "light notes" ON while the note is open → flips live.
+                    window.overrideUserInterfaceStyle = .dark
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                    AppAppearance.setKeepEditorInLightMode(true)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                    tabs.view.layoutIfNeeded()
+                    XCTAssertEqual(
+                        detail.testing_editor.testing_textView.traitCollection.userInterfaceStyle, .light,
+                        "light-notes toggle must apply to the open iPhone note without reopening"
+                    )
+                    write(render(tabs.view, size: size, priming: detail), name: "iphone-note-light-in-dark-app")
+                    AppAppearance.setKeepEditorInLightMode(false)
+                    window.overrideUserInterfaceStyle = .unspecified
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                    tabs.view.layoutIfNeeded()
                     // Also under the ipad-chrome artifact name pattern requested for the PR.
                     write(render(tabs.view, size: size, priming: detail), name: "ipad-iphone-note-editor")
                 }
