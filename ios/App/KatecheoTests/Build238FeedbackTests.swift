@@ -29,7 +29,8 @@ final class Build238FeedbackTests: XCTestCase {
         detail.loadViewIfNeeded()
         detail.viewWillAppear(false)
         XCTAssertEqual(detail.overrideUserInterfaceStyle, .light)
-        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "nav bar (not the whole nav) is Light")
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified, "shared bar is never overridden")
+        XCTAssertEqual(nav.overrideUserInterfaceStyle, .unspecified, "nav is never overridden")
         detail.viewWillDisappear(false)
         // Simulate pop
         detail.removeFromParent()
