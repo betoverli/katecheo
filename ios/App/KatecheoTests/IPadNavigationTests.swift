@@ -312,8 +312,10 @@ final class IPadNavigationTests: XCTestCase {
                 blocks: nil
             ),
         ]
-        // Keep this note out of LocalNoteCache — NoteDetail autosave would otherwise
-        // pollute later Caderno list tests that select row 0.
+        // Seed the note on disk so closing it is a no-op (unchanged content → no `persist()`,
+        // which would otherwise enqueue/mark this note asynchronously AFTER the cache is wiped
+        // and pollute later Caderno list tests that select row 0).
+        LocalNoteCache.saveNotes([note])
         let detail = NoteDetailViewController(noteId: note.id, initial: note)
         let nav = UINavigationController(rootViewController: detail)
         _ = makePadWindow(root: nav, size: CGSize(width: 900, height: 700))
