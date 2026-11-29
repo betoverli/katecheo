@@ -1867,8 +1867,22 @@ try {
 }
 try {
   const noteDetail = read("ios/App/Katecheo/NoteDetailViewController.swift");
-  if (!noteDetail.includes("applyEditorChrome") || !noteDetail.includes("background: KCDesign.canvas")) {
-    errors.push("NoteDetail tem de pintar nav standard/scrollEdge/compact com KCDesign.canvas (build-234).");
+  // build-234 asked for a canvas-coloured nav on the note. Since the light-notes transition fix the
+  // note paints its own canvas under a transparent PER-ITEM bar appearance, and must never override
+  // or restyle the shared UINavigationBar / navigation controller (that flashed the list title).
+  if (
+    !noteDetail.includes("applyEditorChrome") ||
+    !noteDetail.includes("KCDesign.canvas") ||
+    !noteDetail.includes("configureWithTransparentBackground") ||
+    !noteDetail.includes("navigationItem.standardAppearance") ||
+    !noteDetail.includes("navigationItem.scrollEdgeAppearance") ||
+    !noteDetail.includes("navigationItem.compactAppearance") ||
+    !noteDetail.includes("extendedLayoutIncludesOpaqueBars")
+  ) {
+    errors.push("NoteDetail tem de pintar o canvas sob uma barra transparente por navigationItem (standard/scrollEdge/compact).");
+  }
+  if (/navigationBar\.overrideUserInterfaceStyle|navigationController\?\.overrideUserInterfaceStyle|nav\.overrideUserInterfaceStyle|applyNavigationBarAppearance/.test(noteDetail)) {
+    errors.push("NoteDetail não pode sobrepor estilo nem restilizar a UINavigationBar/NavigationController partilhada (pisca o título da lista).");
   }
   const codec = read("ios/App/Katecheo/NoteDocumentCodec.swift");
   if (!codec.includes("final class BibleRefPillAttachment") || !codec.includes("renderedInterfaceStyle")) {

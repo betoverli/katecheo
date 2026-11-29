@@ -57,8 +57,14 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         // NotebookSplitViewController updates this via `applyTabBarHidingForSplit`.
         hidesBottomBarWhenPushed = true
         // Light notes: resolve the override before the VC is ever pushed, so the very first
-        // frame of the push (and every frame of a pop) is already Light.
-        overrideUserInterfaceStyle = Self.lightNotesStyle
+        // frame of the push (and every frame of a pop) is already Light. The override lives on
+        // THIS view controller only (its view + editor) — never on the shared navigation
+        // controller / bar, which also draws the Caderno list's title.
+        applyEditorAppearanceOverride() // VC + editor, before any view / transition exists
+        // The note's canvas runs under the (transparent) glass bar up to the top edge.
+        edgesForExtendedLayout = .all
+        extendedLayoutIncludesOpaqueBars = true
+        applyNoteBarAppearance()
     }
 
     /// Test hook: called with the lifecycle phase at the end of willMove / viewWillAppear /
@@ -70,14 +76,78 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         AppAppearance.keepEditorInLightMode ? .light : .unspecified
     }
 
-    /// First hook of a push: runs before `viewWillAppear` and before the transition animates,
-    /// so the (shared) nav bar is Light with the note's canvas from the first frame.
+    /// Per-item bar appearance: transparent, so the note's own canvas shows behind the glass
+    /// bar. UIKit applies it only while this item is on top — the list's bar (opaque, app
+    /// theme) is never touched, so its large title can't flash light.
+    private func applyNoteBarAppearance() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        appearance.shadowColor = .clear
+        navigationItem.standardAppearance = appearance
+        navigationItem.scrollEdgeAppearance = appearance
+        navigationItem.compactAppearance = appearance
+        navigationItem.compactScrollEdgeAppearance = appearance
+    }
+
+    /// Appearances of the item below us, saved while we make it transparent too.
+    private struct SavedBarAppearances {
+        weak var owner: UIViewController?
+        var standard: UINavigationBarAppearance?
+        var scrollEdge: UINavigationBarAppearance?
+        var compact: UINavigationBarAppearance?
+        var compactScrollEdge: UINavigationBarAppearance?
+    }
+    private var savedBelowAppearances: SavedBarAppearances?
+
     override func willMove(toParent parent: UIViewController?) {
         super.willMove(toParent: parent)
-        guard let nav = parent as? UINavigationController else { return }
-        applyEditorAppearanceOverride(nav: nav)
-        applyEditorChrome(nav: nav)
+        if let nav = parent as? UINavigationController {
+            makeItemBelowTransparent(in: nav)
+        }
         testing_lifecycleProbe?("willMove")
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        // Only fires once a pop has really completed (never for a cancelled swipe-back).
+        if parent == nil { restoreItemBelow() }
+    }
+
+    /// UIKit switches the shared bar to the DESTINATION item's appearance the moment a pop
+    /// starts. If that were the list's opaque dark fill, a dark band would cover the top of the
+    /// still-visible Light note. While the note is on the stack the list's own item therefore
+    /// carries the same transparent appearance (visually identical: the nav background behind it
+    /// is the same dark), and it is restored when the pop completes. Per-item only — the shared
+    /// bar, its appearance and its style are never touched.
+    private func makeItemBelowTransparent(in nav: UINavigationController) {
+        guard savedBelowAppearances == nil,
+              let below = nav.viewControllers.last(where: { $0 !== self })
+        else { return }
+        let item = below.navigationItem
+        savedBelowAppearances = SavedBarAppearances(
+            owner: below,
+            standard: item.standardAppearance,
+            scrollEdge: item.scrollEdgeAppearance,
+            compact: item.compactAppearance,
+            compactScrollEdge: item.compactScrollEdgeAppearance
+        )
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        appearance.shadowColor = .clear
+        item.standardAppearance = appearance
+        item.scrollEdgeAppearance = appearance
+        item.compactAppearance = appearance
+        item.compactScrollEdgeAppearance = appearance
+    }
+
+    private func restoreItemBelow() {
+        guard let saved = savedBelowAppearances else { return }
+        savedBelowAppearances = nil
+        guard let item = saved.owner?.navigationItem else { return }
+        item.standardAppearance = saved.standard
+        item.scrollEdgeAppearance = saved.scrollEdge
+        item.compactAppearance = saved.compact
+        item.compactScrollEdgeAppearance = saved.compactScrollEdge
     }
 
     /// Note id for split routing / selection highlight.
@@ -354,37 +424,10 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
                 saveWork?.cancel()
             }
 
-            // Do NOT clear the Light override here: this runs at the START of the pop (and of an
-            // interactive swipe-back), while the note is still on screen. Clearing it made the
-            // note and its nav pills flip to Dark mid-transition. Restore the tab chrome only
-            // once the pop has really completed (never for a cancelled swipe-back).
+            // The Light override is never cleared here (this runs at the START of a pop /
+            // swipe-back while the note is still on screen) — it only lives on this VC.
             navigationController?.navigationBar.prefersLargeTitles = true
-            if let nav = navigationController {
-                if let coordinator = transitionCoordinator {
-                    coordinator.animate(alongsideTransition: nil) { [weak self, weak nav] context in
-                        guard let nav else { return }
-                        if context.isCancelled {
-                            self?.applyEditorAppearanceOverride(nav: nav)
-                            self?.applyEditorChrome(nav: nav)
-                        } else {
-                            Self.restoreTabChrome(nav)
-                        }
-                    }
-                } else {
-                    Self.restoreTabChrome(nav)
-                }
-            }
         }
-    }
-
-    /// Hand the shared nav bar back to the Caderno list (screenBackground, app theme).
-    private static func restoreTabChrome(_ nav: UINavigationController) {
-        // Another note already took over this nav (iPad detail swap) — it owns the chrome now.
-        if nav.viewControllers.contains(where: { $0 is NoteDetailViewController }) { return }
-        nav.navigationBar.overrideUserInterfaceStyle = .unspecified
-        KCChrome.applyNavigationBarAppearance(to: nav.navigationBar)
-        nav.view.backgroundColor = KCDesign.screenBackground
-        AppAppearance.apply()
     }
 
     /// Server fills at least one gap the incomplete seed is missing (title and/or body).
@@ -435,34 +478,18 @@ final class NoteDetailViewController: UIViewController, NativeNoteEditorViewDele
         return b
     }
 
-    /// Nav + page fill match the warm editor canvas (not the darker tab screenBackground).
-    private func applyEditorChrome(nav explicitNav: UINavigationController? = nil) {
+    /// Page fill matches the warm editor canvas (not the darker tab screenBackground).
+    private func applyEditorChrome() {
         if isViewLoaded { KCChrome.styleCanvas(view) }
         editor.backgroundColor = KCDesign.canvas
-        if let nav = explicitNav ?? navigationController {
-            KCChrome.applyNavigationBarAppearance(to: nav.navigationBar, background: KCDesign.canvas)
-            nav.view.backgroundColor = KCDesign.canvas
-        }
     }
 
     /// Optional: keep note editing Light while the rest of the app stays Dark/System.
-    /// The nav BAR (not the whole nav controller) is overridden: the list under the note keeps
-    /// the app theme while the bar, back pill and action pills of the note stay Light.
-    private func applyEditorAppearanceOverride(nav explicitNav: UINavigationController? = nil) {
+    /// Scoped to this VC (view + editor); the navigation controller / bar are never overridden.
+    private func applyEditorAppearanceOverride() {
         let style = Self.lightNotesStyle
-        guard style == .light else {
-            clearEditorAppearanceOverride(nav: explicitNav)
-            return
-        }
-        overrideUserInterfaceStyle = .light
-        (explicitNav ?? navigationController)?.navigationBar.overrideUserInterfaceStyle = .light
-        editor.overrideUserInterfaceStyle = .light
-    }
-
-    private func clearEditorAppearanceOverride(nav explicitNav: UINavigationController? = nil) {
-        overrideUserInterfaceStyle = .unspecified
-        (explicitNav ?? navigationController)?.navigationBar.overrideUserInterfaceStyle = .unspecified
-        editor.overrideUserInterfaceStyle = .unspecified
+        overrideUserInterfaceStyle = style
+        editor.overrideUserInterfaceStyle = style
     }
 
     /// After the split column is on screen, re-paint the document at real bounds so

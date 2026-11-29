@@ -223,8 +223,10 @@ enum KCChrome {
             bar.compactScrollEdgeAppearance = appearance
         }
         bar.isTranslucent = false
-        bar.barTintColor = background
-        bar.backgroundColor = background
+        // No bar-level barTintColor / backgroundColor: the appearance above owns the fill, and a
+        // view-level color would show through a note's per-item transparent appearance.
+        bar.barTintColor = nil
+        bar.backgroundColor = nil
     }
 
     /// Plain template SF Symbol bar item — system Liquid Glass rendering, no recolor.

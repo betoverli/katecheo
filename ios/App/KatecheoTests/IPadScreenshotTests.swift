@@ -462,7 +462,7 @@ final class IPadScreenshotTests: XCTestCase {
         list.view.backgroundColor = KCDesign.screenBackground
         list.title = "Caderno"
         let nav = UINavigationController(rootViewController: list)
-        nav.navigationBar.prefersLargeTitles = true
+        KCChrome.style(navigationController: nav)
         nav.overrideUserInterfaceStyle = .dark
         let window = attachWindow(root: nav, size: size)
         window.overrideUserInterfaceStyle = .dark
@@ -476,19 +476,19 @@ final class IPadScreenshotTests: XCTestCase {
         func grab(_ name: String) {
             pending.append((name, snapshotWindow(window, size: size)))
         }
+        let barBg = nav.navigationBar.standardAppearance.backgroundColor
         func assertLight(_ context: String) {
-            // Only while a transition is really in flight: once the pop has completed the shared
-            // bar is (correctly) handed back to the list.
-            if context.hasPrefix("pop"), nav.transitionCoordinator == nil {
-                NSLog("KC_TRANSITION \(context): pop already completed, skipping in-flight assert")
-                return
-            }
-            NSLog("KC_TRANSITION \(context): in flight=\(nav.transitionCoordinator != nil) bar=\(nav.navigationBar.overrideUserInterfaceStyle.rawValue)")
+            NSLog("KC_TRANSITION \(context): in flight=\(nav.transitionCoordinator != nil)")
+            // Shared nav/bar (the list's title) is never overridden or restyled.
+            XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .unspecified, "\(context): bar not overridden")
+            XCTAssertEqual(nav.navigationBar.standardAppearance.backgroundColor, barBg, "\(context): bar appearance untouched")
             XCTAssertEqual(detail.overrideUserInterfaceStyle, .light, "\(context): note Light")
-            XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light, "\(context): nav bar Light")
-            if darkPropagated, detail.isViewLoaded {
-                XCTAssertEqual(detail.view.traitCollection.userInterfaceStyle, .light, "\(context): note view Light")
-                XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .light, "\(context): bar Light")
+            if darkPropagated {
+                XCTAssertEqual(list.view.traitCollection.userInterfaceStyle, .dark, "\(context): list Dark")
+                XCTAssertEqual(nav.navigationBar.traitCollection.userInterfaceStyle, .dark, "\(context): bar / list title Dark")
+                if detail.isViewLoaded {
+                    XCTAssertEqual(detail.view.traitCollection.userInterfaceStyle, .light, "\(context): note view Light")
+                }
             }
         }
         grab("\(prefix)-transition-1-before-push")
