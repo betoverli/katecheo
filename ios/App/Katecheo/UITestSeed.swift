@@ -29,6 +29,10 @@ enum UITestSeed {
         guard !applied else { return }
         applied = true
         preferGruposTab = arguments.contains(openGruposLaunchArgument)
+        // Store-screenshot tests set KATECHEO_STORE_SHOTS so network GETs keep
+        // local seeds instead of 401-wiping them. They seed their own content.
+        let storeShots = ProcessInfo.processInfo.environment["KATECHEO_STORE_SHOTS"] == "1"
+        if storeShots { isActive = true }
         guard arguments.contains(launchArgument) else { return }
         isActive = true
 

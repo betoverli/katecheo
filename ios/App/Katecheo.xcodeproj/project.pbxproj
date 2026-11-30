@@ -15,6 +15,7 @@
 		KCIPAD22FED7965001685IP /* IPadNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCIPAD21FED7965001685IP /* IPadNavigationTests.swift */; };
 		KCSCENE2FED7965001685SC /* SceneDelegateExternalDisplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCSCENE1FED7965001685SC /* SceneDelegateExternalDisplayTests.swift */; };
 		KCIPAD32FED7965001685IP /* IPadScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCIPAD31FED7965001685IP /* IPadScreenshotTests.swift */; };
+		KASTORE2FED7965001685ST /* AppStoreScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KASTORE1FED7965001685ST /* AppStoreScreenshotTests.swift */; };
 		KCWARM22FED7965001685WS /* WarmSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCWARM21FED7965001685WS /* WarmSelectionTests.swift */; };
 		KCUIT22FED7965001685UI /* IPadChromeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCUIT21FED7965001685UI /* IPadChromeUITests.swift */; };
 		KCUIT32FED7965001685UI /* IPhoneNotebookBackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCUIT31FED7965001685UI /* IPhoneNotebookBackUITests.swift */; };
@@ -278,6 +279,7 @@
 		KCIPAD21FED7965001685IP /* IPadNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadNavigationTests.swift; sourceTree = "<group>"; };
 		KCSCENE1FED7965001685SC /* SceneDelegateExternalDisplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegateExternalDisplayTests.swift; sourceTree = "<group>"; };
 		KCIPAD31FED7965001685IP /* IPadScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadScreenshotTests.swift; sourceTree = "<group>"; };
+		KASTORE1FED7965001685ST /* AppStoreScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreScreenshotTests.swift; sourceTree = "<group>"; };
 		KCWARM21FED7965001685WS /* WarmSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WarmSelectionTests.swift; sourceTree = "<group>"; };
 		KCUIT21FED7965001685UI /* IPadChromeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadChromeUITests.swift; sourceTree = "<group>"; };
 		KCUIT31FED7965001685UI /* IPhoneNotebookBackUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPhoneNotebookBackUITests.swift; sourceTree = "<group>"; };
@@ -467,6 +469,7 @@
 				KCIPAD21FED7965001685IP /* IPadNavigationTests.swift */,
 				KCSCENE1FED7965001685SC /* SceneDelegateExternalDisplayTests.swift */,
 				KCIPAD31FED7965001685IP /* IPadScreenshotTests.swift */,
+				KASTORE1FED7965001685ST /* AppStoreScreenshotTests.swift */,
 				KCWARM21FED7965001685WS /* WarmSelectionTests.swift */,
 				PUPRF21FED7965001685PP /* PublicProfileTests.swift */,
 				FRFROW21FED7965001685FR /* FriendsRequestRowTests.swift */,
@@ -783,6 +786,7 @@
 				KCIPAD22FED7965001685IP /* IPadNavigationTests.swift in Sources */,
 				KCSCENE2FED7965001685SC /* SceneDelegateExternalDisplayTests.swift in Sources */,
 				KCIPAD32FED7965001685IP /* IPadScreenshotTests.swift in Sources */,
+				KASTORE2FED7965001685ST /* AppStoreScreenshotTests.swift in Sources */,
 				KCWARM22FED7965001685WS /* WarmSelectionTests.swift in Sources */,
 				PUPRF22FED7965001685PP /* PublicProfileTests.swift in Sources */,
 				FRFROW22FED7965001685FR /* FriendsRequestRowTests.swift in Sources */,

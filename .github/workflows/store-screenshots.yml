@@ -1,0 +1,103 @@
+# One-off App Store screenshots (light mode, exact pixel sizes, pt-BR / en-US / es-MX).
+# Does not upload to TestFlight or App Store Connect.
+name: Store screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  shots:
+    name: Store shots (${{ matrix.locale }})
+    runs-on: macos-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        locale:
+          - { lang: pt-BR, region: BR, tag: pt-BR }
+          - { lang: en-US, region: US, tag: en-US }
+          - { lang: es-MX, region: MX, tag: es-MX }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Xcode com SDK do iOS 26
+        run: node scripts/select-xcode.mjs
+      - name: Capturar screenshots
+        env:
+          KATECHEO_STORE_SHOTS: "1"
+          KATECHEO_STORE_LOCALE: ${{ matrix.locale.tag }}
+        run: |
+          set -euo pipefail
+          pick_dest() {
+            local kind="$1"
+            shift
+            node -e '
+              const kind=process.argv[1];
+              const preferred=process.argv.slice(2);
+              const {execSync}=require("child_process");
+              const data=JSON.parse(execSync("xcrun simctl list devices available -j",{encoding:"utf8"}));
+              const found=[];
+              for (const [runtime, devices] of Object.entries(data.devices||{})) {
+                if (!/iOS|iPhone/i.test(runtime)) continue;
+                for (const d of devices) {
+                  if (!d.isAvailable) continue;
+                  const name=String(d.name||"");
+                  if (kind==="iphone" && name.startsWith("iPhone")) found.push(name);
+                  if (kind==="ipad" && name.startsWith("iPad")) found.push(name);
+                }
+              }
+              const pick = preferred.find((n)=>found.includes(n)) || found[0];
+              if (!pick) { console.error("Nenhum "+kind+" Simulator disponível"); process.exit(1); }
+              process.stdout.write("platform=iOS Simulator,name="+pick);
+            ' "$kind" "$@"
+          }
+          DEST_IPHONE="$(pick_dest iphone "iPhone 16 Pro Max" "iPhone 17 Pro Max" "iPhone 15 Pro Max" "iPhone 16 Plus" "iPhone 16 Pro" "iPhone 16")"
+          DEST_IPAD="$(pick_dest ipad "iPad Pro 13-inch (M4)" "iPad Pro 13-inch (M5)" "iPad Pro 12.9-inch (6th generation)" "iPad Pro (12.9-inch) (6th generation)" "iPad Air 13-inch (M2)")"
+          echo "Destino iPhone: $DEST_IPHONE"
+          echo "Destino iPad: $DEST_IPAD"
+          mkdir -p artifacts
+          LANG="${{ matrix.locale.lang }}"
+          REGION="${{ matrix.locale.region }}"
+          run_shots() {
+            local DEST="$1"
+            echo "Store shots on $DEST ($LANG-$REGION)"
+            xcodebuild \
+              -project ios/App/Katecheo.xcodeproj \
+              -scheme Katecheo \
+              -configuration Debug \
+              -sdk iphonesimulator \
+              -destination "$DEST" \
+              -derivedDataPath "${RUNNER_TEMP}/katecheo-store" \
+              -parallel-testing-enabled NO \
+              -only-testing:KatecheoTests/AppStoreScreenshotTests \
+              -testLanguage "$LANG" \
+              -testRegion "$REGION" \
+              -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 180 \
+              -maximum-test-execution-time-allowance 300 \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              test
+          }
+          run_shots "$DEST_IPHONE"
+          run_shots "$DEST_IPAD"
+          find \
+            "${HOME}/Library/Developer/CoreSimulator" \
+            "${RUNNER_TEMP}/katecheo-store" \
+            /tmp \
+            "${GITHUB_WORKSPACE}" \
+            -name 'store-*.png' 2>/dev/null \
+            | while read -r f; do cp -f "$f" artifacts/ 2>/dev/null || true; done
+          ls -la artifacts || true
+          test "$(ls artifacts/store-*.png 2>/dev/null | wc -l)" -gt 0
+      - name: Upload store screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-shots-${{ matrix.locale.tag }}
+          path: artifacts/store-*.png
+          if-no-files-found: warn
