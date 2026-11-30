@@ -94,6 +94,12 @@ enum OnboardingStore {
         launchArgumentsApplied = false
     }
 
+    /// Store-screenshot / XCTest: do not auto-present the sign-in sheet over a seeded list.
+    static func skipAutoSignInForTesting() {
+        skipAutoSignIn = true
+        launchArgumentsApplied = true
+    }
+
     static func resetSettingsGuideForTesting() {
         hasSeenSettingsGuide = false
         launchArgumentsApplied = false

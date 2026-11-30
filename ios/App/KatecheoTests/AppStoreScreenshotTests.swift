@@ -16,6 +16,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         LocalGroupNotesCache.clearAll()
         OnboardingStore.markSeenForTesting()
         OnboardingStore.markSettingsGuideSeenForTesting()
+        OnboardingStore.skipAutoSignInForTesting()
     }
 
     override func tearDown() async throws {
@@ -193,7 +194,6 @@ final class AppStoreScreenshotTests: XCTestCase {
     // MARK: - Seed
 
     private func seed(_ pack: Copy) {
-        NativeAPIClient.testAuthToken = "store-shot-token"
         LocalSessionCache.saveMe(pack.me)
         LocalNoteCache.saveSpeakers([pack.speaker])
         LocalNoteCache.saveNotes(pack.notes)
@@ -238,7 +238,15 @@ final class AppStoreScreenshotTests: XCTestCase {
         window.rootViewController = root
         window.makeKeyAndVisible()
         hostWindow = window
+        dismissPresented(from: root)
         return window
+    }
+
+    private func dismissPresented(from root: UIViewController) {
+        if root.presentedViewController != nil {
+            root.dismiss(animated: false)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
     }
 
     private func render(_ view: UIView, spec: Spec, priming: NoteDetailViewController? = nil) -> UIImage {
