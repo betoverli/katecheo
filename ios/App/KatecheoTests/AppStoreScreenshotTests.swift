@@ -379,10 +379,11 @@ private struct Copy {
         if let forced = ProcessInfo.processInfo.environment["KATECHEO_STORE_LOCALE"], !forced.isEmpty {
             return forced
         }
-        let preferred = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
-        let lang = Locale.current.language.languageCode?.identifier ?? "pt"
-        if preferred.lowercased().hasPrefix("es") || lang == "es" { return "es-MX" }
-        if preferred.lowercased().hasPrefix("en") || lang == "en" { return "en-US" }
+        let preferred = (Bundle.main.preferredLocalizations.first ?? Locale.current.identifier)
+            .replacingOccurrences(of: "_", with: "-")
+            .lowercased()
+        if preferred.hasPrefix("es") { return "es-MX" }
+        if preferred.hasPrefix("en") { return "en-US" }
         return "pt-BR"
     }
 
