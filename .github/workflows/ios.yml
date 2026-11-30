@@ -92,6 +92,7 @@ jobs:
               -derivedDataPath "${RUNNER_TEMP}/katecheo-ios" \
               -parallel-testing-enabled NO \
               -skip-testing:KatecheoUITests \
+              -skip-testing:KatecheoTests/AppStoreScreenshotTests \
               -test-timeouts-enabled YES \
               -default-test-execution-time-allowance 90 \
               -maximum-test-execution-time-allowance 180 \
@@ -543,7 +544,7 @@ jobs:
           run_shots() {
             local DEST="$1"
             echo "Store shots on $DEST ($TEST_LANG-$TEST_REGION)"
-            xcodebuild               -project ios/App/Katecheo.xcodeproj               -scheme Katecheo               -configuration Debug               -sdk iphonesimulator               -destination "$DEST"               -derivedDataPath "${RUNNER_TEMP}/katecheo-store"               -parallel-testing-enabled NO               -only-testing:KatecheoTests/AppStoreScreenshotTests               -testLanguage "$TEST_LANG"               -testRegion "$TEST_REGION"               -test-timeouts-enabled YES               -default-test-execution-time-allowance 180               -maximum-test-execution-time-allowance 300               CODE_SIGNING_ALLOWED=NO               CODE_SIGNING_REQUIRED=NO               CODE_SIGN_IDENTITY=""               DEVELOPMENT_TEAM=""               test
+            SIMCTL_CHILD_KATECHEO_STORE_SHOTS=1 SIMCTL_CHILD_KATECHEO_STORE_LOCALE="$KATECHEO_STORE_LOCALE" xcodebuild               -project ios/App/Katecheo.xcodeproj               -scheme Katecheo               -configuration Debug               -sdk iphonesimulator               -destination "$DEST"               -derivedDataPath "${RUNNER_TEMP}/katecheo-store"               -parallel-testing-enabled NO               -only-testing:KatecheoTests/AppStoreScreenshotTests               -testLanguage "$TEST_LANG"               -testRegion "$TEST_REGION"               -test-timeouts-enabled YES               -default-test-execution-time-allowance 180               -maximum-test-execution-time-allowance 300               CODE_SIGNING_ALLOWED=NO               CODE_SIGNING_REQUIRED=NO               CODE_SIGN_IDENTITY=""               DEVELOPMENT_TEAM=""               test
           }
           run_shots "$DEST_IPHONE"
           run_shots "$DEST_IPAD"

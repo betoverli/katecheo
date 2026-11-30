@@ -10,10 +10,6 @@ final class AppStoreScreenshotTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        try XCTSkipUnless(
-            ProcessInfo.processInfo.environment["KATECHEO_STORE_SHOTS"] == "1",
-            "Store screenshots run only in the store-screenshots workflow"
-        )
         LocalNoteCache.saveNotes([])
         LocalNoteCache.saveSpeakers([])
         LocalSessionCache.clearGroups()

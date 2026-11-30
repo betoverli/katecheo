@@ -63,7 +63,7 @@ jobs:
           run_shots() {
             local DEST="$1"
             echo "Store shots on $DEST ($LANG-$REGION)"
-            xcodebuild \
+            SIMCTL_CHILD_KATECHEO_STORE_SHOTS=1 SIMCTL_CHILD_KATECHEO_STORE_LOCALE="$KATECHEO_STORE_LOCALE" xcodebuild \
               -project ios/App/Katecheo.xcodeproj \
               -scheme Katecheo \
               -configuration Debug \
