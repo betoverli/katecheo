@@ -1,14 +1,20 @@
 import { pendingMigrations } from "../../scripts/migration-plan.mjs";
+import { securePostgresUrl } from "../../scripts/secure-postgres-url.mjs";
 
 /** Which database backend is active. */
 export type DbSource = "neon" | "pglite";
 
 // An empty/whitespace DATABASE_URL (an easy misconfig in deploy UIs) must mean
 // "unset" — otherwise production would silently run on the PGLite fallback.
+// Neon-managed URLs typically have sslmode=require; rewrite to verify-full
+// (and keep channel_binding=require) at the driver, so cert verification
+// stays explicit even if the integration resets the env var.
 const rawDatabaseUrl =
   typeof process !== "undefined" ? process.env.DATABASE_URL : undefined;
 const databaseUrl =
-  rawDatabaseUrl && rawDatabaseUrl.trim() ? rawDatabaseUrl : undefined;
+  rawDatabaseUrl && rawDatabaseUrl.trim()
+    ? securePostgresUrl(rawDatabaseUrl.trim())
+    : undefined;
 
 /**
  * Active backend: real **Neon** when `DATABASE_URL` is set (deployed / configured
