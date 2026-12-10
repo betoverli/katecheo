@@ -16,6 +16,8 @@ export type RetrievedChunk = {
   score: number;
   /** Cosine similarity when vector search ran (0..1), else null. */
   similarity: number | null;
+  /** Best full-text hit of one of the search queries: kept even when its lesson's source is already represented. */
+  lexicalTop?: boolean;
 };
 
 export type LessonGroup = { lessonKey: string; best: number; chunks: RetrievedChunk[] };
@@ -49,6 +51,12 @@ export function groupByLesson(
       if (groups.size >= maxLessons) continue;
       g = { lessonKey: c.lessonKey, best: c.score, chunks: [] };
       groups.set(c.lessonKey, g);
+    }
+    // A query's best full-text hit (e.g. the one page that names «crianças») may share a source
+    // with a higher-ranked chunk of the same lesson; keep it as one extra excerpt.
+    if (c.lexicalTop) {
+      if (g.chunks.length <= maxPerLesson) g.chunks.push(c);
+      continue;
     }
     if (g.chunks.length >= maxPerLesson) continue;
     const kinds = new Set(g.chunks.map((x) => x.kind));

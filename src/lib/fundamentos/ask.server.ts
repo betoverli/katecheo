@@ -106,6 +106,7 @@ async function retrieve(sql: Sql, queries: string[]): Promise<RetrievedChunk[]> 
     lists.push(rows.map((r) => r.id));
   }
   const sims = mergeMaxSimilarity(simLists);
+  const lexicalTop = new Set<number>();
   for (const query of queries) {
     const fts = await sql<ChunkRow>`
       with q as (select nullif(replace(plainto_tsquery('portuguese', ${query})::text, '&', '|'), '') as t)
@@ -117,7 +118,10 @@ async function retrieve(sql: Sql, queries: string[]): Promise<RetrievedChunk[]> 
     fts.forEach((r) => {
       if (!byId.has(r.id)) byId.set(r.id, r);
     });
-    if (fts.length) lists.push(fts.map((r) => r.id));
+    if (fts.length) {
+      lists.push(fts.map((r) => r.id));
+      lexicalTop.add(fts[0].id);
+    }
   }
   const fused = rrfFuse(lists);
   return [...fused.entries()].map(([id, score]) => {
@@ -132,6 +136,7 @@ async function retrieve(sql: Sql, queries: string[]): Promise<RetrievedChunk[]> 
       tStart: r.t_start,
       score,
       similarity: sims.has(id) ? sims.get(id)! : useVector ? 0 : null,
+      lexicalTop: lexicalTop.has(id),
     };
   });
 }

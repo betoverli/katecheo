@@ -91,6 +91,16 @@ describe("fundamentos grounding", () => {
     assert.deepEqual(groups[0].chunks.map((c) => c.chunkId), [1, 3, 4]);
   });
 
+  it("keeps a query's best full-text hit even when its source is already represented", () => {
+    const pinned = { ...rc(9, "L10", "pdf", 0.3), lexicalTop: true };
+    const groups = groupByLesson([
+      rc(1, "L10", "edited", 0.9), rc(3, "L10", "live", 0.88), rc(4, "L10", "pdf", 0.5), pinned, rc(10, "L10", "pdf", 0.29),
+      rc(5, "L11", "pdf", 0.7),
+    ]);
+    assert.deepEqual(groups[0].chunks.map((c) => c.chunkId), [1, 3, 4, 9]);
+    assert.deepEqual(groups[1].chunks.map((c) => c.chunkId), [5]);
+  });
+
   it("gates weak retrieval", () => {
     assert.equal(retrievalIsStrong([], 0.6), false);
     assert.equal(retrievalIsStrong([rc(1, "L1", "pdf", 1, 0.4)], 0.6), false);
