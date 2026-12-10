@@ -143,11 +143,11 @@ final class FundamentosScreenTests: XCTestCase {
         let size = CGSize(width: 390, height: 844)
         let pt = try decodePT()
         let cases: [(String, Bundle, FundamentosViewController.State)] = [
-            ("fund-pt-idle", .main, .idle),
-            ("fund-pt-answer", .main, .answer(question: "O que é piedade segundo o Fundamentos?", pt)),
-            ("fund-pt-refusal", .main, .answer(question: "Quanto devo dar de dízimo por mês?", Self.refusal())),
-            ("fund-pt-limit", .main, .limitReached(question: "O que é santificação?", limit: 30)),
-            ("fund-pt-signedout", .main, .signedOut),
+            ("fund-pt-idle", Self.bundle(for: "pt-BR"), .idle),
+            ("fund-pt-answer", Self.bundle(for: "pt-BR"), .answer(question: "O que é piedade segundo o Fundamentos?", pt)),
+            ("fund-pt-refusal", Self.bundle(for: "pt-BR"), .answer(question: "Quanto devo dar de dízimo por mês?", Self.refusal())),
+            ("fund-pt-limit", Self.bundle(for: "pt-BR"), .limitReached(question: "O que é santificação?", limit: 30)),
+            ("fund-pt-signedout", Self.bundle(for: "pt-BR"), .signedOut),
             ("fund-en-idle", Self.bundle(for: "en"), .idle),
             ("fund-en-answer", Self.bundle(for: "en"), .answer(question: "What does Fundamentos teach about godliness?", Self.enAnswer())),
         ]
@@ -169,6 +169,14 @@ final class FundamentosScreenTests: XCTestCase {
             let image = try XCTUnwrap(Self.render(nav.view, size: size))
             XCTAssertTrue(Self.hasVisiblePixels(image), "\(name) must not be blank")
             Self.write(image, name: "\(name).png", into: self)
+            if name.hasSuffix("-answer"), let scroll = vc.view.subviews.compactMap({ $0 as? UIScrollView }).first {
+                // Scrolled to the end: the credit footer must sit above the question bar.
+                scroll.layoutIfNeeded()
+                let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+                scroll.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                if let tail = Self.render(nav.view, size: size) { Self.write(tail, name: "\(name)-end.png", into: self) }
+            }
             window.isHidden = true
         }
     }

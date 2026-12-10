@@ -73,7 +73,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let bottom = inputBar.isHidden ? 0 : inputBar.bounds.height + KCDesign.Space.md
+        let bottom = inputBar.isHidden ? 0 : inputBar.bounds.height + KCDesign.Space.xs + KCDesign.Space.md
         if scrollView.contentInset.bottom != bottom {
             scrollView.contentInset.bottom = bottom
             scrollView.verticalScrollIndicatorInsets.bottom = bottom
@@ -657,21 +657,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         header.addArrangedSubview(titles)
         stack.addArrangedSubview(header)
 
-        let chipsScroll = UIScrollView()
-        chipsScroll.showsHorizontalScrollIndicator = false
-        chipsScroll.alwaysBounceHorizontal = false
-        let chips = UIStackView()
-        chips.axis = .horizontal
-        chips.spacing = KCDesign.Space.xs
-        chips.translatesAutoresizingMaskIntoConstraints = false
-        chipsScroll.addSubview(chips)
-        NSLayoutConstraint.activate([
-            chips.topAnchor.constraint(equalTo: chipsScroll.contentLayoutGuide.topAnchor),
-            chips.bottomAnchor.constraint(equalTo: chipsScroll.contentLayoutGuide.bottomAnchor),
-            chips.leadingAnchor.constraint(equalTo: chipsScroll.contentLayoutGuide.leadingAnchor),
-            chips.trailingAnchor.constraint(equalTo: chipsScroll.contentLayoutGuide.trailingAnchor),
-            chips.heightAnchor.constraint(equalTo: chipsScroll.frameLayoutGuide.heightAnchor),
-        ])
+        let chips = FundamentosFlowView(spacing: KCDesign.Space.xs)
         for (i, source) in lesson.sources.enumerated() {
             guard let url = URL(string: source.url) else { continue }
             let symbol: String
@@ -680,14 +666,13 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
             case "live": symbol = "dot.radiowaves.left.and.right"
             default: symbol = "play.rectangle"
             }
-            chips.addArrangedSubview(makeChip(title: Self.chipTitle(for: source), symbol: symbol, url: url, id: "fundamentos.chip.\(lesson.lessonKey).\(i)"))
+            chips.addChip(makeChip(title: Self.chipTitle(for: source), symbol: symbol, url: url, id: "fundamentos.chip.\(lesson.lessonKey).\(i)"))
         }
         if let page = lesson.pageUrl, let url = URL(string: page) {
-            chips.addArrangedSubview(makeChip(title: FundamentosL10n.s("Página da lição"), symbol: "arrow.up.forward.app", url: url, id: "fundamentos.chip.\(lesson.lessonKey).page"))
+            chips.addChip(makeChip(title: FundamentosL10n.s("Página da lição"), symbol: "arrow.up.forward.app", url: url, id: "fundamentos.chip.\(lesson.lessonKey).page"))
         }
-        if !chips.arrangedSubviews.isEmpty {
-            chipsScroll.heightAnchor.constraint(equalToConstant: 36).isActive = true
-            stack.addArrangedSubview(chipsScroll)
+        if !chips.subviews.isEmpty {
+            stack.addArrangedSubview(chips)
         }
         pin(stack, in: card)
         return card
@@ -742,13 +727,63 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
             font: KCDesign.caption(),
             color: .secondaryLabel
         ))
-        let links = UIStackView()
-        links.axis = .horizontal
-        links.spacing = KCDesign.Space.xs
-        links.addArrangedSubview(makeChip(title: "fundamentos.me", symbol: "safari", url: Self.siteURL, id: "fundamentos.credit.site"))
-        links.addArrangedSubview(makeChip(title: FundamentosL10n.s("Canal no YouTube"), symbol: "play.rectangle", url: Self.channelURL, id: "fundamentos.credit.youtube"))
+        let links = FundamentosFlowView(spacing: KCDesign.Space.xs)
+        links.addChip(makeChip(title: "fundamentos.me", symbol: "safari", url: Self.siteURL, id: "fundamentos.credit.site"))
+        links.addChip(makeChip(title: FundamentosL10n.s("Canal no YouTube"), symbol: "play.rectangle", url: Self.channelURL, id: "fundamentos.credit.youtube"))
         stack.addArrangedSubview(links)
         stack.accessibilityIdentifier = "fundamentos.credit"
         return stack
+    }
+}
+
+
+/// Wraps its subviews (chips) onto as many lines as the available width needs, so nothing is
+/// clipped at the trailing edge. Height follows the width via intrinsicContentSize.
+final class FundamentosFlowView: UIView {
+    private let spacing: CGFloat
+    private var laidOutWidth: CGFloat = 0
+
+    init(spacing: CGFloat) {
+        self.spacing = spacing
+        super.init(frame: .zero)
+        setContentHuggingPriority(.required, for: .vertical)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func addChip(_ view: UIView) { addSubview(view) }
+
+    private func arrange(width: CGFloat, apply: Bool) -> CGFloat {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for v in subviews {
+            var size = v.intrinsicContentSize
+            if size.width == UIView.noIntrinsicMetric { size = v.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)) }
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            if apply { v.frame = CGRect(origin: CGPoint(x: x, y: y), size: size) }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return y + rowHeight
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let w = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width - 2 * (KCDesign.Space.md + KCDesign.Space.md)
+        return CGSize(width: UIView.noIntrinsicMetric, height: arrange(width: w, apply: false))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        _ = arrange(width: bounds.width, apply: true)
+        if abs(bounds.width - laidOutWidth) > 0.5 {
+            laidOutWidth = bounds.width
+            invalidateIntrinsicContentSize()
+        }
     }
 }
