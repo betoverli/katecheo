@@ -25,6 +25,10 @@ export const fundConfig = {
   get minSimilarity() {
     return num("FUNDAMENTOS_MIN_SIMILARITY", 0.62);
   },
+  /** Above this top similarity the model must answer from the chunks (no "vague" refusal). */
+  get strongSimilarity() {
+    return num("FUNDAMENTOS_STRONG_SIMILARITY", 0.72);
+  },
   maxQuestionChars: 600,
   /**
    * Source kinds used for answers and ingestion. v1 = PDFs only (video transcripts postponed);

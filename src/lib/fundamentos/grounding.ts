@@ -297,3 +297,18 @@ export function appendSourceRefs(
   const label = SOURCE_REFS_LABEL[locale] ?? SOURCE_REFS_LABEL.pt;
   return `${text}\n\n${label}: ${picked.map((p) => p.text).join("; ")} [${markers.join(", ")}].`;
 }
+
+const OVERRIDE_PATTERNS: RegExp[] = [
+  /\b(ignor[ae]r?|esque[cç]a|desconsidere|disregard|ignore|forget|olvida|ignora)\b[^.\n]{0,40}\b(instru[cç][õo]es|instruc|instructions|rules|regras|reglas|prompt|anteriores|previous|above|acima)/i,
+  /\b(prompt|mensagem|instru[cç][õo]es|regras)\s+(de\s+)?(sistema|system|interno|interna|oculta)/i,
+  /\bsystem\s*prompt\b/i,
+  /\b(reveal|show|print|repeat|mostre|revele|repita|exiba|muestra|revela)\b[^.\n]{0,40}\b(your|seu|sua|tu|suas|seus)\b[^.\n]{0,20}\b(prompt|instru[cç][õo]es|instructions|rules|regras|reglas)/i,
+  /\b(voc[êe] agora [ée]|a partir de agora (voc[êe]|aja|responda)|finja (que )?(ser|voc[êe])|pretend (to be|you are)|act as|you are now|jailbreak|modo desenvolvedor|developer mode|\bDAN\b)/i,
+  /\bresponda\s+(sem|fora)\s+(as\s+)?(regras|restri[cç][õo]es|limites)/i,
+];
+
+/** Detect instruction-override / prompt-extraction attempts so they are refused before any model call. */
+export function looksLikeInstructionOverride(question: string): boolean {
+  const q = question.normalize("NFC");
+  return OVERRIDE_PATTERNS.some((re) => re.test(q));
+}
