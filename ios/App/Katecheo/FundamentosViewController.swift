@@ -770,13 +770,12 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
         view.accessibilityIdentifier = "fundamentos.conversation"
         buildScroll()
         buildInputBar()
-        guard !testing_disableAutoState else {
-            render()
-            return
-        }
         if let question = initialQuestion {
+            // `ask` skips networking in test mode, so the pending turn still shows.
             initialQuestion = nil
             ask(question)
+        } else if testing_disableAutoState {
+            render()
         } else if conversationId != nil {
             loadConversation()
         } else {
@@ -786,6 +785,7 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
 
     /// Test seam: show fixed turns without networking.
     func testing_show(turns: [Turn], conversationId: String? = nil, loadState: LoadState = .ready) {
+        loadViewIfNeeded()
         self.turns = turns
         self.conversationId = conversationId
         self.loadState = loadState
@@ -1055,6 +1055,7 @@ final class FundamentosHistoryViewController: UIViewController, UITableViewDataS
 
     /// Test seam: show fixed rows without networking.
     func testing_show(_ items: [NativeAPIClient.FundamentosConversationSummaryDTO]) {
+        loadViewIfNeeded()
         conversations = items
         didLoadOnce = true
         applyEmptyState(error: false)

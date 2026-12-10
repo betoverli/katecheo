@@ -300,12 +300,14 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertEqual(home.navigationItem.rightBarButtonItem?.accessibilityIdentifier, "fundamentos.history")
 
         home.submit("O que é o batismo?")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
         let conversation = try XCTUnwrap(nav.topViewController as? FundamentosConversationViewController)
+        conversation.loadViewIfNeeded()
         XCTAssertEqual(nav.viewControllers.count, 2, "back button returns to the Fundamentos home")
         XCTAssertTrue(conversation.hidesBottomBarWhenPushed)
-        XCTAssertTrue(tabs.tabBar.isHidden || tabs.tabBar.frame.minY >= window.bounds.height - 1 || tabs.tabBar.alpha < 0.01,
-                      "tab bar hidden in the conversation")
+        var barHidden = tabs.tabBar.isHidden || tabs.tabBar.frame.minY >= window.bounds.height - 1 || tabs.tabBar.alpha < 0.01
+        if #available(iOS 18.0, *) { barHidden = barHidden || tabs.isTabBarHidden }
+        XCTAssertTrue(barHidden, "tab bar hidden in the conversation")
         XCTAssertEqual(conversation.turns.map(\.question), ["O que é o batismo?"])
         XCTAssertEqual(conversation.turns.first?.state, .loading)
         XCTAssertEqual(conversation.navigationItem.rightBarButtonItem?.accessibilityIdentifier, "fundamentos.history")
@@ -430,7 +432,14 @@ final class FundamentosScreenTests: XCTestCase {
         let tabs = UITabBarController()
         tabs.viewControllers = [other, nav]
         tabs.selectedIndex = 1
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        // Attach to the host app's scene so pushes run real transitions (tab bar hiding).
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        }
         AppAppearance.apply(to: window)
         window.rootViewController = tabs
         window.makeKeyAndVisible()
