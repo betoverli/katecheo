@@ -19921,25 +19921,25 @@
         }
       }
     },
-    "As respostas do Fundamentos ficam disponíveis para quem tem conta no Katecheo.": {
+    "Entre na sua conta para fazer perguntas e guardar suas conversas.": {
       "extractionState": "manual",
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "As respostas do Fundamentos ficam disponíveis para quem tem conta no Katecheo."
+            "value": "Entre na sua conta para fazer perguntas e guardar suas conversas."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fundamentos answers are available to anyone with a Katecheo account."
+            "value": "Sign in to ask questions and keep your conversations."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Las respuestas de Fundamentos están disponibles para quien tiene cuenta en Katecheo."
+            "value": "Inicia sesión para hacer preguntas y guardar tus conversaciones."
           }
         }
       }
@@ -20128,25 +20128,25 @@
         }
       }
     },
-    "Pergunte ao Fundamentos": {
+    "Pergunte sobre a fé": {
       "extractionState": "manual",
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pergunte ao Fundamentos"
+            "value": "Pergunte sobre a fé"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ask Fundamentos"
+            "value": "Ask about faith"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pregunta a Fundamentos"
+            "value": "Pregunta sobre la fe"
           }
         }
       }
@@ -20519,25 +20519,25 @@
         }
       }
     },
-    "Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte.": {
+    "Respostas com base bíblica, com as fontes de cada resposta.": {
       "extractionState": "manual",
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte."
+            "value": "Respostas com base bíblica, com as fontes de cada resposta."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I answer only from the content of the Fundamentos project's booklets and show the page each part came from."
+            "value": "Bible-based answers, with the sources for every answer."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Respondo solo con el contenido de los apuntes del proyecto Fundamentos y muestro la página de donde vino cada parte."
+            "value": "Respuestas con base bíblica, con las fuentes de cada respuesta."
           }
         }
       }

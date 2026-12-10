@@ -659,7 +659,7 @@ final class FundamentosViewController: FundamentosBaseViewController {
             empty.show(
                 symbol: "lock",
                 title: FundamentosL10n.s("Entre para perguntar"),
-                message: FundamentosL10n.s("As respostas do Fundamentos ficam disponíveis para quem tem conta no Katecheo."),
+                message: FundamentosL10n.s("Entre na sua conta para fazer perguntas e guardar suas conversas."),
                 actionTitle: FundamentosL10n.s("Entrar"),
                 action: { [weak self] in self?.presentSignIn { self?.apply(.idle) } }
             )
@@ -714,9 +714,9 @@ final class FundamentosViewController: FundamentosBaseViewController {
         icon.tintColor = KCDesign.accent
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
         stack.addArrangedSubview(icon)
-        stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte ao Fundamentos"), font: KCDesign.headline()))
+        stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte sobre a fé"), font: KCDesign.headline()))
         stack.addArrangedSubview(label(
-            FundamentosL10n.s("Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte."),
+            FundamentosL10n.s("Respostas com base bíblica, com as fontes de cada resposta."),
             font: KCDesign.body(),
             color: .secondaryLabel
         ))
