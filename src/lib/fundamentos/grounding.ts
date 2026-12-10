@@ -1,0 +1,150 @@
+/**
+ * Retrieval grouping (one unit = one lesson) and post-answer grounding checks. Pure, unit-tested.
+ */
+
+export type SourceKind = "pdf" | "edited" | "live";
+
+export type RetrievedChunk = {
+  chunkId: number;
+  sourceId: string;
+  lessonKey: string;
+  kind: SourceKind;
+  body: string;
+  page: number | null;
+  tStart: number | null;
+  /** Fused rank score (higher = better). */
+  score: number;
+  /** Cosine similarity when vector search ran (0..1), else null. */
+  similarity: number | null;
+};
+
+export type LessonGroup = { lessonKey: string; best: number; chunks: RetrievedChunk[] };
+
+/** Reciprocal-rank fusion of several ranked lists of chunk ids. */
+export function rrfFuse(lists: number[][], k = 60): Map<number, number> {
+  const scores = new Map<number, number>();
+  for (const list of lists) {
+    list.forEach((id, rank) => scores.set(id, (scores.get(id) ?? 0) + 1 / (k + rank + 1)));
+  }
+  return scores;
+}
+
+/**
+ * Group ranked chunks by lesson and diversify inside each lesson: edited video and live repeat
+ * much of the same teaching, so a lesson contributes at most one chunk per source kind first,
+ * then extra chunks only from kinds not yet used — the live's Q&A part can still surface.
+ */
+export function groupByLesson(
+  chunks: RetrievedChunk[],
+  opts: { maxLessons?: number; maxPerLesson?: number; maxTotal?: number } = {},
+): LessonGroup[] {
+  const maxLessons = opts.maxLessons ?? 4;
+  const maxPerLesson = opts.maxPerLesson ?? 3;
+  const maxTotal = opts.maxTotal ?? 10;
+  const sorted = [...chunks].sort((a, b) => b.score - a.score);
+  const groups = new Map<string, LessonGroup>();
+  for (const c of sorted) {
+    let g = groups.get(c.lessonKey);
+    if (!g) {
+      if (groups.size >= maxLessons) continue;
+      g = { lessonKey: c.lessonKey, best: c.score, chunks: [] };
+      groups.set(c.lessonKey, g);
+    }
+    if (g.chunks.length >= maxPerLesson) continue;
+    const kinds = new Set(g.chunks.map((x) => x.kind));
+    const sameSource = g.chunks.some((x) => x.sourceId === c.sourceId);
+    // First pass keeps kinds distinct; a second chunk of the same kind is allowed only from a
+    // different source (e.g. a lesson with two lives) and never adjacent duplicates.
+    if (kinds.has(c.kind) && (sameSource || g.chunks.length >= 2)) continue;
+    g.chunks.push(c);
+  }
+  const ordered = [...groups.values()].sort((a, b) => b.best - a.best);
+  let total = 0;
+  const out: LessonGroup[] = [];
+  for (const g of ordered) {
+    if (total >= maxTotal) break;
+    const room = maxTotal - total;
+    const chunksKept = g.chunks.slice(0, room);
+    total += chunksKept.length;
+    out.push({ ...g, chunks: chunksKept });
+  }
+  return out;
+}
+
+/** Decide whether retrieval is strong enough to try answering at all. */
+export function retrievalIsStrong(chunks: RetrievedChunk[], minSimilarity: number): boolean {
+  if (!chunks.length) return false;
+  const sims = chunks.map((c) => c.similarity).filter((s): s is number => s !== null);
+  if (!sims.length) return chunks.length >= 2; // FTS-only fallback (no vectors): need several hits
+  return Math.max(...sims) >= minSimilarity;
+}
+
+export type LabeledChunk = RetrievedChunk & { label: string };
+
+/** Assign S1..Sn labels in lesson order. */
+export function labelChunks(groups: LessonGroup[]): LabeledChunk[] {
+  const out: LabeledChunk[] = [];
+  for (const g of groups) for (const c of g.chunks) out.push({ ...c, label: `S${out.length + 1}` });
+  return out;
+}
+
+const MARKER_RE = /\[(S\d+(?:\s*,\s*S\d+)*)\]/g;
+
+export type GroundedAnswer = {
+  text: string;
+  /** Lesson keys in citation order; marker [n] in `text` refers to lessons[n-1]. */
+  lessonKeys: string[];
+  /** Labels actually cited and valid. */
+  citedLabels: string[];
+  droppedLabels: string[];
+};
+
+/**
+ * Validate [S#] markers against the chunks that were sent, drop invented ones, and rewrite them
+ * to per-lesson markers [1], [2]… so the UI can show sources grouped by lesson.
+ */
+export function groundAnswer(answer: string, labeled: LabeledChunk[]): GroundedAnswer {
+  const byLabel = new Map(labeled.map((c) => [c.label, c]));
+  const lessonOrder: string[] = [];
+  const cited = new Set<string>();
+  const dropped = new Set<string>();
+  const text = answer
+    .replace(MARKER_RE, (_m, inner: string) => {
+      const nums: number[] = [];
+      for (const raw of inner.split(",")) {
+        const label = raw.trim();
+        const c = byLabel.get(label);
+        if (!c) {
+          dropped.add(label);
+          continue;
+        }
+        cited.add(label);
+        let idx = lessonOrder.indexOf(c.lessonKey);
+        if (idx < 0) {
+          lessonOrder.push(c.lessonKey);
+          idx = lessonOrder.length - 1;
+        }
+        if (!nums.includes(idx + 1)) nums.push(idx + 1);
+      }
+      return nums.length ? `[${nums.join(", ")}]` : "";
+    })
+    // Stray bracketed labels the regex did not catch (e.g. "S3" alone) are removed too.
+    .replace(/\[\s*S\d+[^\]]*\]/g, "")
+    // "frase. [1]" → "frase [1]." so each marker stays with the sentence it supports.
+    .replace(/([.!?])[ \t]*(\[\d+(?:, \d+)*\])/g, " $2$1")
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return { text, lessonKeys: lessonOrder, citedLabels: [...cited], droppedLabels: [...dropped] };
+}
+
+/** Rough share of answer sentences that carry at least one citation marker. */
+export function citationCoverage(text: string): number {
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 25);
+  if (!sentences.length) return 0;
+  const withCite = sentences.filter((s) => /\[\d+(?:,\s*\d+)*\]/.test(s)).length;
+  return withCite / sentences.length;
+}
