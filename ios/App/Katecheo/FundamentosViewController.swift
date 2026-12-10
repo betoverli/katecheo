@@ -42,8 +42,8 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
 
     private let examples: [String.LocalizationValue] = [
         "O que é a graça de Deus?",
-        "Como devo orar segundo as lições?",
-        "O que o Fundamentos ensina sobre o batismo?",
+        "Como devo orar?",
+        "O que é o batismo?",
     ]
 
     override func viewDidLoad() {
@@ -136,7 +136,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         inputField.accessibilityLabel = FundamentosL10n.s("Pergunta")
 
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        placeholderLabel.text = FundamentosL10n.s("Pergunte sobre as lições…")
+        placeholderLabel.text = FundamentosL10n.s("Faça sua pergunta…")
         placeholderLabel.font = KCDesign.body()
         placeholderLabel.adjustsFontForContentSizeCategory = true
         placeholderLabel.textColor = .placeholderText
@@ -439,7 +439,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         stack.addArrangedSubview(icon)
         stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte ao Fundamentos"), font: KCDesign.headline()))
         stack.addArrangedSubview(label(
-            FundamentosL10n.s("Respondo só com o que está nas apostilas das lições do projeto Fundamentos e mostro a página de onde veio cada parte."),
+            FundamentosL10n.s("Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte."),
             font: KCDesign.body(),
             color: .secondaryLabel
         ))
@@ -495,7 +495,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         let spinner = UIActivityIndicatorView(style: .medium)
         spinner.startAnimating()
         row.addArrangedSubview(spinner)
-        row.addArrangedSubview(label(FundamentosL10n.s("Buscando nas lições…"), font: KCDesign.body(), color: .secondaryLabel))
+        row.addArrangedSubview(label(FundamentosL10n.s("Buscando a resposta…"), font: KCDesign.body(), color: .secondaryLabel))
         row.accessibilityIdentifier = "fundamentos.loading"
         return row
     }
@@ -711,7 +711,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
 
     private func makeDisclaimer() -> UIView {
         label(
-            FundamentosL10n.s("Respostas geradas por IA a partir das lições. Confira sempre as fontes."),
+            FundamentosL10n.s("Respostas geradas por IA. Confira sempre as fontes."),
             font: KCDesign.caption(),
             color: .secondaryLabel
         )

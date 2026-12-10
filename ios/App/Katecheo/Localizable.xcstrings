@@ -19875,29 +19875,6 @@
         }
       }
     },
-    "Pergunte sobre as lições…": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pergunte sobre as lições…"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask about the lessons…"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pregunta sobre las lecciones…"
-          }
-        }
-      }
-    },
     "Enviar pergunta": {
       "extractionState": "manual",
       "localizations": {
@@ -20197,75 +20174,6 @@
         }
       }
     },
-    "Como devo orar segundo as lições?": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Como devo orar segundo as lições?"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How should I pray according to the lessons?"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "¿Cómo debo orar según las lecciones?"
-          }
-        }
-      }
-    },
-    "O que o Fundamentos ensina sobre o batismo?": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O que o Fundamentos ensina sobre o batismo?"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What does Fundamentos teach about baptism?"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "¿Qué enseña Fundamentos sobre el bautismo?"
-          }
-        }
-      }
-    },
-    "Buscando nas lições…": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Buscando nas lições…"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Searching the lessons…"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Buscando en las lecciones…"
-          }
-        }
-      }
-    },
     "Abrir %@": {
       "extractionState": "manual",
       "localizations": {
@@ -20404,29 +20312,6 @@
         }
       }
     },
-    "Respostas geradas por IA a partir das lições. Confira sempre as fontes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respostas geradas por IA a partir das lições. Confira sempre as fontes."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-generated answers based on the lessons. Always check the sources."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respuestas generadas por IA a partir de las lecciones. Revisa siempre las fuentes."
-          }
-        }
-      }
-    },
     "Conteúdo do projeto Fundamentos, usado com autorização.": {
       "extractionState": "manual",
       "localizations": {
@@ -20496,29 +20381,6 @@
         }
       }
     },
-    "Respondo só com o que está nas apostilas das lições do projeto Fundamentos e mostro a página de onde veio cada parte.": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respondo só com o que está nas apostilas das lições do projeto Fundamentos e mostro a página de onde veio cada parte."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I answer only from what is in the Fundamentos project's lesson booklets and show the page each part came from."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respondo solo con lo que está en los apuntes de las lecciones del proyecto Fundamentos y muestro la página de donde vino cada parte."
-          }
-        }
-      }
-    },
     "Só respondo com base nas apostilas do projeto Fundamentos. Tente perguntar de outro jeito.": {
       "extractionState": "manual",
       "localizations": {
@@ -20538,6 +20400,144 @@
           "stringUnit": {
             "state": "translated",
             "value": "Solo respondo con base en los apuntes del proyecto Fundamentos. Intenta preguntar de otra forma."
+          }
+        }
+      }
+    },
+    "Como devo orar?": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Como devo orar?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How should I pray?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Cómo debo orar?"
+          }
+        }
+      }
+    },
+    "O que é o batismo?": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que é o batismo?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is baptism?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué es el bautismo?"
+          }
+        }
+      }
+    },
+    "Faça sua pergunta…": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faça sua pergunta…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask your question…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haz tu pregunta…"
+          }
+        }
+      }
+    },
+    "Buscando a resposta…": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscando a resposta…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for the answer…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscando la respuesta…"
+          }
+        }
+      }
+    },
+    "Respostas geradas por IA. Confira sempre as fontes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respostas geradas por IA. Confira sempre as fontes."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-generated answers. Always check the sources."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respuestas generadas por IA. Revisa siempre las fuentes."
+          }
+        }
+      }
+    },
+    "Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I answer only from the content of the Fundamentos project's booklets and show the page each part came from."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respondo solo con el contenido de los apuntes del proyecto Fundamentos y muestro la página de donde vino cada parte."
           }
         }
       }
