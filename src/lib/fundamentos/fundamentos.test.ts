@@ -234,4 +234,17 @@ describe("fundamentos native routes", async () => {
     const status = matchNativeV1Route("fundamentos/status");
     assert.equal(methodAllowed(status, "GET"), true);
   });
+  it("routes conversation history (list GET; one GET/DELETE; signed-in only)", () => {
+    const list = matchNativeV1Route("fundamentos/conversations");
+    assert.deepEqual(list, { kind: "fundamentos-conversations" });
+    assert.equal(methodAllowed(list, "GET"), true);
+    assert.equal(methodAllowed(list, "POST"), false);
+    assert.equal(isPublicNativeAuthRoute(list), false);
+    const one = matchNativeV1Route("fundamentos/conversations/0b6f7c1e-1234-4abc-9def-0123456789ab");
+    assert.deepEqual(one, { kind: "fundamentos-conversation", conversationId: "0b6f7c1e-1234-4abc-9def-0123456789ab" });
+    assert.equal(methodAllowed(one, "GET"), true);
+    assert.equal(methodAllowed(one, "DELETE"), true);
+    assert.equal(methodAllowed(one, "PATCH"), false);
+    assert.equal(isPublicNativeAuthRoute(one), false);
+  });
 });
