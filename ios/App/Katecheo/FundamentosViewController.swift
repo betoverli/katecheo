@@ -7,69 +7,41 @@ enum FundamentosL10n {
     static func s(_ key: String.LocalizationValue) -> String {
         String(localized: key, bundle: bundle)
     }
+
+    /// Locale matching `bundle` (dates in the history list follow the app language).
+    static var locale: Locale {
+        if let lang = bundle.preferredLocalizations.first { return Locale(identifier: lang) }
+        return .current
+    }
 }
 
-/// KA-25 — "Fundamentos": questions answered only from the Fundamentos project's lessons
-/// (PDFs, edited videos and lives), with sources grouped per lesson and tappable Bible refs.
-final class FundamentosViewController: UIViewController, UITextViewDelegate {
-    enum State: Equatable {
-        case idle
-        case signedOut
-        case loading(question: String)
-        case answer(question: String, NativeAPIClient.FundamentosAnswerDTO)
-        case limitReached(question: String, limit: Int?)
-        case failed(question: String)
-    }
+extension Notification.Name {
+    /// Posted after a Fundamentos answer is stored or a conversation is deleted.
+    static let fundamentosHistoryDidChange = Notification.Name("katecheo.fundamentosHistoryDidChange")
+}
 
+/// Shared chrome for the Fundamentos screens: scrolling content, the glass question bar and
+/// the card/chip builders (home, conversation). KA-25 layout; KA-26 split into screens.
+class FundamentosBaseViewController: UIViewController, UITextViewDelegate {
     static let channelURL = URL(string: "https://www.youtube.com/@fundamentosme")!
     static let siteURL = URL(string: "https://www.fundamentos.me")!
 
-    private(set) var state: State = .idle
-    private let scrollView = UIScrollView()
-    private let contentStack = UIStackView()
-    private let empty = KCEmptyStateView()
-    private let inputBar = UIVisualEffectView(effect: nil)
-    private let inputField = UITextView()
-    private let placeholderLabel = UILabel()
-    private let sendButton = UIButton(type: .system)
-    private var inputHeight: NSLayoutConstraint?
-    private var answerTextView: UITextView?
-    private var answerRefs: [NativeAPIClient.FundamentosBibleRefDTO] = []
-    private var task: Task<Void, Never>?
+    let scrollView = UIScrollView()
+    let contentStack = UIStackView()
+    let inputBar = UIVisualEffectView(effect: nil)
+    let inputField = UITextView()
+    let placeholderLabel = UILabel()
+    let sendButton = UIButton(type: .system)
+    fileprivate var inputHeight: NSLayoutConstraint?
 
     /// Test seam: skip network + session checks (screenshots / unit tests).
     var testing_disableAutoState = false
 
-    private let examples: [String.LocalizationValue] = [
-        "O que é a graça de Deus?",
-        "Como devo orar?",
-        "O que é o batismo?",
-    ]
+    /// True while a question is in flight (send disabled, field read-only).
+    var isBusy: Bool { false }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        KCChrome.styleScreen(view)
-        title = FundamentosL10n.s("Fundamentos")
-        navigationItem.largeTitleDisplayMode = .always
-        navigationController?.navigationBar.prefersLargeTitles = true
-        view.accessibilityIdentifier = "fundamentos.screen"
-
-        buildScroll()
-        buildInputBar()
-        buildEmpty()
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(sessionDidChange),
-            name: .nativeSessionDidChange,
-            object: nil
-        )
-        if !testing_disableAutoState {
-            apply(NativeAPIClient.hasBearer ? .idle : .signedOut)
-        } else {
-            apply(state)
-        }
-    }
+    /// Subclasses decide what a submitted question does.
+    func submit(_ question: String) {}
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -91,7 +63,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
 
     // MARK: - Layout
 
-    private func buildScroll() {
+    func buildScroll() {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.alwaysBounceVertical = true
         scrollView.keyboardDismissMode = .interactive
@@ -124,7 +96,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         ])
     }
 
-    private func buildInputBar() {
+    func buildInputBar() {
         inputBar.effect = KCGlassMaterial.effect(withInteractive: false) ?? UIBlurEffect(style: .systemChromeMaterial)
         inputBar.translatesAutoresizingMaskIntoConstraints = false
         inputBar.layer.cornerRadius = KCDesign.Radius.xl
@@ -191,172 +163,39 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         ])
     }
 
-    private func buildEmpty() {
-        empty.translatesAutoresizingMaskIntoConstraints = false
-        empty.isHidden = true
-        view.addSubview(empty)
-        NSLayoutConstraint.activate([
-            empty.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            empty.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            empty.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            empty.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-        ])
-    }
-
-    // MARK: - State
-
-    func apply(_ newState: State) {
-        state = newState
-        guard isViewLoaded else { return }
-        contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        answerTextView = nil
-        answerRefs = []
-
-        if case .signedOut = newState {
-            scrollView.isHidden = true
-            inputBar.isHidden = true
-            empty.show(
-                symbol: "lock",
-                title: FundamentosL10n.s("Entre para perguntar"),
-                message: FundamentosL10n.s("As respostas do Fundamentos ficam disponíveis para quem tem conta no Katecheo."),
-                actionTitle: FundamentosL10n.s("Entrar"),
-                action: { [weak self] in self?.presentSignIn() }
-            )
-            return
-        }
-        empty.hide()
-        scrollView.isHidden = false
-        inputBar.isHidden = false
-
-        switch newState {
-        case .idle, .signedOut:
-            contentStack.addArrangedSubview(makeIntroCard())
-        case .loading(let question):
-            contentStack.addArrangedSubview(makeQuestionBubble(question))
-            contentStack.addArrangedSubview(makeLoadingRow())
-        case .answer(let question, let dto):
-            contentStack.addArrangedSubview(makeQuestionBubble(question))
-            if dto.covered {
-                contentStack.addArrangedSubview(makeAnswerView(dto))
-                if !dto.lessons.isEmpty {
-                    contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Fontes")))
-                    for lesson in dto.lessons {
-                        contentStack.addArrangedSubview(makeLessonCard(lesson, showIndex: true))
-                    }
-                }
-                contentStack.addArrangedSubview(makeDisclaimer())
-            } else {
-                contentStack.addArrangedSubview(makeNoticeCard(
-                    symbol: "questionmark.circle",
-                    title: FundamentosL10n.s("Não encontrei isso no Fundamentos"),
-                    message: FundamentosL10n.s("Só respondo com base nas apostilas do projeto Fundamentos. Tente perguntar de outro jeito.")
-                ))
-                if !dto.suggestions.isEmpty {
-                    contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Lições próximas")))
-                    for lesson in dto.suggestions {
-                        contentStack.addArrangedSubview(makeLessonCard(lesson, showIndex: false))
-                    }
-                }
-            }
-        case .limitReached(let question, let limit):
-            contentStack.addArrangedSubview(makeQuestionBubble(question))
-            let message: String
-            if let limit {
-                message = FundamentosL10n.s("Você pode fazer até \(limit) perguntas por dia. Volte amanhã para continuar.")
-            } else {
-                message = FundamentosL10n.s("Volte amanhã para continuar.")
-            }
-            contentStack.addArrangedSubview(makeNoticeCard(
-                symbol: "hourglass",
-                title: FundamentosL10n.s("Limite de hoje atingido"),
-                message: message
-            ))
-        case .failed(let question):
-            contentStack.addArrangedSubview(makeQuestionBubble(question))
-            contentStack.addArrangedSubview(makeNoticeCard(
-                symbol: "wifi.exclamationmark",
-                title: FundamentosL10n.s("Não foi possível responder agora"),
-                message: FundamentosL10n.s("Verifique a conexão e tente de novo."),
-                actionTitle: FundamentosL10n.s("Tentar de novo"),
-                action: { [weak self] in self?.ask(question) }
-            ))
-        }
-        contentStack.addArrangedSubview(makeCredit())
-        let busy: Bool
-        if case .loading = newState { busy = true } else { busy = false }
-        inputField.isEditable = !busy
-        updateSendEnabled()
-    }
-
-    @objc private func sessionDidChange() {
-        // The session notification can be posted from a background task (e.g. a 401 in a fetch).
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.sessionDidChange() }
-            return
-        }
-        if !NativeAPIClient.hasBearer {
-            task?.cancel()
-            apply(.signedOut)
-        } else if case .signedOut = state {
-            apply(.idle)
-        }
-    }
-
     // MARK: - Actions
 
-    @objc private func sendTapped() {
+    @objc func sendTapped() {
         let question = inputField.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard question.count >= 3 else { return }
-        ask(question)
+        guard question.count >= 3, !isBusy else { return }
+        submit(question)
     }
 
-    func ask(_ question: String) {
-        guard NativeAPIClient.hasBearer else {
-            apply(.signedOut)
-            return
-        }
-        KCHaptics.light()
+    func clearInput() {
         inputField.text = ""
         textViewDidChange(inputField)
         inputField.resignFirstResponder()
-        apply(.loading(question: question))
-        task?.cancel()
-        task = Task { @MainActor [weak self] in
-            do {
-                let result = try await NativeAPIClient.askFundamentos(question: question)
-                guard let self, !Task.isCancelled else { return }
-                switch result {
-                case .answer(let dto):
-                    self.apply(.answer(question: question, dto))
-                case .limitReached(let limit, _):
-                    self.apply(.limitReached(question: question, limit: limit))
-                }
-            } catch NativeAPIClient.APIError.unauthorized {
-                self?.apply(.signedOut)
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                self.apply(.failed(question: question))
-            }
-        }
     }
 
-    private func presentSignIn() {
+    func presentSignIn(onSignedIn: (() -> Void)? = nil) {
         let signIn = NativeSignInViewController()
-        signIn.onSignedIn = { [weak self] in
+        signIn.onSignedIn = {
             NotificationCenter.default.post(name: .nativeSessionDidChange, object: nil)
-            self?.apply(.idle)
+            onSignedIn?()
         }
         let nav = UINavigationController(rootViewController: signIn)
         nav.modalPresentationStyle = .fullScreen
         present(nav, animated: true)
     }
 
-    private func open(_ url: URL) {
+    func open(_ url: URL) {
         KCHaptics.selection()
         UIApplication.shared.open(url)
     }
 
-    func openBibleRef(_ ref: NativeAPIClient.FundamentosBibleRefDTO) {
+    /// Same path as a Bible pill in a note: the user's Bible app / translation preferences.
+    func openBibleRef(_ ref: NoteDocumentCodec.BibleRefPayload) {
+        KCHaptics.selection()
         let prefs = BibleDeepLink.loadLocalPrefs()
         let passage = BibleDeepLink.Passage(
             bookId: ref.bookId,
@@ -373,6 +212,26 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         ) {
             BibleDeepLink.open(url)
         }
+    }
+
+    /// Top-right history entry (clock icon) on the Fundamentos screens.
+    func makeHistoryButton() -> UIBarButtonItem {
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: "clock.arrow.circlepath"),
+            style: .plain,
+            target: self,
+            action: #selector(showHistory)
+        )
+        item.accessibilityLabel = FundamentosL10n.s("Conversas anteriores")
+        item.accessibilityIdentifier = "fundamentos.history"
+        return item
+    }
+
+    @objc func showHistory() {
+        KCHaptics.selection()
+        let history = FundamentosHistoryViewController()
+        history.testing_disableAutoState = testing_disableAutoState
+        navigationController?.pushViewController(history, animated: true)
     }
 
     // MARK: - UITextViewDelegate (input)
@@ -397,15 +256,13 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return current.replacingCharacters(in: range, with: text).count <= 600
     }
 
-    private func updateSendEnabled() {
-        let busy: Bool
-        if case .loading = state { busy = true } else { busy = false }
-        sendButton.isEnabled = !busy && inputField.text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3
+    func updateSendEnabled() {
+        inputField.isEditable = !isBusy
+        sendButton.isEnabled = !isBusy && inputField.text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3
     }
-
     // MARK: - Builders
 
-    private func makeCard() -> UIView {
+    func makeCard() -> UIView {
         let card = UIView()
         card.backgroundColor = KCDesign.surface
         card.layer.cornerRadius = KCDesign.Radius.lg
@@ -414,7 +271,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return card
     }
 
-    private func pin(_ inner: UIView, in card: UIView, inset: CGFloat = KCDesign.Space.md) {
+    func pin(_ inner: UIView, in card: UIView, inset: CGFloat = KCDesign.Space.md) {
         inner.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(inner)
         NSLayoutConstraint.activate([
@@ -425,7 +282,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         ])
     }
 
-    private func label(_ text: String, font: UIFont, color: UIColor = .label, lines: Int = 0) -> UILabel {
+    func label(_ text: String, font: UIFont, color: UIColor = .label, lines: Int = 0) -> UILabel {
         let l = UILabel()
         l.text = text
         l.font = font
@@ -435,49 +292,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return l
     }
 
-    private func makeIntroCard() -> UIView {
-        let card = makeCard()
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = KCDesign.Space.sm
-        stack.alignment = .leading
-
-        let icon = UIImageView(image: UIImage(systemName: "text.book.closed"))
-        icon.tintColor = KCDesign.accent
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
-        stack.addArrangedSubview(icon)
-        stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte ao Fundamentos"), font: KCDesign.headline()))
-        stack.addArrangedSubview(label(
-            FundamentosL10n.s("Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte."),
-            font: KCDesign.body(),
-            color: .secondaryLabel
-        ))
-        stack.setCustomSpacing(KCDesign.Space.md, after: stack.arrangedSubviews.last!)
-        for (i, example) in examples.enumerated() {
-            let text = FundamentosL10n.s(example)
-            var config = KCButtonStyle.glassConfiguration()
-            config.title = text
-            config.image = UIImage(systemName: "sparkle.magnifyingglass")
-            config.imagePadding = KCDesign.Space.xs
-            config.cornerStyle = .capsule
-            config.titleLineBreakMode = .byWordWrapping
-            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var out = incoming
-                out.font = KCDesign.preferred(.subheadline, weight: .medium)
-                return out
-            }
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-                self?.ask(text)
-            })
-            button.accessibilityIdentifier = "fundamentos.example.\(i)"
-            button.contentHorizontalAlignment = .leading
-            stack.addArrangedSubview(button)
-        }
-        pin(stack, in: card)
-        return card
-    }
-
-    private func makeQuestionBubble(_ question: String) -> UIView {
+    func makeQuestionBubble(_ question: String) -> UIView {
         let wrap = UIView()
         let bubble = UIView()
         bubble.backgroundColor = KCDesign.accentSoft
@@ -497,7 +312,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return wrap
     }
 
-    private func makeLoadingRow() -> UIView {
+    func makeLoadingRow() -> UIView {
         let row = UIStackView()
         row.axis = .horizontal
         row.spacing = KCDesign.Space.sm
@@ -509,80 +324,10 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return row
     }
 
-    private func makeSectionLabel(_ text: String) -> UIView {
+    func makeSectionLabel(_ text: String) -> UIView {
         let l = label(text.uppercased(with: Locale.current), font: KCDesign.sectionHeader(), color: .secondaryLabel)
         l.accessibilityTraits = .header
         return l
-    }
-
-    /// Answer text with per-lesson markers [1] and tappable Bible references.
-    static func attributedAnswer(_ dto: NativeAPIClient.FundamentosAnswerDTO) -> NSAttributedString {
-        let body = KCDesign.body()
-        let out = NSMutableAttributedString(string: dto.answer, attributes: [
-            .font: body,
-            .foregroundColor: UIColor.label,
-        ])
-        let ns = dto.answer as NSString
-        if let regex = try? NSRegularExpression(pattern: "\\[\\d+(?:,\\s*\\d+)*\\]") {
-            for match in regex.matches(in: dto.answer, range: NSRange(location: 0, length: ns.length)) {
-                out.addAttributes([
-                    .font: KCDesign.preferred(.caption1, weight: .semibold),
-                    .foregroundColor: KCDesign.accent,
-                    .baselineOffset: 4,
-                ], range: match.range)
-            }
-        }
-        for ref in dto.bibleRefs {
-            let range = NSRange(location: ref.start, length: ref.length)
-            guard range.location >= 0, NSMaxRange(range) <= ns.length else { continue }
-            out.addAttributes([
-                .foregroundColor: KCDesign.accent,
-                .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .font: KCDesign.preferred(.body, weight: .semibold),
-            ], range: range)
-        }
-        return out
-    }
-
-    private func makeAnswerView(_ dto: NativeAPIClient.FundamentosAnswerDTO) -> UIView {
-        let card = makeCard()
-        let text = UITextView()
-        text.isEditable = false
-        text.isSelectable = true
-        text.isScrollEnabled = false
-        text.backgroundColor = .clear
-        text.textContainerInset = .zero
-        text.textContainer.lineFragmentPadding = 0
-        text.adjustsFontForContentSizeCategory = true
-        text.attributedText = Self.attributedAnswer(dto)
-        text.accessibilityIdentifier = "fundamentos.answer"
-        let tap = UITapGestureRecognizer(target: self, action: #selector(answerTapped(_:)))
-        text.addGestureRecognizer(tap)
-        answerTextView = text
-        answerRefs = dto.bibleRefs
-        text.accessibilityCustomActions = dto.bibleRefs.map { ref in
-            UIAccessibilityCustomAction(name: FundamentosL10n.s("Abrir \(ref.text)")) { [weak self] _ in
-                self?.openBibleRef(ref)
-                return true
-            }
-        }
-        pin(text, in: card)
-        return card
-    }
-
-    @objc private func answerTapped(_ gesture: UITapGestureRecognizer) {
-        guard let text = answerTextView else { return }
-        var point = gesture.location(in: text)
-        point.x -= text.textContainerInset.left
-        point.y -= text.textContainerInset.top
-        let manager = text.layoutManager
-        let glyph = manager.glyphIndex(for: point, in: text.textContainer)
-        let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: text.textContainer)
-        guard rect.insetBy(dx: -4, dy: -4).contains(point) else { return }
-        let index = manager.characterIndexForGlyph(at: glyph)
-        if let ref = answerRefs.first(where: { index >= $0.start && index < $0.start + $0.length }) {
-            openBibleRef(ref)
-        }
     }
 
     static func chipTitle(for source: NativeAPIClient.FundamentosSourceDTO) -> String {
@@ -610,7 +355,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return lesson.title
     }
 
-    private func makeChip(title: String, symbol: String, url: URL, id: String) -> UIButton {
+    func makeChip(title: String, symbol: String, url: URL, id: String) -> UIButton {
         var config = KCButtonStyle.glassConfiguration()
         config.title = title
         config.image = UIImage(systemName: symbol)
@@ -630,7 +375,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return button
     }
 
-    private func makeLessonCard(_ lesson: NativeAPIClient.FundamentosLessonDTO, showIndex: Bool) -> UIView {
+    func makeLessonCard(_ lesson: NativeAPIClient.FundamentosLessonDTO, showIndex: Bool) -> UIView {
         let card = makeCard()
         card.accessibilityIdentifier = "fundamentos.lesson.\(lesson.lessonKey)"
         let stack = UIStackView()
@@ -687,7 +432,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return card
     }
 
-    private func makeNoticeCard(
+    func makeNoticeCard(
         symbol: String,
         title: String,
         message: String,
@@ -718,7 +463,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         return card
     }
 
-    private func makeDisclaimer() -> UIView {
+    func makeDisclaimer() -> UIView {
         label(
             FundamentosL10n.s("Respostas geradas por IA. Confira sempre as fontes."),
             font: KCDesign.caption(),
@@ -726,7 +471,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         )
     }
 
-    private func makeCredit() -> UIView {
+    func makeCredit() -> UIView {
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = KCDesign.Space.xs
@@ -743,8 +488,751 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         stack.accessibilityIdentifier = "fundamentos.credit"
         return stack
     }
+
+    // MARK: - Answer text (Bible refs as note pills)
+
+    /// Answer text with per-lesson markers [1]; each Bible reference becomes the same colored pill
+    /// used in notes (`NoteDocumentCodec.bibleRefPill`), carrying its passage payload.
+    static func attributedAnswer(_ dto: NativeAPIClient.FundamentosAnswerDTO) -> NSAttributedString {
+        let base: [NSAttributedString.Key: Any] = [
+            .font: KCDesign.body(),
+            .foregroundColor: UIColor.label,
+        ]
+        let out = NSMutableAttributedString(string: dto.answer, attributes: base)
+        let ns = dto.answer as NSString
+        if let regex = try? NSRegularExpression(pattern: "\\[\\d+(?:,\\s*\\d+)*\\]") {
+            for match in regex.matches(in: dto.answer, range: NSRange(location: 0, length: ns.length)) {
+                out.addAttributes([
+                    .font: KCDesign.preferred(.caption1, weight: .semibold),
+                    .foregroundColor: KCDesign.accent,
+                    .baselineOffset: 4,
+                ], range: match.range)
+            }
+        }
+        // Replace from the end so earlier UTF-16 offsets stay valid; skip overlaps.
+        var nextStart = ns.length
+        for ref in dto.bibleRefs.sorted(by: { $0.start > $1.start }) {
+            let range = NSRange(location: ref.start, length: ref.length)
+            guard range.location >= 0, range.length > 0, NSMaxRange(range) <= nextStart else { continue }
+            let payload = NoteDocumentCodec.BibleRefPayload(
+                bookId: ref.bookId,
+                chapter: ref.chapter,
+                verseStart: ref.verseStart,
+                verseEnd: ref.verseEnd,
+                text: ref.text
+            )
+            out.replaceCharacters(in: range, with: NoteDocumentCodec.bibleRefPill(payload: payload, base: base))
+            nextStart = range.location
+        }
+        return out
+    }
+
+    /// Payloads of the pills in an attributed answer, in reading order.
+    static func pillPayloads(in text: NSAttributedString) -> [NoteDocumentCodec.BibleRefPayload] {
+        var out: [NoteDocumentCodec.BibleRefPayload] = []
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let pill = value as? BibleRefPillAttachment { out.append(pill.payload) }
+        }
+        return out
+    }
+
+    func makeAnswerView(_ dto: NativeAPIClient.FundamentosAnswerDTO, index: Int) -> UIView {
+        let card = makeCard()
+        let text = FundamentosAnswerTextView()
+        text.attributedText = Self.attributedAnswer(dto)
+        text.accessibilityIdentifier = "fundamentos.answer.\(index)"
+        text.onOpenRef = { [weak self] payload in self?.openBibleRef(payload) }
+        text.accessibilityCustomActions = Self.pillPayloads(in: text.attributedText).map { payload in
+            UIAccessibilityCustomAction(name: FundamentosL10n.s("Abrir \(NoteDocumentCodec.displayText(for: payload))")) { [weak self] _ in
+                self?.openBibleRef(payload)
+                return true
+            }
+        }
+        pin(text, in: card)
+        return card
+    }
+
 }
 
+
+/// KA-25/26 — "Fundamentos" home: intro, example questions and the credit footer (only here).
+/// Asking opens the conversation full screen (back button, no tab bar); the clock opens history.
+final class FundamentosViewController: FundamentosBaseViewController {
+    enum State: Equatable {
+        case idle
+        case signedOut
+    }
+
+    private(set) var state: State = .idle
+    private let empty = KCEmptyStateView()
+
+    private let examples: [String.LocalizationValue] = [
+        "O que é a graça de Deus?",
+        "Como devo orar?",
+        "O que é o batismo?",
+    ]
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        KCChrome.styleScreen(view)
+        title = FundamentosL10n.s("Fundamentos")
+        navigationItem.largeTitleDisplayMode = .always
+        navigationItem.backButtonTitle = FundamentosL10n.s("Fundamentos")
+        navigationController?.navigationBar.prefersLargeTitles = true
+        view.accessibilityIdentifier = "fundamentos.screen"
+
+        buildScroll()
+        buildInputBar()
+        buildEmpty()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sessionDidChange),
+            name: .nativeSessionDidChange,
+            object: nil
+        )
+        if !testing_disableAutoState {
+            apply(NativeAPIClient.hasBearer ? .idle : .signedOut)
+        } else {
+            apply(state)
+        }
+    }
+
+    private func buildEmpty() {
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        empty.isHidden = true
+        view.addSubview(empty)
+        NSLayoutConstraint.activate([
+            empty.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            empty.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            empty.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            empty.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+        ])
+    }
+
+    func apply(_ newState: State) {
+        state = newState
+        guard isViewLoaded else { return }
+        contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        switch newState {
+        case .signedOut:
+            navigationItem.rightBarButtonItem = nil
+            scrollView.isHidden = true
+            inputBar.isHidden = true
+            empty.show(
+                symbol: "lock",
+                title: FundamentosL10n.s("Entre para perguntar"),
+                message: FundamentosL10n.s("As respostas do Fundamentos ficam disponíveis para quem tem conta no Katecheo."),
+                actionTitle: FundamentosL10n.s("Entrar"),
+                action: { [weak self] in self?.presentSignIn { self?.apply(.idle) } }
+            )
+        case .idle:
+            navigationItem.rightBarButtonItem = makeHistoryButton()
+            empty.hide()
+            scrollView.isHidden = false
+            inputBar.isHidden = false
+            contentStack.addArrangedSubview(makeIntroCard())
+            // Credit footer only on the empty screen; conversations don't repeat it.
+            contentStack.addArrangedSubview(makeCredit())
+        }
+        updateSendEnabled()
+    }
+
+    @objc private func sessionDidChange() {
+        // The session notification can be posted from a background task (e.g. a 401 in a fetch).
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.sessionDidChange() }
+            return
+        }
+        if !NativeAPIClient.hasBearer {
+            navigationController?.popToRootViewController(animated: false)
+            apply(.signedOut)
+        } else if case .signedOut = state {
+            apply(.idle)
+        }
+    }
+
+    override func submit(_ question: String) {
+        guard NativeAPIClient.hasBearer || testing_disableAutoState else {
+            apply(.signedOut)
+            return
+        }
+        KCHaptics.light()
+        clearInput()
+        let conversation = FundamentosConversationViewController(initialQuestion: question)
+        conversation.testing_disableAutoState = testing_disableAutoState
+        navigationController?.pushViewController(conversation, animated: true)
+    }
+
+    // MARK: - Builders (home)
+
+    func makeIntroCard() -> UIView {
+        let card = makeCard()
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = KCDesign.Space.sm
+        stack.alignment = .leading
+
+        let icon = UIImageView(image: UIImage(systemName: "text.book.closed"))
+        icon.tintColor = KCDesign.accent
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
+        stack.addArrangedSubview(icon)
+        stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte ao Fundamentos"), font: KCDesign.headline()))
+        stack.addArrangedSubview(label(
+            FundamentosL10n.s("Respondo só com o conteúdo das apostilas do projeto Fundamentos e mostro a página de onde veio cada parte."),
+            font: KCDesign.body(),
+            color: .secondaryLabel
+        ))
+        stack.setCustomSpacing(KCDesign.Space.md, after: stack.arrangedSubviews.last!)
+        for (i, example) in examples.enumerated() {
+            let text = FundamentosL10n.s(example)
+            var config = KCButtonStyle.glassConfiguration()
+            config.title = text
+            config.image = UIImage(systemName: "sparkle.magnifyingglass")
+            config.imagePadding = KCDesign.Space.xs
+            config.cornerStyle = .capsule
+            config.titleLineBreakMode = .byWordWrapping
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = KCDesign.preferred(.subheadline, weight: .medium)
+                return out
+            }
+            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+                self?.submit(text)
+            })
+            button.accessibilityIdentifier = "fundamentos.example.\(i)"
+            button.contentHorizontalAlignment = .leading
+            stack.addArrangedSubview(button)
+        }
+        pin(stack, in: card)
+        return card
+    }
+}
+
+/// KA-26 — one Fundamentos conversation, full screen (native back button, tab bar hidden).
+/// The server keeps the turns: each question sends only `conversationId` + the new text, so a
+/// follow-up ("E crianças podem?") is understood in context. No credit footer here.
+final class FundamentosConversationViewController: FundamentosBaseViewController {
+    enum TurnState: Equatable {
+        case loading
+        case answer(NativeAPIClient.FundamentosAnswerDTO)
+        case limitReached(limit: Int?)
+        case failed
+    }
+
+    struct Turn: Equatable {
+        var question: String
+        var state: TurnState
+    }
+
+    enum LoadState: Equatable {
+        case ready
+        case loading
+        case failed
+    }
+
+    private(set) var turns: [Turn] = []
+    private(set) var conversationId: String?
+    private(set) var loadState: LoadState = .ready
+    private var initialQuestion: String?
+    private var task: Task<Void, Never>?
+    private var questionViews: [UIView] = []
+
+    override var isBusy: Bool {
+        if loadState == .loading { return true }
+        if case .loading? = turns.last?.state { return true }
+        return false
+    }
+
+    /// New conversation that starts by asking `initialQuestion`.
+    init(initialQuestion: String) {
+        self.initialQuestion = initialQuestion
+        super.init(nibName: nil, bundle: nil)
+        hidesBottomBarWhenPushed = true
+    }
+
+    /// Reopen a stored conversation from history.
+    init(conversationId: String) {
+        self.conversationId = conversationId
+        super.init(nibName: nil, bundle: nil)
+        hidesBottomBarWhenPushed = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        KCChrome.styleScreen(view)
+        title = FundamentosL10n.s("Conversa")
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.rightBarButtonItem = makeHistoryButton()
+        view.accessibilityIdentifier = "fundamentos.conversation"
+        buildScroll()
+        buildInputBar()
+        guard !testing_disableAutoState else {
+            render()
+            return
+        }
+        if let question = initialQuestion {
+            initialQuestion = nil
+            ask(question)
+        } else if conversationId != nil {
+            loadConversation()
+        } else {
+            render()
+        }
+    }
+
+    /// Test seam: show fixed turns without networking.
+    func testing_show(turns: [Turn], conversationId: String? = nil, loadState: LoadState = .ready) {
+        self.turns = turns
+        self.conversationId = conversationId
+        self.loadState = loadState
+        initialQuestion = nil
+        render()
+    }
+
+    override func submit(_ question: String) {
+        guard NativeAPIClient.hasBearer || testing_disableAutoState else {
+            navigationController?.popToRootViewController(animated: true)
+            return
+        }
+        KCHaptics.light()
+        clearInput()
+        ask(question)
+    }
+
+    // MARK: - Networking
+
+    private func loadConversation() {
+        guard let id = conversationId else { return }
+        loadState = .loading
+        render()
+        task?.cancel()
+        task = Task { @MainActor [weak self] in
+            do {
+                let dto = try await NativeAPIClient.fetchFundamentosConversation(id: id)
+                guard let self, !Task.isCancelled else { return }
+                self.turns = dto.turns.map { Turn(question: $0.question, state: .answer($0.response)) }
+                self.loadState = .ready
+                self.render()
+                self.scrollToLatestQuestion(animated: false)
+            } catch NativeAPIClient.APIError.unauthorized {
+                self?.navigationController?.popToRootViewController(animated: true)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.loadState = .failed
+                self.render()
+            }
+        }
+    }
+
+    func ask(_ question: String, replacingLast: Bool = false) {
+        if replacingLast, !turns.isEmpty {
+            turns[turns.count - 1] = Turn(question: question, state: .loading)
+        } else {
+            turns.append(Turn(question: question, state: .loading))
+        }
+        render()
+        scrollToLatestQuestion(animated: true)
+        guard !testing_disableAutoState else { return }
+        task?.cancel()
+        task = Task { @MainActor [weak self] in
+            await self?.send(question, allowRestart: true)
+        }
+    }
+
+    private func send(_ question: String, allowRestart: Bool) async {
+        do {
+            let result = try await NativeAPIClient.askFundamentos(question: question, conversationId: conversationId)
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .answer(let dto):
+                if let id = dto.conversationId { conversationId = id }
+                finishLast(.answer(dto))
+                NotificationCenter.default.post(name: .fundamentosHistoryDidChange, object: nil)
+            case .limitReached(let limit, _):
+                finishLast(.limitReached(limit: limit))
+            }
+        } catch NativeAPIClient.APIError.unauthorized {
+            navigationController?.popToRootViewController(animated: true)
+        } catch NativeAPIClient.APIError.http(404, _) where allowRestart && conversationId != nil {
+            // Conversation deleted elsewhere: continue as a new conversation.
+            conversationId = nil
+            await send(question, allowRestart: false)
+        } catch {
+            guard !Task.isCancelled else { return }
+            finishLast(.failed)
+        }
+    }
+
+    private func finishLast(_ state: TurnState) {
+        guard !turns.isEmpty else { return }
+        turns[turns.count - 1].state = state
+        render()
+        scrollToLatestQuestion(animated: true)
+    }
+
+    // MARK: - Rendering
+
+    func render() {
+        guard isViewLoaded else { return }
+        contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        questionViews = []
+        switch loadState {
+        case .loading:
+            contentStack.addArrangedSubview(makeStatusRow(FundamentosL10n.s("Abrindo a conversa…")))
+        case .failed:
+            contentStack.addArrangedSubview(makeNoticeCard(
+                symbol: "wifi.exclamationmark",
+                title: FundamentosL10n.s("Não foi possível abrir a conversa"),
+                message: FundamentosL10n.s("Verifique a conexão e tente de novo."),
+                actionTitle: FundamentosL10n.s("Tentar de novo"),
+                action: { [weak self] in self?.loadConversation() }
+            ))
+        case .ready:
+            break
+        }
+        var anyAnswer = false
+        for (i, turn) in turns.enumerated() {
+            let bubble = makeQuestionBubble(turn.question)
+            questionViews.append(bubble)
+            if i > 0 { contentStack.setCustomSpacing(KCDesign.Space.lg, after: contentStack.arrangedSubviews.last!) }
+            contentStack.addArrangedSubview(bubble)
+            switch turn.state {
+            case .loading:
+                contentStack.addArrangedSubview(makeLoadingRow())
+            case .answer(let dto):
+                if dto.covered {
+                    anyAnswer = true
+                    contentStack.addArrangedSubview(makeAnswerView(dto, index: i))
+                    if !dto.lessons.isEmpty {
+                        contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Fontes")))
+                        for lesson in dto.lessons {
+                            contentStack.addArrangedSubview(makeLessonCard(lesson, showIndex: true))
+                        }
+                    }
+                } else {
+                    // Generic, warm refusal: the question goes to the unanswered log (content gaps).
+                    let message = dto.suggestions.isEmpty
+                        ? FundamentosL10n.s("Sua pergunta foi registrada e será considerada para conteúdos futuros.")
+                        : FundamentosL10n.s("Sua pergunta foi registrada e será considerada para conteúdos futuros. Enquanto isso, veja se algum destes temas ajuda:")
+                    contentStack.addArrangedSubview(makeNoticeCard(
+                        symbol: "questionmark.circle",
+                        title: FundamentosL10n.s("Ainda não tenho conteúdo sobre esse assunto"),
+                        message: message
+                    ))
+                    if !dto.suggestions.isEmpty {
+                        for lesson in dto.suggestions {
+                            contentStack.addArrangedSubview(makeLessonCard(lesson, showIndex: false))
+                        }
+                    }
+                }
+            case .limitReached(let limit):
+                let message: String
+                if let limit {
+                    message = FundamentosL10n.s("Você pode fazer até \(limit) perguntas por dia. Volte amanhã para continuar.")
+                } else {
+                    message = FundamentosL10n.s("Volte amanhã para continuar.")
+                }
+                contentStack.addArrangedSubview(makeNoticeCard(
+                    symbol: "hourglass",
+                    title: FundamentosL10n.s("Limite de hoje atingido"),
+                    message: message
+                ))
+            case .failed:
+                let isLast = i == turns.count - 1
+                let question = turn.question
+                var retry: (() -> Void)?
+                if isLast {
+                    retry = { [weak self] in self?.ask(question, replacingLast: true) }
+                }
+                contentStack.addArrangedSubview(makeNoticeCard(
+                    symbol: "wifi.exclamationmark",
+                    title: FundamentosL10n.s("Não foi possível responder agora"),
+                    message: FundamentosL10n.s("Verifique a conexão e tente de novo."),
+                    actionTitle: isLast ? FundamentosL10n.s("Tentar de novo") : nil,
+                    action: retry
+                ))
+            }
+        }
+        if anyAnswer {
+            contentStack.addArrangedSubview(makeDisclaimer())
+        }
+        updateSendEnabled()
+    }
+
+    private func makeStatusRow(_ text: String) -> UIView {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = KCDesign.Space.sm
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.startAnimating()
+        row.addArrangedSubview(spinner)
+        row.addArrangedSubview(label(text, font: KCDesign.body(), color: .secondaryLabel))
+        row.accessibilityIdentifier = "fundamentos.conversation.loading"
+        return row
+    }
+
+    /// Bring the newest question to the top so its answer reads from the start.
+    func scrollToLatestQuestion(animated: Bool) {
+        guard let last = questionViews.last else { return }
+        view.layoutIfNeeded()
+        let frame = last.convert(last.bounds, to: scrollView)
+        let maxY = max(
+            -scrollView.adjustedContentInset.top,
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+        )
+        let target = min(maxY, frame.minY - KCDesign.Space.sm - scrollView.adjustedContentInset.top)
+        scrollView.setContentOffset(CGPoint(x: 0, y: max(-scrollView.adjustedContentInset.top, target)), animated: animated)
+    }
+}
+
+/// KA-26 — past Fundamentos conversations (newest first). Tap reopens and continues;
+/// swipe deletes. Full screen like the conversation (tab bar hidden).
+final class FundamentosHistoryViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let refresh = UIRefreshControl()
+    private let empty = KCEmptyStateView()
+    private(set) var conversations: [NativeAPIClient.FundamentosConversationSummaryDTO] = []
+    private var task: Task<Void, Never>?
+    private var didLoadOnce = false
+
+    /// Test seam: skip networking (screenshots / unit tests).
+    var testing_disableAutoState = false
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        hidesBottomBarWhenPushed = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        KCChrome.styleScreen(view)
+        title = FundamentosL10n.s("Conversas")
+        navigationItem.largeTitleDisplayMode = .never
+        view.accessibilityIdentifier = "fundamentos.historyList"
+
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        KCChrome.styleGroupedTable(tableView)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(KCThemedTableViewCell.self, forCellReuseIdentifier: "cell")
+        tableView.accessibilityIdentifier = "fundamentos.history.table"
+        if !testing_disableAutoState {
+            refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
+            tableView.refreshControl = refresh
+        }
+        view.addSubview(tableView)
+
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        empty.isHidden = true
+        view.addSubview(empty)
+
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            empty.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            empty.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            empty.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            empty.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+        ])
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(historyDidChange),
+            name: .fundamentosHistoryDidChange,
+            object: nil
+        )
+        if !testing_disableAutoState { reload() }
+    }
+
+    /// Test seam: show fixed rows without networking.
+    func testing_show(_ items: [NativeAPIClient.FundamentosConversationSummaryDTO]) {
+        conversations = items
+        didLoadOnce = true
+        applyEmptyState(error: false)
+        tableView.reloadData()
+    }
+
+    @objc private func historyDidChange() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.historyDidChange() }
+            return
+        }
+        if !testing_disableAutoState, isViewLoaded { reload() }
+    }
+
+    @objc private func reload() {
+        task?.cancel()
+        task = Task { @MainActor [weak self] in
+            do {
+                let items = try await NativeAPIClient.listFundamentosConversations()
+                guard let self, !Task.isCancelled else { return }
+                self.conversations = items
+                self.didLoadOnce = true
+                self.refresh.endRefreshing()
+                self.applyEmptyState(error: false)
+                self.tableView.reloadData()
+            } catch NativeAPIClient.APIError.unauthorized {
+                self?.navigationController?.popToRootViewController(animated: true)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.didLoadOnce = true
+                self.refresh.endRefreshing()
+                self.applyEmptyState(error: self.conversations.isEmpty)
+            }
+        }
+    }
+
+    private func applyEmptyState(error: Bool) {
+        if error {
+            tableView.isHidden = true
+            empty.show(
+                symbol: "wifi.exclamationmark",
+                title: FundamentosL10n.s("Não foi possível carregar as conversas"),
+                message: FundamentosL10n.s("Verifique a conexão e tente de novo."),
+                actionTitle: FundamentosL10n.s("Tentar de novo"),
+                action: { [weak self] in self?.reload() }
+            )
+        } else if didLoadOnce, conversations.isEmpty {
+            tableView.isHidden = true
+            empty.show(
+                symbol: "bubble.left.and.bubble.right",
+                title: FundamentosL10n.s("Nenhuma conversa ainda"),
+                message: FundamentosL10n.s("Suas perguntas ficam aqui para você retomar depois.")
+            )
+        } else {
+            tableView.isHidden = false
+            empty.hide()
+        }
+    }
+
+    static func dateText(_ item: NativeAPIClient.FundamentosConversationSummaryDTO, now: Date = Date()) -> String? {
+        guard let date = item.updatedDate else { return nil }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = FundamentosL10n.locale
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: now)
+    }
+
+    // MARK: - Table
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        conversations.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
+        let item = conversations[indexPath.row]
+        var content = UIListContentConfiguration.subtitleCell()
+        content.text = item.title
+        content.textProperties.numberOfLines = 2
+        content.textProperties.font = KCDesign.preferred(.body, weight: .medium)
+        content.secondaryText = Self.dateText(item)
+        content.secondaryTextProperties.color = .secondaryLabel
+        content.secondaryTextProperties.font = KCDesign.caption()
+        content.textToSecondaryTextVerticalPadding = 4
+        content.image = UIImage(systemName: "bubble.left.and.text.bubble.right")
+        content.imageProperties.tintColor = KCDesign.accent
+        cell.contentConfiguration = content
+        cell.accessoryType = .disclosureIndicator
+        cell.accessibilityIdentifier = "fundamentos.history.row.\(indexPath.row)"
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        KCHaptics.selection()
+        let item = conversations[indexPath.row]
+        let conversation = FundamentosConversationViewController(conversationId: item.id)
+        conversation.testing_disableAutoState = testing_disableAutoState
+        guard let nav = navigationController, let root = nav.viewControllers.first else { return }
+        // Back from the reopened conversation returns to the Fundamentos home.
+        nav.setViewControllers([root, conversation], animated: true)
+    }
+
+    func tableView(
+        _ tableView: UITableView,
+        trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+    ) -> UISwipeActionsConfiguration? {
+        let item = conversations[indexPath.row]
+        let delete = UIContextualAction.kcIconOnly(
+            style: .destructive,
+            systemName: "trash",
+            accessibilityLabel: FundamentosL10n.s("Apagar conversa")
+        ) { [weak self] _, _, done in
+            self?.delete(item, done: done)
+        }
+        return UISwipeActionsConfiguration(actions: [delete])
+    }
+
+    private func delete(_ item: NativeAPIClient.FundamentosConversationSummaryDTO, done: @escaping (Bool) -> Void) {
+        Task { @MainActor [weak self] in
+            do {
+                try await NativeAPIClient.deleteFundamentosConversation(id: item.id)
+                guard let self else { return done(true) }
+                if let row = self.conversations.firstIndex(where: { $0.id == item.id }) {
+                    self.conversations.remove(at: row)
+                    self.tableView.deleteRows(at: [IndexPath(row: row, section: 0)], with: .automatic)
+                }
+                self.applyEmptyState(error: false)
+                done(true)
+            } catch {
+                done(false)
+            }
+        }
+    }
+}
+
+/// Read-only answer text. Taps on a Bible pill open the passage (same hit-test idea as the
+/// note editor: the attachment glyph rect, slightly enlarged).
+final class FundamentosAnswerTextView: UITextView {
+    var onOpenRef: ((NoteDocumentCodec.BibleRefPayload) -> Void)?
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        isEditable = false
+        isSelectable = false
+        isScrollEnabled = false
+        backgroundColor = .clear
+        textContainerInset = .zero
+        textContainer.lineFragmentPadding = 0
+        adjustsFontForContentSizeCategory = true
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Pill payload under `point` (text view coordinates), if any.
+    func pillPayload(at point: CGPoint) -> NoteDocumentCodec.BibleRefPayload? {
+        let storage = textStorage
+        guard storage.length > 0 else { return nil }
+        let p = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        let manager = layoutManager
+        let glyph = manager.glyphIndex(for: p, in: textContainer)
+        let index = manager.characterIndexForGlyph(at: glyph)
+        for i in max(0, index - 2)...min(storage.length - 1, index + 2) {
+            guard let pill = storage.attribute(.attachment, at: i, effectiveRange: nil) as? BibleRefPillAttachment else { continue }
+            let g = manager.glyphIndexForCharacter(at: i)
+            let rect = manager.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: textContainer)
+            if rect.insetBy(dx: -6, dy: -6).contains(p) { return pill.payload }
+        }
+        return nil
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        if let payload = pillPayload(at: gesture.location(in: self)) {
+            onOpenRef?(payload)
+        }
+    }
+}
 
 /// Wraps its subviews (chips) onto as many lines as the available width needs, so nothing is
 /// clipped at the trailing edge. Height follows the width via intrinsicContentSize.
@@ -799,3 +1287,4 @@ final class FundamentosFlowView: UIView {
         }
     }
 }
+
