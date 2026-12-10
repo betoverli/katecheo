@@ -100,8 +100,9 @@ enum NativeDeepLinkRouter {
     private enum Tab: Int {
         case notebook = 0
         case groups = 1
-        case tools = 2
-        case profile = 3
+        case fundamentos = 2 // NativeRootTabBarController.fundamentosIndex
+        case tools = 3 // NativeRootTabBarController.toolsIndex
+        case profile = 4 // NativeRootTabBarController.profileIndex
     }
 
     @MainActor
