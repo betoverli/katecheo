@@ -280,6 +280,11 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
     }
 
     @objc private func sessionDidChange() {
+        // The session notification can be posted from a background task (e.g. a 401 in a fetch).
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.sessionDidChange() }
+            return
+        }
         if !NativeAPIClient.hasBearer {
             task?.cancel()
             apply(.signedOut)
