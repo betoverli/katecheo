@@ -35,7 +35,7 @@ final class FundamentosScreenTests: XCTestCase {
         "sources":[{"kind":"pdf","page":4,"t":null,"url":"https://example.com/52.pdf#page=4"}]}
      ],
      "suggestions":[],
-     "bibleRefs":[{"start":143,"length":15,"text":"1 Timóteo 4:8","bookId":"1TI","chapter":4,"verseStart":8,"verseEnd":null}],
+     "bibleRefs":[{"start":143,"length":15,"text":"1 Timóteo 4:8","bookId":"1TI","chapter":4,"verseStart":8,"verseEnd":null},{"start":0,"length":8,"text":"Mateus 6","bookId":"MAT","chapter":6,"verseStart":null,"verseEnd":null}],
      "limit":30,"remaining":27}
     """
 
@@ -232,6 +232,24 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertTrue(FundamentosViewController.chipTitle(for: pdf).contains("3"))
         let live = NativeAPIClient.FundamentosSourceDTO(kind: "live", page: nil, t: 3725, url: "x")
         XCTAssertTrue(FundamentosViewController.chipTitle(for: live).hasSuffix("1:02:05"))
+    }
+
+    /// The closing "Referências:" line drops its trailing lesson markers, so they no longer wrap
+    /// alone under the pills; inline markers in the answer body stay.
+    func testAttributedAnswer_dropsTrailingMarkersOnRefsLine() throws {
+        let dto = Self.ptFollowUp()
+        let attributed = FundamentosViewController.attributedAnswer(dto)
+        let plain = attributed.string.replacingOccurrences(of: "\u{FFFC}", with: "")
+        XCTAssertFalse(plain.contains("[1, 2]"), "refs line must not end with lesson markers")
+        XCTAssertTrue(plain.contains("[1]"), "inline marker in the body stays")
+        XCTAssertTrue(plain.contains("[2]"), "inline marker in the body stays")
+        XCTAssertEqual(FundamentosViewController.pillPayloads(in: attributed).map(\.bookId), ["MAT", "MAT", "COL"])
+
+        let en = "Grace is enough [1].\n\nReferences: Ephesians 2:8 [1]."
+        let (cleaned, _) = FundamentosViewController.droppingRefsLineMarkers(answer: en, refs: [])
+        XCTAssertEqual(cleaned, "Grace is enough [1].\n\nReferences: Ephesians 2:8")
+        let none = "Sem linha final [1]."
+        XCTAssertEqual(FundamentosViewController.droppingRefsLineMarkers(answer: none, refs: []).0, none)
     }
 
     /// Bible refs become the same pill attachment notes use, carrying the passage payload.

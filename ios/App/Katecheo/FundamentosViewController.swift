@@ -502,10 +502,14 @@ class FundamentosBaseViewController: UIViewController, UITextViewDelegate {
             .font: KCDesign.body(),
             .foregroundColor: UIColor.label,
         ]
-        let out = NSMutableAttributedString(string: dto.answer, attributes: base)
-        let ns = dto.answer as NSString
+        // The closing "Referências:" line ends with lesson markers ("[1, 2]."). After the refs
+        // became wide pills, those markers wrapped alone onto the next line, so drop them there
+        // (the numbered FONTES cards right below already say which lesson each part came from).
+        let (answer, refs) = Self.droppingRefsLineMarkers(answer: dto.answer, refs: dto.bibleRefs)
+        let out = NSMutableAttributedString(string: answer, attributes: base)
+        let ns = answer as NSString
         if let regex = try? NSRegularExpression(pattern: "\\[\\d+(?:,\\s*\\d+)*\\]") {
-            for match in regex.matches(in: dto.answer, range: NSRange(location: 0, length: ns.length)) {
+            for match in regex.matches(in: answer, range: NSRange(location: 0, length: ns.length)) {
                 out.addAttributes([
                     .font: KCDesign.preferred(.caption1, weight: .semibold),
                     .foregroundColor: KCDesign.accent,
@@ -515,7 +519,7 @@ class FundamentosBaseViewController: UIViewController, UITextViewDelegate {
         }
         // Replace from the end so earlier UTF-16 offsets stay valid; skip overlaps.
         var nextStart = ns.length
-        for ref in dto.bibleRefs.sorted(by: { $0.start > $1.start }) {
+        for ref in refs.sorted(by: { $0.start > $1.start }) {
             let range = NSRange(location: ref.start, length: ref.length)
             guard range.location >= 0, range.length > 0, NSMaxRange(range) <= nextStart else { continue }
             let payload = NoteDocumentCodec.BibleRefPayload(
@@ -529,6 +533,35 @@ class FundamentosBaseViewController: UIViewController, UITextViewDelegate {
             nextStart = range.location
         }
         return out
+    }
+
+    /// Removes the trailing lesson markers (and their final punctuation) from the closing
+    /// "Referências:" / "References:" / "Referencias:" line, shifting `bibleRefs` UTF-16 offsets.
+    static func droppingRefsLineMarkers(
+        answer: String,
+        refs: [NativeAPIClient.FundamentosBibleRefDTO]
+    ) -> (String, [NativeAPIClient.FundamentosBibleRefDTO]) {
+        let ns = answer as NSString
+        guard let lineRegex = try? NSRegularExpression(
+            pattern: "(?m)^[ \\t]*(?:Referências|References|Referencias)\\s*:.*$"
+        ), let markerRegex = try? NSRegularExpression(
+            pattern: "\\s*\\[\\d+(?:,\\s*\\d+)*\\]\\s*[.,;]?\\s*$"
+        ) else { return (answer, refs) }
+        guard let line = lineRegex.matches(in: answer, range: NSRange(location: 0, length: ns.length)).last,
+              let marker = markerRegex.firstMatch(in: answer, range: line.range),
+              marker.range.length > 0 else { return (answer, refs) }
+        let cut = marker.range
+        // Never cut into a Bible ref.
+        if refs.contains(where: { $0.start < NSMaxRange(cut) && cut.location < $0.start + $0.length }) {
+            return (answer, refs)
+        }
+        let cleaned = ns.replacingCharacters(in: cut, with: "")
+        let shifted = refs.map { ref -> NativeAPIClient.FundamentosBibleRefDTO in
+            var r = ref
+            if r.start >= NSMaxRange(cut) { r.start -= cut.length }
+            return r
+        }
+        return (cleaned, shifted)
     }
 
     /// Payloads of the pills in an attributed answer, in reading order.
