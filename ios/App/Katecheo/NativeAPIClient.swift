@@ -2607,6 +2607,30 @@ extension NativeAPIClient {
         var bibleRefs: [FundamentosBibleRefDTO]
         var limit: Int?
         var remaining: Int?
+        /// KA-26: server-side conversation this answer belongs to (follow-ups send it back).
+        var conversationId: String?
+        var title: String?
+    }
+
+    /// One row of the Fundamentos history list.
+    struct FundamentosConversationSummaryDTO: Decodable, Equatable {
+        var id: String
+        var title: String
+        var updatedAt: String
+
+        var updatedDate: Date? {
+            ISO8601DateFormatter.fundamentos.date(from: updatedAt) ?? ISO8601DateFormatter().date(from: updatedAt)
+        }
+    }
+
+    struct FundamentosTurnDTO: Decodable, Equatable {
+        var question: String
+        var response: FundamentosAnswerDTO
+    }
+
+    struct FundamentosConversationDTO: Decodable, Equatable {
+        var conversation: FundamentosConversationSummaryDTO
+        var turns: [FundamentosTurnDTO]
     }
 
     enum FundamentosAskResult: Equatable {
@@ -2636,13 +2660,67 @@ extension NativeAPIClient {
     }
 
     /// Ask the Fundamentos assistant. Answers follow the iPhone language; quotes stay in Portuguese.
-    static func askFundamentos(question: String, locale: String = AppLocale.apiCode) async throws -> FundamentosAskResult {
-        let body = try JSONSerialization.data(withJSONObject: ["question": question, "locale": locale])
+    /// `conversationId` = nil starts a new conversation; the server keeps the earlier turns.
+    static func askFundamentos(
+        question: String,
+        conversationId: String? = nil,
+        locale: String = AppLocale.apiCode
+    ) async throws -> FundamentosAskResult {
+        var payload: [String: Any] = ["question": question, "locale": locale]
+        if let conversationId { payload["conversationId"] = conversationId }
+        let body = try JSONSerialization.data(withJSONObject: payload)
         var request = try authorizedRequest(path: "api/native/v1/fundamentos/ask", method: "POST", body: body)
         request.timeoutInterval = 60
         let (status, data) = try await perform(request)
         try throwIfUnauthorized(status)
         return try decodeFundamentosResponse(status: status, data: data)
+    }
+
+    private struct FundamentosConversationListDTO: Decodable {
+        var conversations: [FundamentosConversationSummaryDTO]
+    }
+
+    static func decodeFundamentosConversations(data: Data) throws -> [FundamentosConversationSummaryDTO] {
+        guard let decoded = try? JSONDecoder().decode(FundamentosConversationListDTO.self, from: data) else {
+            throw APIError.decoding
+        }
+        return decoded.conversations
+    }
+
+    static func decodeFundamentosConversation(data: Data) throws -> FundamentosConversationDTO {
+        guard let decoded = try? JSONDecoder().decode(FundamentosConversationDTO.self, from: data) else {
+            throw APIError.decoding
+        }
+        return decoded
+    }
+
+    /// Past Fundamentos conversations of the signed-in user, newest first.
+    static func listFundamentosConversations() async throws -> [FundamentosConversationSummaryDTO] {
+        let request = try authorizedRequest(path: "api/native/v1/fundamentos/conversations", method: "GET")
+        let (status, data) = try await perform(request)
+        try throwIfUnauthorized(status)
+        guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
+        return try decodeFundamentosConversations(data: data)
+    }
+
+    static func fetchFundamentosConversation(id: String) async throws -> FundamentosConversationDTO {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let request = try authorizedRequest(path: "api/native/v1/fundamentos/conversations/\(encoded)", method: "GET")
+        let (status, data) = try await perform(request)
+        try throwIfUnauthorized(status)
+        guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
+        return try decodeFundamentosConversation(data: data)
+    }
+
+    static func deleteFundamentosConversation(id: String) async throws {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let request = try authorizedRequest(path: "api/native/v1/fundamentos/conversations/\(encoded)", method: "DELETE")
+        let (status, data) = try await perform(request)
+        try throwIfUnauthorized(status)
+        // Already gone (another device) counts as deleted.
+        guard (status >= 200 && status < 300) || status == 404 else {
+            throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
+        }
     }
 }
 

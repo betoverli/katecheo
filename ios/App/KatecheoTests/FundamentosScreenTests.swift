@@ -1,12 +1,25 @@
 import XCTest
 @testable import Katecheo
 
-/// KA-25 Fundamentos tab: wire decoding, chip labels, Bible-ref styling and screenshots (pt-BR + en).
+/// KA-25/26 Fundamentos: wire decoding, chip labels, Bible refs as note pills, conversation
+/// navigation (full screen, history) and screenshots (pt-BR + en).
 /// Screenshot data is a fixed fixture (UI review only), not a live model answer.
 @MainActor
 final class FundamentosScreenTests: XCTestCase {
+    private var savedCopyLocale: String?
+
+    override func setUp() {
+        super.setUp()
+        savedCopyLocale = UserDefaults.standard.string(forKey: ReferencePrefs.copyLocaleKey)
+    }
+
     override func tearDown() {
         FundamentosL10n.bundle = .main
+        if let savedCopyLocale {
+            UserDefaults.standard.set(savedCopyLocale, forKey: ReferencePrefs.copyLocaleKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: ReferencePrefs.copyLocaleKey)
+        }
         super.tearDown()
     }
 
@@ -22,7 +35,7 @@ final class FundamentosScreenTests: XCTestCase {
         "sources":[{"kind":"pdf","page":4,"t":null,"url":"https://example.com/52.pdf#page=4"}]}
      ],
      "suggestions":[],
-     "bibleRefs":[{"start":143,"length":15,"text":"1 Timóteo 4:8","bookId":"1TI","chapter":4,"verseStart":8,"verseEnd":null}],
+     "bibleRefs":[{"start":143,"length":15,"text":"1 Timóteo 4:8","bookId":"1TI","chapter":4,"verseStart":8,"verseEnd":null},{"start":0,"length":8,"text":"Mateus 6","bookId":"MAT","chapter":6,"verseStart":null,"verseEnd":null}],
      "limit":30,"remaining":27}
     """
 
@@ -88,14 +101,104 @@ final class FundamentosScreenTests: XCTestCase {
         )
     }
 
+    /// Builds an answer whose Bible-ref offsets are computed from the text (UTF-16).
+    private static func answer(
+        _ text: String,
+        refs: [(String, String, Int, Int?, Int?)],
+        lessons: [NativeAPIClient.FundamentosLessonDTO]
+    ) -> NativeAPIClient.FundamentosAnswerDTO {
+        let ns = text as NSString
+        return NativeAPIClient.FundamentosAnswerDTO(
+            covered: true,
+            answer: text,
+            lessons: lessons,
+            suggestions: [],
+            // Every occurrence (the server marks refs in the text and in the "Referências:" line).
+            bibleRefs: refs.flatMap { r -> [NativeAPIClient.FundamentosBibleRefDTO] in
+                var out: [NativeAPIClient.FundamentosBibleRefDTO] = []
+                var search = NSRange(location: 0, length: ns.length)
+                while true {
+                    let range = ns.range(of: r.0, options: [], range: search)
+                    if range.location == NSNotFound { break }
+                    out.append(.init(start: range.location, length: range.length, text: r.0, bookId: r.1, chapter: r.2, verseStart: r.3, verseEnd: r.4))
+                    let next = NSMaxRange(range)
+                    search = NSRange(location: next, length: ns.length - next)
+                }
+                return out
+            },
+            limit: 30,
+            remaining: 26,
+            conversationId: "0b6f7c1e-1234-4abc-9def-0123456789ab",
+            title: "O que é piedade?"
+        )
+    }
+
+    private static func ptFollowUp() -> NativeAPIClient.FundamentosAnswerDTO {
+        answer(
+            "No dia a dia, a piedade se pratica no secreto: separar um tempo diário de oração e leitura, longe dos olhares, como ensina Mateus 6:6 [1]. Ela também aparece no modo de tratar as pessoas e de usar o tempo, porque toda a vida é vivida diante de Deus [2].\n\nReferências: Mateus 6:6; Colossenses 3:17 [1, 2].",
+            refs: [("Mateus 6:6", "MAT", 6, 6, nil), ("Colossenses 3:17", "COL", 3, 17, nil)],
+            lessons: [
+                .init(index: 1, lessonKey: "L52", number: 52, title: "Oração", cycleNumber: 3, cycleTitle: "Caminhando como sacerdote", pageUrl: nil, sources: [
+                    .init(kind: "pdf", page: 4, t: nil, url: "https://example.com/52.pdf#page=4"),
+                ]),
+                .init(index: 2, lessonKey: "L147", number: 147, title: "Piedade: O caminho da Perfeição", cycleNumber: 15, cycleTitle: "O caráter do que caminha com Cristo", pageUrl: nil, sources: [
+                    .init(kind: "pdf", page: 5, t: nil, url: "https://example.com/147.pdf#page=5"),
+                ]),
+            ]
+        )
+    }
+
+    private static func enFollowUp() -> NativeAPIClient.FundamentosAnswerDTO {
+        answer(
+            "Day to day, godliness is practiced in secret: setting apart daily time for prayer and reading, away from other eyes, as Matthew 6:6 teaches [1]. It also shows in how we treat people and use our time, because all of life is lived before God [2].",
+            refs: [("Matthew 6:6", "MAT", 6, 6, nil)],
+            lessons: [
+                .init(index: 1, lessonKey: "L52", number: 52, title: "Oração", cycleNumber: 3, cycleTitle: "Caminhando como sacerdote", pageUrl: nil, sources: [
+                    .init(kind: "pdf", page: 4, t: nil, url: "https://example.com/52.pdf#page=4"),
+                ]),
+                .init(index: 2, lessonKey: "L147", number: 147, title: "Piedade: O caminho da Perfeição", cycleNumber: 15, cycleTitle: "O caráter do que caminha com Cristo", pageUrl: nil, sources: [
+                    .init(kind: "pdf", page: 5, t: nil, url: "https://example.com/147.pdf#page=5"),
+                ]),
+            ]
+        )
+    }
+
+    private static let historyItems: [NativeAPIClient.FundamentosConversationSummaryDTO] = {
+        let now = Date()
+        func iso(_ minutesAgo: Double) -> String {
+            ISO8601DateFormatter.fundamentos.string(from: now.addingTimeInterval(-minutesAgo * 60))
+        }
+        return [
+            .init(id: "c1-0000-0000", title: "O que é piedade?", updatedAt: iso(3)),
+            .init(id: "c2-0000-0000", title: "O que é o batismo?", updatedAt: iso(60 * 5)),
+            .init(id: "c3-0000-0000", title: "Como é o relacionamento entre solteiros que querem se casar?", updatedAt: iso(60 * 26)),
+            .init(id: "c4-0000-0000", title: "Como devo orar?", updatedAt: iso(60 * 24 * 6)),
+        ]
+    }()
+
+    private static let enHistoryItems: [NativeAPIClient.FundamentosConversationSummaryDTO] = historyItems.enumerated().map { i, item in
+        var copy = item
+        copy.title = ["What is godliness?", "What is baptism?", "How should singles who want to marry relate?", "How should I pray?"][i]
+        return copy
+    }
+
     // MARK: - Unit
 
-    func testDecode_answerAndLimit() throws {
+    func testDecode_answerLimitAndConversations() throws {
         let dto = try decodePT()
         XCTAssertTrue(dto.covered)
         XCTAssertEqual(dto.lessons.count, 2)
         XCTAssertEqual(dto.lessons[0].sources.map(\.kind), ["pdf", "pdf"])
         XCTAssertEqual(dto.remaining, 27)
+        XCTAssertNil(dto.conversationId)
+
+        let withConversation = try NativeAPIClient.decodeFundamentosResponse(
+            status: 200,
+            data: Data(#"{"ok":true,"covered":false,"answer":"","lessons":[],"suggestions":[],"bibleRefs":[],"conversationId":"abc-123-def","title":"O que é fé?","turn":2}"#.utf8)
+        )
+        guard case .answer(let follow) = withConversation else { return XCTFail("expected answer") }
+        XCTAssertEqual(follow.conversationId, "abc-123-def")
+        XCTAssertEqual(follow.title, "O que é fé?")
 
         let limited = try NativeAPIClient.decodeFundamentosResponse(
             status: 429,
@@ -106,6 +209,20 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertNotNil(reset)
 
         XCTAssertThrowsError(try NativeAPIClient.decodeFundamentosResponse(status: 502, data: Data("{}".utf8)))
+
+        let list = try NativeAPIClient.decodeFundamentosConversations(
+            data: Data(#"{"ok":true,"conversations":[{"id":"abc-123-def","title":"O que é fé?","locale":"pt","createdAt":"2026-12-10T17:00:00.000Z","updatedAt":"2026-12-10T17:05:00.000Z"}]}"#.utf8)
+        )
+        XCTAssertEqual(list.map(\.title), ["O que é fé?"])
+        XCTAssertNotNil(list.first?.updatedDate)
+
+        let detail = try NativeAPIClient.decodeFundamentosConversation(data: Data("""
+        {"ok":true,"conversation":{"id":"abc-123-def","title":"O que é fé?","locale":"pt","createdAt":"2026-12-10T17:00:00.000Z","updatedAt":"2026-12-10T17:05:00.000Z"},
+         "turns":[{"question":"O que é fé?","createdAt":"2026-12-10T17:00:00.000Z","response":{"covered":true,"answer":"Fé é confiança [1].","lessons":[],"suggestions":[],"bibleRefs":[]}},
+                  {"question":"E como cresce?","createdAt":"2026-12-10T17:05:00.000Z","response":{"covered":false,"answer":"","lessons":[],"suggestions":[],"bibleRefs":[]}}]}
+        """.utf8))
+        XCTAssertEqual(detail.turns.map(\.question), ["O que é fé?", "E como cresce?"])
+        XCTAssertEqual(detail.turns.map(\.response.covered), [true, false])
     }
 
     func testChipTitles_andTimestamps() {
@@ -117,15 +234,69 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertTrue(FundamentosViewController.chipTitle(for: live).hasSuffix("1:02:05"))
     }
 
-    func testAttributedAnswer_highlightsBibleRefsAndMarkers() throws {
-        let dto = try decodePT()
+    /// The closing "Referências:" line drops its trailing lesson markers, so they no longer wrap
+    /// alone under the pills; inline markers in the answer body stay.
+    func testAttributedAnswer_dropsTrailingMarkersOnRefsLine() throws {
+        let dto = Self.ptFollowUp()
         let attributed = FundamentosViewController.attributedAnswer(dto)
-        XCTAssertEqual(attributed.string, dto.answer)
-        let ref = try XCTUnwrap(dto.bibleRefs.first)
-        let underline = attributed.attribute(.underlineStyle, at: ref.start, effectiveRange: nil) as? Int
-        XCTAssertEqual(underline, NSUnderlineStyle.single.rawValue)
-        let markerIndex = (dto.answer as NSString).range(of: "[1]").location
+        let plain = attributed.string.replacingOccurrences(of: "\u{FFFC}", with: "")
+        XCTAssertFalse(plain.contains("[1, 2]"), "refs line must not end with lesson markers")
+        XCTAssertTrue(plain.contains("[1]"), "inline marker in the body stays")
+        XCTAssertTrue(plain.contains("[2]"), "inline marker in the body stays")
+        XCTAssertEqual(FundamentosViewController.pillPayloads(in: attributed).map(\.bookId), ["MAT", "MAT", "COL"])
+
+        let en = "Grace is enough [1].\n\nReferences: Ephesians 2:8 [1]."
+        let (cleaned, _) = FundamentosViewController.droppingRefsLineMarkers(answer: en, refs: [])
+        XCTAssertEqual(cleaned, "Grace is enough [1].\n\nReferences: Ephesians 2:8")
+        let none = "Sem linha final [1]."
+        XCTAssertEqual(FundamentosViewController.droppingRefsLineMarkers(answer: none, refs: []).0, none)
+    }
+
+    /// Bible refs become the same pill attachment notes use, carrying the passage payload.
+    func testAttributedAnswer_rendersBibleRefsAsNotePills() throws {
+        let dto = Self.ptFollowUp()
+        let attributed = FundamentosViewController.attributedAnswer(dto)
+        let payloads = FundamentosViewController.pillPayloads(in: attributed)
+        // Mateus 6:6 in the text, then Mateus 6:6 + Colossenses 3:17 in the "Referências:" line.
+        XCTAssertEqual(dto.bibleRefs.count, 3)
+        XCTAssertEqual(payloads.map(\.bookId), ["MAT", "MAT", "COL"])
+        XCTAssertEqual(payloads.first?.bookId, "MAT")
+        XCTAssertEqual(payloads.first?.chapter, 6)
+        XCTAssertEqual(payloads.first?.verseStart, 6)
+        var pillCount = 0
+        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length)) { value, _, _ in
+            if value is BibleRefPillAttachment { pillCount += 1 }
+        }
+        XCTAssertEqual(pillCount, dto.bibleRefs.count)
+        XCTAssertFalse(attributed.string.contains("Mateus 6:6"), "ref text is replaced by the pill")
+        XCTAssertNotNil(attributed.attribute(NoteDocumentCodec.bibleRefKey, at: (attributed.string as NSString).range(of: "\u{FFFC}").location, effectiveRange: nil))
+        let markerIndex = (attributed.string as NSString).range(of: "[1]").location
+        XCTAssertNotEqual(markerIndex, NSNotFound)
         XCTAssertNotNil(attributed.attribute(.baselineOffset, at: markerIndex, effectiveRange: nil))
+    }
+
+    func testAnswerTextView_tapOnPillResolvesPassage() throws {
+        let dto = Self.ptFollowUp()
+        let text = FundamentosAnswerTextView()
+        text.attributedText = FundamentosViewController.attributedAnswer(dto)
+        text.frame = CGRect(x: 0, y: 0, width: 340, height: 600)
+        text.layoutIfNeeded()
+        text.layoutManager.ensureLayout(for: text.textContainer)
+        let storage = text.textStorage
+        var pillIndex: Int?
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if value is BibleRefPillAttachment {
+                pillIndex = range.location
+                stop.pointee = true
+            }
+        }
+        let index = try XCTUnwrap(pillIndex)
+        let glyph = text.layoutManager.glyphIndexForCharacter(at: index)
+        let rect = text.layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: text.textContainer)
+        let hit = text.pillPayload(at: CGPoint(x: rect.midX, y: rect.midY))
+        XCTAssertEqual(hit?.bookId, "MAT")
+        XCTAssertEqual(hit?.chapter, 6)
+        XCTAssertNil(text.pillPayload(at: CGPoint(x: 2, y: 2)), "plain text is not a pill")
     }
 
     func testRootTabs_includeFundamentos() {
@@ -137,48 +308,171 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertEqual(ids.firstIndex(of: "tab.perfil"), NativeRootTabBarController.profileIndex)
     }
 
+    /// Credit footer lives only on the empty home; asking opens a full-screen conversation.
+    func testAsking_pushesFullScreenConversationWithoutFooter() throws {
+        let (window, tabs, nav, home) = makeShell(size: CGSize(width: 390, height: 844))
+        defer { window.isHidden = true }
+        home.apply(.idle)
+        nav.view.layoutIfNeeded()
+        XCTAssertNotNil(Self.find("fundamentos.credit", in: home.view), "footer on the empty screen")
+        XCTAssertEqual(home.navigationItem.rightBarButtonItem?.accessibilityIdentifier, "fundamentos.history")
+
+        home.submit("O que é o batismo?")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        let conversation = try XCTUnwrap(nav.topViewController as? FundamentosConversationViewController)
+        conversation.loadViewIfNeeded()
+        XCTAssertEqual(nav.viewControllers.count, 2, "back button returns to the Fundamentos home")
+        XCTAssertTrue(conversation.hidesBottomBarWhenPushed)
+        var barHidden = tabs.tabBar.isHidden || tabs.tabBar.frame.minY >= window.bounds.height - 1 || tabs.tabBar.alpha < 0.01
+        if #available(iOS 18.0, *) { barHidden = barHidden || tabs.isTabBarHidden }
+        XCTAssertTrue(barHidden, "tab bar hidden in the conversation")
+        XCTAssertEqual(conversation.turns.map(\.question), ["O que é o batismo?"])
+        XCTAssertEqual(conversation.turns.first?.state, .loading)
+        XCTAssertEqual(conversation.navigationItem.rightBarButtonItem?.accessibilityIdentifier, "fundamentos.history")
+
+        conversation.testing_show(turns: [
+            .init(question: "O que é piedade?", state: .answer(try decodePT())),
+            .init(question: "E como posso praticar isso no dia a dia?", state: .answer(Self.ptFollowUp())),
+        ], conversationId: "0b6f7c1e-1234-4abc-9def-0123456789ab")
+        conversation.view.layoutIfNeeded()
+        XCTAssertNil(Self.find("fundamentos.credit", in: conversation.view), "no footer below answers")
+        XCTAssertNotNil(Self.find("fundamentos.answer.1", in: conversation.view))
+        XCTAssertEqual(conversation.conversationId, "0b6f7c1e-1234-4abc-9def-0123456789ab")
+    }
+
+    func testHistory_selectingReopensConversationAboveHome() throws {
+        let (window, _, nav, home) = makeShell(size: CGSize(width: 390, height: 844))
+        defer { window.isHidden = true }
+        home.apply(.idle)
+        home.showHistory()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        let history = try XCTUnwrap(nav.topViewController as? FundamentosHistoryViewController)
+        XCTAssertTrue(history.hidesBottomBarWhenPushed)
+        history.testing_show(Self.historyItems)
+        let table = try XCTUnwrap(Self.find("fundamentos.history.table", in: history.view) as? UITableView)
+        XCTAssertEqual(table.numberOfRows(inSection: 0), Self.historyItems.count)
+        history.tableView(table, didSelectRowAt: IndexPath(row: 1, section: 0))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2)) // let the animated replace finish
+        XCTAssertEqual(nav.viewControllers.count, 2)
+        XCTAssertTrue(nav.viewControllers.first === home)
+        let reopened = try XCTUnwrap(nav.viewControllers.last as? FundamentosConversationViewController)
+        XCTAssertEqual(reopened.conversationId, "c2-0000-0000")
+        XCTAssertNotNil(FundamentosHistoryViewController.dateText(Self.historyItems[0]))
+    }
+
     // MARK: - Screenshots
+
+    private enum Shot {
+        case home(FundamentosViewController.State)
+        case conversation([FundamentosConversationViewController.Turn])
+        case history([NativeAPIClient.FundamentosConversationSummaryDTO])
+    }
 
     func testScreenshots_ptBR_and_en() throws {
         let size = CGSize(width: 390, height: 844)
         let pt = try decodePT()
-        let cases: [(String, Bundle, FundamentosViewController.State)] = [
-            ("fund-pt-idle", Self.bundle(for: "pt-BR"), .idle),
-            ("fund-pt-answer", Self.bundle(for: "pt-BR"), .answer(question: "O que é piedade?", pt)),
-            ("fund-pt-refusal", Self.bundle(for: "pt-BR"), .answer(question: "Quanto devo dar de dízimo por mês?", Self.refusal())),
-            ("fund-pt-limit", Self.bundle(for: "pt-BR"), .limitReached(question: "O que é santificação?", limit: 30)),
-            ("fund-pt-signedout", Self.bundle(for: "pt-BR"), .signedOut),
-            ("fund-en-idle", Self.bundle(for: "en"), .idle),
-            ("fund-en-answer", Self.bundle(for: "en"), .answer(question: "What is godliness?", Self.enAnswer())),
+        let ptTurns: [FundamentosConversationViewController.Turn] = [
+            .init(question: "O que é piedade?", state: .answer(pt)),
+            .init(question: "E como posso praticar isso no dia a dia?", state: .answer(Self.ptFollowUp())),
         ]
-        for (name, bundle, state) in cases {
-            FundamentosL10n.bundle = bundle
-            let vc = FundamentosViewController()
-            vc.testing_disableAutoState = true
-            let nav = UINavigationController(rootViewController: vc)
-            KCChrome.style(navigationController: nav)
-            nav.navigationBar.prefersLargeTitles = true
-            let window = UIWindow(frame: CGRect(origin: .zero, size: size))
-            AppAppearance.apply(to: window)
-            window.rootViewController = nav
-            window.makeKeyAndVisible()
-            vc.loadViewIfNeeded()
-            vc.apply(state)
-            nav.view.layoutIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            let image = try XCTUnwrap(Self.render(nav.view, size: size))
+        let enTurns: [FundamentosConversationViewController.Turn] = [
+            .init(question: "What is godliness?", state: .answer(Self.enAnswer())),
+            .init(question: "And how can I practice it day to day?", state: .answer(Self.enFollowUp())),
+        ]
+        let cases: [(String, String, Shot)] = [
+            ("fund-pt-idle", "pt-BR", .home(.idle)),
+            ("fund-pt-conversation", "pt-BR", .conversation(ptTurns)),
+            ("fund-pt-history", "pt-BR", .history(Self.historyItems)),
+            ("fund-pt-refusal", "pt-BR", .conversation([.init(question: "Quanto devo dar de dízimo por mês?", state: .answer(Self.refusal()))])),
+            ("fund-pt-limit", "pt-BR", .conversation([.init(question: "O que é santificação?", state: .limitReached(limit: 30))])),
+            ("fund-pt-signedout", "pt-BR", .home(.signedOut)),
+            ("fund-en-idle", "en", .home(.idle)),
+            ("fund-en-conversation", "en", .conversation(enTurns)),
+            ("fund-en-history", "en", .history(Self.enHistoryItems)),
+        ]
+        for (name, language, shot) in cases {
+            FundamentosL10n.bundle = Self.bundle(for: language)
+            ReferencePrefs.copyLocale = language.hasPrefix("pt") ? "pt" : "en"
+            let (window, tabs, nav, home) = makeShell(size: size)
+            var scroll: UIScrollView?
+            switch shot {
+            case .home(let state):
+                home.apply(state)
+            case .conversation(let turns):
+                home.apply(.idle)
+                let conversation = FundamentosConversationViewController(initialQuestion: turns.first?.question ?? "")
+                conversation.testing_disableAutoState = true
+                nav.pushViewController(conversation, animated: false)
+                conversation.loadViewIfNeeded()
+                conversation.testing_show(turns: turns, conversationId: "0b6f7c1e-1234-4abc-9def-0123456789ab")
+                scroll = conversation.scrollView
+            case .history(let items):
+                home.apply(.idle)
+                let history = FundamentosHistoryViewController()
+                history.testing_disableAutoState = true
+                nav.pushViewController(history, animated: false)
+                history.loadViewIfNeeded()
+                history.testing_show(items)
+            }
+            tabs.view.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            let image = try XCTUnwrap(Self.render(tabs.view, size: size))
             XCTAssertTrue(Self.hasVisiblePixels(image), "\(name) must not be blank")
             Self.write(image, name: "\(name).png", into: self)
-            if name.hasSuffix("-answer"), let scroll = vc.view.subviews.compactMap({ $0 as? UIScrollView }).first {
-                // Scrolled to the end: the credit footer must sit above the question bar.
+            if let scroll, case .conversation(let turns) = shot, turns.count > 1,
+               let conversation = nav.topViewController as? FundamentosConversationViewController {
+                // Latest turn at the top (what the user sees right after the answer arrives).
+                conversation.scrollToLatestQuestion(animated: false)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                if let latest = Self.render(tabs.view, size: size) { Self.write(latest, name: "\(name)-latest.png", into: self) }
+                // Scrolled to the end: last content sits above the question bar.
                 scroll.layoutIfNeeded()
                 let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
                 scroll.setContentOffset(CGPoint(x: 0, y: end), animated: false)
                 RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-                if let tail = Self.render(nav.view, size: size) { Self.write(tail, name: "\(name)-end.png", into: self) }
+                if let tail = Self.render(tabs.view, size: size) { Self.write(tail, name: "\(name)-end.png", into: self) }
             }
             window.isHidden = true
         }
+    }
+
+    // MARK: - Shell
+
+    /// Tab bar + navigation stack like the app (the tab bar must disappear in conversations).
+    private func makeShell(size: CGSize) -> (UIWindow, UITabBarController, UINavigationController, FundamentosViewController) {
+        let home = FundamentosViewController()
+        home.testing_disableAutoState = true
+        let nav = UINavigationController(rootViewController: home)
+        KCChrome.style(navigationController: nav)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.tabBarItem = UITabBarItem(title: "Fundamentos", image: UIImage(systemName: "text.book.closed"), tag: 0)
+        let other = UIViewController()
+        other.tabBarItem = UITabBarItem(title: "Caderno", image: UIImage(systemName: "note.text"), tag: 1)
+        let tabs = UITabBarController()
+        tabs.viewControllers = [other, nav]
+        tabs.selectedIndex = 1
+        // Attach to the host app's scene so pushes run real transitions (tab bar hiding).
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        }
+        AppAppearance.apply(to: window)
+        window.rootViewController = tabs
+        window.makeKeyAndVisible()
+        home.loadViewIfNeeded()
+        tabs.view.layoutIfNeeded()
+        return (window, tabs, nav, home)
+    }
+
+    private static func find(_ identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for sub in view.subviews {
+            if let hit = find(identifier, in: sub) { return hit }
+        }
+        return nil
     }
 
     // MARK: - Helpers

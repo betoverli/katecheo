@@ -48,3 +48,11 @@ export async function embedQuery(text: string): Promise<number[]> {
   const { embedding } = await embed({ model: fundConfig.embedModel, value: text, maxRetries: 1 });
   return embedding;
 }
+
+/** Several query embeddings in ONE request (the gateway limits requests per minute, not inputs). */
+export async function embedQueries(values: string[]): Promise<number[][]> {
+  if (!values.length) return [];
+  if (values.length === 1) return [await embedQuery(values[0])];
+  const { embeddings } = await embedMany({ model: fundConfig.embedModel, values, maxRetries: 1 });
+  return embeddings;
+}
