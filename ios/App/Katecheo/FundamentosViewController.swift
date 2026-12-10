@@ -678,7 +678,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
             chips.addArrangedSubview(makeChip(title: Self.chipTitle(for: source), symbol: symbol, url: url, id: "fundamentos.chip.\(lesson.lessonKey).\(i)"))
         }
         if let page = lesson.pageUrl, let url = URL(string: page) {
-            chips.addArrangedSubview(makeChip(title: FundamentosL10n.s("Lição no app"), symbol: "arrow.up.forward.app", url: url, id: "fundamentos.chip.\(lesson.lessonKey).page"))
+            chips.addArrangedSubview(makeChip(title: FundamentosL10n.s("Página da lição"), symbol: "arrow.up.forward.app", url: url, id: "fundamentos.chip.\(lesson.lessonKey).page"))
         }
         if !chips.arrangedSubviews.isEmpty {
             chipsScroll.heightAnchor.constraint(equalToConstant: 36).isActive = true

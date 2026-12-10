@@ -20450,29 +20450,6 @@
         }
       }
     },
-    "Lição no app": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lição no app"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lesson page"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lección en la app"
-          }
-        }
-      }
-    },
     "Respostas geradas por IA a partir das lições. Confira sempre as fontes.": {
       "extractionState": "manual",
       "localizations": {
@@ -20538,6 +20515,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Canal de YouTube"
+          }
+        }
+      }
+    },
+    "Página da lição": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Página da lição"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesson page"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Página de la lección"
           }
         }
       }
