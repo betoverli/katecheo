@@ -148,3 +148,23 @@ export function citationCoverage(text: string): number {
   const withCite = sentences.filter((s) => /\[\d+(?:,\s*\d+)*\]/.test(s)).length;
   return withCite / sentences.length;
 }
+
+/**
+ * Remove answer sentences that carry no citation marker (strict grounding: every claim must
+ * point to an excerpt). Very short connective fragments are kept.
+ */
+export function dropUncitedSentences(text: string): { text: string; dropped: number } {
+  let dropped = 0;
+  const paragraphs = text.split(/\n{2,}/).map((para) => {
+    const sentences = para.split(/(?<=[.!?…])\s+/);
+    const kept = sentences.filter((s) => {
+      const t = s.trim();
+      if (!t) return false;
+      if (/\[\d+(?:,\s*\d+)*\]/.test(t) || t.length <= 25) return true;
+      dropped += 1;
+      return false;
+    });
+    return kept.join(" ");
+  });
+  return { text: paragraphs.filter((p) => p.trim()).join("\n\n").trim(), dropped };
+}

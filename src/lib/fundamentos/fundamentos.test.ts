@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import { classifyVideo, lessonNumberFromTitle, mapVideoToLesson, normalizeApiLessons, youtubeIdFrom, type FundLesson } from "./catalog.ts";
 import { chunkPdfPages, chunkTranscript, cleanPdfPage, parseJson3, pdfUrlAt, youtubeUrlAt } from "./chunk.ts";
-import { citationCoverage, groundAnswer, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
+import { citationCoverage, dropUncitedSentences, groundAnswer, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
@@ -110,6 +110,14 @@ describe("fundamentos grounding", () => {
     const moved = groundAnswer(`Frase longa o bastante para contar como frase. [${labels[1]}]`, labeled);
     assert.match(moved.text, /frase \[1\]\.$/);
     assert.equal(citationCoverage("Primeira frase bem longa aqui [1]. Segunda frase também longa sem nada."), 0.5);
+  });
+});
+
+describe("fundamentos strict grounding", () => {
+  it("drops sentences without a citation", () => {
+    const r = dropUncitedSentences("A piedade difere do conceito popular de pena. Ela é devoção a Deus [1]. Veja Salmo 4:3 [1].\n\nFrase solta sem nenhuma fonte aqui no fim.");
+    assert.equal(r.text, "Ela é devoção a Deus [1]. Veja Salmo 4:3 [1].");
+    assert.equal(r.dropped, 2);
   });
 });
 

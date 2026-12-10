@@ -20013,29 +20013,6 @@
         }
       }
     },
-    "Só respondo com base nas apostilas e vídeos do projeto Fundamentos. Tente perguntar de outro jeito.": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Só respondo com base nas apostilas e vídeos do projeto Fundamentos. Tente perguntar de outro jeito."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I only answer from the Fundamentos project's lesson PDFs and videos. Try asking another way."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Solo respondo con base en los apuntes y videos del proyecto Fundamentos. Intenta preguntar de otra forma."
-          }
-        }
-      }
-    },
     "Lições próximas": {
       "extractionState": "manual",
       "localizations": {
@@ -20193,29 +20170,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pregunta a Fundamentos"
-          }
-        }
-      }
-    },
-    "Respondo só com o que está nas lições do projeto Fundamentos — apostilas, vídeos e lives — e mostro de onde veio cada parte.": {
-      "extractionState": "manual",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respondo só com o que está nas lições do projeto Fundamentos — apostilas, vídeos e lives — e mostro de onde veio cada parte."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I answer only from what is in the Fundamentos project's lessons — PDFs, videos and lives — and show where each part came from."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Respondo solo con lo que está en las lecciones del proyecto Fundamentos — apuntes, videos y transmisiones — y muestro de dónde vino cada parte."
           }
         }
       }
@@ -20538,6 +20492,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Página de la lección"
+          }
+        }
+      }
+    },
+    "Respondo só com o que está nas apostilas das lições do projeto Fundamentos e mostro a página de onde veio cada parte.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respondo só com o que está nas apostilas das lições do projeto Fundamentos e mostro a página de onde veio cada parte."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I answer only from what is in the Fundamentos project's lesson booklets and show the page each part came from."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respondo solo con lo que está en los apuntes de las lecciones del proyecto Fundamentos y muestro la página de donde vino cada parte."
+          }
+        }
+      }
+    },
+    "Só respondo com base nas apostilas do projeto Fundamentos. Tente perguntar de outro jeito.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só respondo com base nas apostilas do projeto Fundamentos. Tente perguntar de outro jeito."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I only answer from the Fundamentos project's lesson booklets. Try asking another way."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo respondo con base en los apuntes del proyecto Fundamentos. Intenta preguntar de otra forma."
           }
         }
       }

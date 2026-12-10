@@ -240,7 +240,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
                 contentStack.addArrangedSubview(makeNoticeCard(
                     symbol: "questionmark.circle",
                     title: FundamentosL10n.s("Não encontrei isso no Fundamentos"),
-                    message: FundamentosL10n.s("Só respondo com base nas apostilas e vídeos do projeto Fundamentos. Tente perguntar de outro jeito.")
+                    message: FundamentosL10n.s("Só respondo com base nas apostilas do projeto Fundamentos. Tente perguntar de outro jeito.")
                 ))
                 if !dto.suggestions.isEmpty {
                     contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Lições próximas")))
@@ -434,7 +434,7 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
         stack.addArrangedSubview(icon)
         stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte ao Fundamentos"), font: KCDesign.headline()))
         stack.addArrangedSubview(label(
-            FundamentosL10n.s("Respondo só com o que está nas lições do projeto Fundamentos — apostilas, vídeos e lives — e mostro de onde veio cada parte."),
+            FundamentosL10n.s("Respondo só com o que está nas apostilas das lições do projeto Fundamentos e mostro a página de onde veio cada parte."),
             font: KCDesign.body(),
             color: .secondaryLabel
         ))
