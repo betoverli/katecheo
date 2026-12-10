@@ -128,7 +128,7 @@ final class NotebookSplitRoutingTests: XCTestCase {
         try XCTSkipUnless(isPhone, "iPhone root chrome")
         let tabs = NativeRootTabBarController()
         tabs.loadViewIfNeeded()
-        XCTAssertEqual(tabs.viewControllers?.count, 4)
+        XCTAssertEqual(tabs.viewControllers?.count, 5)
         XCTAssertTrue(tabs.viewControllers?.first is UINavigationController)
         XCTAssertFalse(tabs.viewControllers?.first is NotebookSplitViewController)
         XCTAssertTrue(tabs.viewControllers?[1] is UINavigationController)

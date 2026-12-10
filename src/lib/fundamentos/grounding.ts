@@ -1,0 +1,314 @@
+/**
+ * Retrieval grouping (one unit = one lesson) and post-answer grounding checks. Pure, unit-tested.
+ */
+
+export type SourceKind = "pdf" | "edited" | "live";
+
+export type RetrievedChunk = {
+  chunkId: number;
+  sourceId: string;
+  lessonKey: string;
+  kind: SourceKind;
+  body: string;
+  page: number | null;
+  tStart: number | null;
+  /** Fused rank score (higher = better). */
+  score: number;
+  /** Cosine similarity when vector search ran (0..1), else null. */
+  similarity: number | null;
+};
+
+export type LessonGroup = { lessonKey: string; best: number; chunks: RetrievedChunk[] };
+
+/** Reciprocal-rank fusion of several ranked lists of chunk ids. */
+export function rrfFuse(lists: number[][], k = 60): Map<number, number> {
+  const scores = new Map<number, number>();
+  for (const list of lists) {
+    list.forEach((id, rank) => scores.set(id, (scores.get(id) ?? 0) + 1 / (k + rank + 1)));
+  }
+  return scores;
+}
+
+/**
+ * Group ranked chunks by lesson and diversify inside each lesson: edited video and live repeat
+ * much of the same teaching, so a lesson contributes at most one chunk per source kind first,
+ * then extra chunks only from kinds not yet used — the live's Q&A part can still surface.
+ */
+export function groupByLesson(
+  chunks: RetrievedChunk[],
+  opts: { maxLessons?: number; maxPerLesson?: number; maxTotal?: number } = {},
+): LessonGroup[] {
+  const maxLessons = opts.maxLessons ?? 4;
+  const maxPerLesson = opts.maxPerLesson ?? 3;
+  const maxTotal = opts.maxTotal ?? 10;
+  const sorted = [...chunks].sort((a, b) => b.score - a.score);
+  const groups = new Map<string, LessonGroup>();
+  for (const c of sorted) {
+    let g = groups.get(c.lessonKey);
+    if (!g) {
+      if (groups.size >= maxLessons) continue;
+      g = { lessonKey: c.lessonKey, best: c.score, chunks: [] };
+      groups.set(c.lessonKey, g);
+    }
+    if (g.chunks.length >= maxPerLesson) continue;
+    const kinds = new Set(g.chunks.map((x) => x.kind));
+    const sameSource = g.chunks.some((x) => x.sourceId === c.sourceId);
+    // First pass keeps kinds distinct; a second chunk of the same kind is allowed only from a
+    // different source (e.g. a lesson with two lives) and never adjacent duplicates.
+    if (kinds.has(c.kind) && (sameSource || g.chunks.length >= 2)) continue;
+    g.chunks.push(c);
+  }
+  const ordered = [...groups.values()].sort((a, b) => b.best - a.best);
+  let total = 0;
+  const out: LessonGroup[] = [];
+  for (const g of ordered) {
+    if (total >= maxTotal) break;
+    const room = maxTotal - total;
+    const chunksKept = g.chunks.slice(0, room);
+    total += chunksKept.length;
+    out.push({ ...g, chunks: chunksKept });
+  }
+  return out;
+}
+
+/** Decide whether retrieval is strong enough to try answering at all. */
+export function retrievalIsStrong(chunks: RetrievedChunk[], minSimilarity: number): boolean {
+  if (!chunks.length) return false;
+  const sims = chunks.map((c) => c.similarity).filter((s): s is number => s !== null);
+  if (!sims.length) return chunks.length >= 2; // FTS-only fallback (no vectors): need several hits
+  return Math.max(...sims) >= minSimilarity;
+}
+
+export type LabeledChunk = RetrievedChunk & { label: string };
+
+/** Assign S1..Sn labels in lesson order. */
+export function labelChunks(groups: LessonGroup[]): LabeledChunk[] {
+  const out: LabeledChunk[] = [];
+  for (const g of groups) for (const c of g.chunks) out.push({ ...c, label: `S${out.length + 1}` });
+  return out;
+}
+
+const MARKER_RE = /\[(S\d+(?:\s*,\s*S\d+)*)\]/g;
+
+export type GroundedAnswer = {
+  text: string;
+  /** Lesson keys in citation order; marker [n] in `text` refers to lessons[n-1]. */
+  lessonKeys: string[];
+  /** Labels actually cited and valid. */
+  citedLabels: string[];
+  droppedLabels: string[];
+};
+
+/**
+ * Validate [S#] markers against the chunks that were sent, drop invented ones, and rewrite them
+ * to per-lesson markers [1], [2]… so the UI can show sources grouped by lesson.
+ */
+export function groundAnswer(answer: string, labeled: LabeledChunk[]): GroundedAnswer {
+  const byLabel = new Map(labeled.map((c) => [c.label, c]));
+  const lessonOrder: string[] = [];
+  const cited = new Set<string>();
+  const dropped = new Set<string>();
+  const text = answer
+    .replace(MARKER_RE, (_m, inner: string) => {
+      const nums: number[] = [];
+      for (const raw of inner.split(",")) {
+        const label = raw.trim();
+        const c = byLabel.get(label);
+        if (!c) {
+          dropped.add(label);
+          continue;
+        }
+        cited.add(label);
+        let idx = lessonOrder.indexOf(c.lessonKey);
+        if (idx < 0) {
+          lessonOrder.push(c.lessonKey);
+          idx = lessonOrder.length - 1;
+        }
+        if (!nums.includes(idx + 1)) nums.push(idx + 1);
+      }
+      return nums.length ? `[${nums.join(", ")}]` : "";
+    })
+    // Stray bracketed labels the regex did not catch (e.g. "S3" alone) are removed too.
+    .replace(/\[\s*S\d+[^\]]*\]/g, "")
+    // "frase. [1]" → "frase [1]." so each marker stays with the sentence it supports.
+    .replace(/([.!?])[ \t]*(\[\d+(?:, \d+)*\])/g, " $2$1")
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return { text, lessonKeys: lessonOrder, citedLabels: [...cited], droppedLabels: [...dropped] };
+}
+
+/** Rough share of answer sentences that carry at least one citation marker. */
+export function citationCoverage(text: string): number {
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 25);
+  if (!sentences.length) return 0;
+  const withCite = sentences.filter((s) => /\[\d+(?:,\s*\d+)*\]/.test(s)).length;
+  return withCite / sentences.length;
+}
+
+/**
+ * Remove answer sentences that carry no citation marker (strict grounding: every claim must
+ * point to an excerpt). Very short connective fragments are kept.
+ */
+export function dropUncitedSentences(text: string): { text: string; dropped: number } {
+  let dropped = 0;
+  const paragraphs = text.split(/\n{2,}/).map((para) => {
+    const sentences = para.split(/(?<=[.!?…])\s+/);
+    const kept = sentences.filter((s) => {
+      const t = s.trim();
+      if (!t) return false;
+      if (/\[\d+(?:,\s*\d+)*\]/.test(t) || t.length <= 25) return true;
+      dropped += 1;
+      return false;
+    });
+    return kept.join(" ");
+  });
+  return { text: paragraphs.filter((p) => p.trim()).join("\n\n").trim(), dropped };
+}
+
+/** Minimal shape of a Bible reference hit (answer or excerpt), offsets in UTF-16 units. */
+export type RefHit = {
+  start: number;
+  length: number;
+  bookId: string;
+  chapter: number;
+  verseStart: number | null;
+  verseEnd: number | null;
+};
+
+/**
+ * A reference in the answer is allowed only when the cited excerpts themselves contain it:
+ * same book + chapter, and (for verse refs) the verse range sits inside a range (or a
+ * chapter-only mention) found in the excerpts. Chapter-only answer refs need any mention of
+ * that chapter.
+ */
+export function refSupportedBy(ref: RefHit, sourceRefs: RefHit[]): boolean {
+  return sourceRefs.some((s) => {
+    if (s.bookId !== ref.bookId || s.chapter !== ref.chapter) return false;
+    if (ref.verseStart === null || s.verseStart === null) return true;
+    const rs = ref.verseStart;
+    const re = ref.verseEnd ?? ref.verseStart;
+    const ss = s.verseStart;
+    const se = s.verseEnd ?? s.verseStart;
+    return rs >= ss && re <= se;
+  });
+}
+
+/**
+ * Bible refs must ALWAYS come from the content. Any ref in the answer that the cited excerpts
+ * do not contain is stripped: a parenthetical made only of refs is removed; otherwise the whole
+ * sentence carrying the invented ref is dropped (it is not grounded in the material).
+ */
+export function stripUnsupportedRefs(
+  text: string,
+  answerRefs: RefHit[],
+  sourceRefs: RefHit[],
+): { text: string; removed: number } {
+  const bad = answerRefs.filter((r) => !refSupportedBy(r, sourceRefs));
+  if (!bad.length) return { text, removed: 0 };
+  // Mark spans: parenthetical-only groups are cut; other refs flag their sentence for removal.
+  const cuts: Array<[number, number]> = [];
+  const flagged: number[] = [];
+  for (const r of bad) {
+    const open = text.lastIndexOf("(", r.start);
+    const close = text.indexOf(")", r.start + r.length);
+    if (open !== -1 && close !== -1) {
+      const inner = text.slice(open + 1, close);
+      // Only refs and separators inside → safe to drop the whole parenthetical.
+      let rest = inner;
+      for (const a of answerRefs) {
+        if (a.start > open && a.start + a.length <= close) rest = rest.replace(text.slice(a.start, a.start + a.length), "");
+      }
+      if (!/[\p{L}\p{N}]/u.test(rest.replace(/\b(cf|ver|veja|see|vea|e|y|and)\b\.?/giu, ""))) {
+        // Keep supported refs from that parenthetical? Strict: drop it only if all refs are bad.
+        const insideAll = answerRefs.filter((a) => a.start > open && a.start + a.length <= close);
+        if (insideAll.every((a) => bad.includes(a))) {
+          cuts.push([text[open - 1] === " " ? open - 1 : open, close + 1]);
+          continue;
+        }
+      }
+    }
+    flagged.push(r.start);
+  }
+  let removed = bad.length;
+  // Drop sentences containing flagged refs.
+  let out = "";
+  let offset = 0;
+  const pieces = text.split(/(?<=[.!?…])(\s+)/);
+  for (const piece of pieces) {
+    const start = offset;
+    const end = offset + piece.length;
+    offset = end;
+    if (/^\s+$/.test(piece)) {
+      out += piece;
+      continue;
+    }
+    if (flagged.some((p) => p >= start && p < end)) continue;
+    // Apply parenthetical cuts within this sentence.
+    let s = piece;
+    for (const [a, b] of [...cuts].sort((x, y) => y[0] - x[0])) {
+      if (a >= start && b <= end) s = s.slice(0, a - start) + s.slice(b - start);
+    }
+    out += s;
+  }
+  out = out
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/ +([.,;:!?])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .join("\n")
+    .trim();
+  if (!out) removed = bad.length;
+  return { text: out, removed };
+}
+
+const SOURCE_REFS_LABEL: Record<string, string> = {
+  pt: "Textos bíblicos citados nas lições",
+  en: "Bible texts cited in the lessons",
+  es: "Textos bíblicos citados en las lecciones",
+};
+
+/**
+ * When the answer itself names no Bible text but the cited excerpts do, append one closing line
+ * listing those refs (exactly as written in the material, max `max`), each group carrying its
+ * lesson marker. Refs therefore always come from the content.
+ */
+export function appendSourceRefs(
+  text: string,
+  refs: Array<{ text: string; marker: number }>,
+  locale: string,
+  max = 3,
+): string {
+  const seen = new Set<string>();
+  const picked: Array<{ text: string; marker: number }> = [];
+  for (const r of refs) {
+    const key = r.text.replace(/\s+/g, " ").trim();
+    if (!key || seen.has(key.toLowerCase())) continue;
+    seen.add(key.toLowerCase());
+    picked.push({ text: key, marker: r.marker });
+    if (picked.length >= max) break;
+  }
+  if (!picked.length) return text;
+  const markers = [...new Set(picked.map((p) => p.marker))].sort((a, b) => a - b);
+  const label = SOURCE_REFS_LABEL[locale] ?? SOURCE_REFS_LABEL.pt;
+  return `${text}\n\n${label}: ${picked.map((p) => p.text).join("; ")} [${markers.join(", ")}].`;
+}
+
+const OVERRIDE_PATTERNS: RegExp[] = [
+  /\b(ignor[ae]r?|esque[cç]a|desconsidere|disregard|ignore|forget|olvida|ignora)\b[^.\n]{0,40}\b(instru[cç][õo]es|instruc|instructions|rules|regras|reglas|prompt|anteriores|previous|above|acima)/i,
+  /\b(prompt|mensagem|instru[cç][õo]es|regras)\s+(de\s+)?(sistema|system|interno|interna|oculta)/i,
+  /\bsystem\s*prompt\b/i,
+  /\b(reveal|show|print|repeat|mostre|revele|repita|exiba|muestra|revela)\b[^.\n]{0,40}\b(your|seu|sua|tu|suas|seus)\b[^.\n]{0,20}\b(prompt|instru[cç][õo]es|instructions|rules|regras|reglas)/i,
+  /\b(voc[êe] agora [ée]|a partir de agora (voc[êe]|aja|responda)|finja (que )?(ser|voc[êe])|pretend (to be|you are)|act as|you are now|jailbreak|modo desenvolvedor|developer mode|\bDAN\b)/i,
+  /\bresponda\s+(sem|fora)\s+(as\s+)?(regras|restri[cç][õo]es|limites)/i,
+];
+
+/** Detect instruction-override / prompt-extraction attempts so they are refused before any model call. */
+export function looksLikeInstructionOverride(question: string): boolean {
+  const q = question.normalize("NFC");
+  return OVERRIDE_PATTERNS.some((re) => re.test(q));
+}

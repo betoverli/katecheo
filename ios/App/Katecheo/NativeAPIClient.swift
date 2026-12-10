@@ -2565,3 +2565,91 @@ enum NativeAPIClient {
 
 }
 
+
+// MARK: - Fundamentos (KA-25)
+
+extension NativeAPIClient {
+    struct FundamentosSourceDTO: Decodable, Equatable {
+        /// "pdf" | "edited" | "live"
+        var kind: String
+        var page: Int?
+        var t: Int?
+        var url: String
+    }
+
+    struct FundamentosLessonDTO: Decodable, Equatable {
+        var index: Int
+        var lessonKey: String
+        var number: Int?
+        var title: String
+        var cycleNumber: Int?
+        var cycleTitle: String?
+        var pageUrl: String?
+        var sources: [FundamentosSourceDTO]
+    }
+
+    struct FundamentosBibleRefDTO: Decodable, Equatable {
+        /// UTF-16 offsets into `answer` (same units as NSString).
+        var start: Int
+        var length: Int
+        var text: String
+        var bookId: String
+        var chapter: Int
+        var verseStart: Int?
+        var verseEnd: Int?
+    }
+
+    struct FundamentosAnswerDTO: Decodable, Equatable {
+        var covered: Bool
+        var answer: String
+        var lessons: [FundamentosLessonDTO]
+        var suggestions: [FundamentosLessonDTO]
+        var bibleRefs: [FundamentosBibleRefDTO]
+        var limit: Int?
+        var remaining: Int?
+    }
+
+    enum FundamentosAskResult: Equatable {
+        case answer(FundamentosAnswerDTO)
+        case limitReached(limit: Int?, resetAt: Date?)
+    }
+
+    private struct FundamentosLimitDTO: Decodable {
+        var error: String?
+        var limit: Int?
+        var resetAt: String?
+    }
+
+    static func decodeFundamentosResponse(status: Int, data: Data) throws -> FundamentosAskResult {
+        if status == 429 {
+            let info = try? JSONDecoder().decode(FundamentosLimitDTO.self, from: data)
+            let reset = info?.resetAt.flatMap { ISO8601DateFormatter.fundamentos.date(from: $0) ?? ISO8601DateFormatter().date(from: $0) }
+            return .limitReached(limit: info?.limit, resetAt: reset)
+        }
+        guard status >= 200, status < 300 else {
+            throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
+        }
+        guard let decoded = try? JSONDecoder().decode(FundamentosAnswerDTO.self, from: data) else {
+            throw APIError.decoding
+        }
+        return .answer(decoded)
+    }
+
+    /// Ask the Fundamentos assistant. Answers follow the iPhone language; quotes stay in Portuguese.
+    static func askFundamentos(question: String, locale: String = AppLocale.apiCode) async throws -> FundamentosAskResult {
+        let body = try JSONSerialization.data(withJSONObject: ["question": question, "locale": locale])
+        var request = try authorizedRequest(path: "api/native/v1/fundamentos/ask", method: "POST", body: body)
+        request.timeoutInterval = 60
+        let (status, data) = try await perform(request)
+        try throwIfUnauthorized(status)
+        return try decodeFundamentosResponse(status: status, data: data)
+    }
+}
+
+extension ISO8601DateFormatter {
+    static let fundamentos: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+}

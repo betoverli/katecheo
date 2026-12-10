@@ -69,6 +69,8 @@ export type NativeV1Route =
   | { kind: "plans-invite" }
   | { kind: "plans-join" }
   | { kind: "plans-group"; groupId: string }
+  | { kind: "fundamentos-ask" }
+  | { kind: "fundamentos-status" }
   | { kind: "not-found"; path: string };
 
 /**
@@ -212,6 +214,9 @@ export function matchNativeV1Route(splat: string): NativeV1Route {
   if (a === "plans" && b === "groups" && c && parts.length === 3) {
     return { kind: "plans-group", groupId: c };
   }
+
+  if (a === "fundamentos" && b === "ask" && parts.length === 2) return { kind: "fundamentos-ask" };
+  if (a === "fundamentos" && b === "status" && parts.length === 2) return { kind: "fundamentos-status" };
 
   return { kind: "not-found", path: raw };
 }
@@ -357,6 +362,10 @@ export function methodAllowed(route: NativeV1Route, method: string): boolean {
     case "plans-invite":
     case "plans-join":
       return m === "POST";
+    case "fundamentos-ask":
+      return m === "POST";
+    case "fundamentos-status":
+      return m === "GET";
     case "not-found":
       return false;
   }

@@ -388,7 +388,7 @@ final class IPadScreenshotTests: XCTestCase {
         write(render(tabs.view, size: size), name: "iphone-grupos")
 
         // Perfil tab (iPhone keeps Tools / Profile as tab roots).
-        tabs.selectedIndex = 3
+        tabs.selectedIndex = NativeRootTabBarController.profileIndex
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         tabs.view.layoutIfNeeded()
         write(render(tabs.view, size: size), name: "iphone-profile")

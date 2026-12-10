@@ -897,6 +897,17 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
       return respond(result);
     }
 
+    if (route.kind === "fundamentos-ask" || route.kind === "fundamentos-status") {
+      const fundApi = await import("./v1-fundamentos.server");
+      if (route.kind === "fundamentos-status") {
+        return respond(await fundApi.fundamentosStatusForUser(user.id), 200, { "Cache-Control": "no-store" });
+      }
+      const payload = await readAndParse(request, fundApi.fundamentosAskSchema, respond);
+      if (payload instanceof Response) return payload;
+      const result = await fundApi.askFundamentosForUser(user.id, payload);
+      return respond(result.body, result.status, { "Cache-Control": "no-store" });
+    }
+
     const plansApi = await import("./v1-plans.server");
 
     if (route.kind === "plans-mark") {

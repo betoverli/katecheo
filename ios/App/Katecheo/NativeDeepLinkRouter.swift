@@ -100,8 +100,9 @@ enum NativeDeepLinkRouter {
     private enum Tab: Int {
         case notebook = 0
         case groups = 1
-        case tools = 2
-        case profile = 3
+        case fundamentos = 2 // NativeRootTabBarController.fundamentosIndex
+        case tools = 3 // NativeRootTabBarController.toolsIndex
+        case profile = 4 // NativeRootTabBarController.profileIndex
     }
 
     @MainActor
@@ -188,7 +189,7 @@ enum NativeDeepLinkRouter {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 guard let shell = rootShell() else { return }
                 if let nav = presentedUtilityNav(from: shell, id: "pad.sheet.tools")
-                    ?? shell.tabRoots?[Tab.tools.rawValue] as? UINavigationController
+                    ?? toolsTabNav(in: shell)
                 {
                     nav.pushViewController(ReadingPlanDetailViewController(planId: id), animated: animated)
                 }
@@ -203,7 +204,7 @@ enum NativeDeepLinkRouter {
                         let planId = try await NativeAPIClient.joinReadingPlanGroup(groupId: groupId)
                         guard let shell = rootShell() else { return }
                         if let nav = presentedUtilityNav(from: shell, id: "pad.sheet.tools")
-                            ?? shell.tabRoots?[Tab.tools.rawValue] as? UINavigationController
+                            ?? toolsTabNav(in: shell)
                         {
                             nav.pushViewController(ReadingPlanDetailViewController(planId: planId), animated: animated)
                         }
@@ -271,6 +272,15 @@ enum NativeDeepLinkRouter {
         }
         return nil
     }
+}
+
+/// Tools (Ferramentas) tab navigation controller, found by its root (tab positions differ
+/// between `NativeRootTabBarController` and `PadLegacySidebarShell`).
+@MainActor
+func toolsTabNav(in shell: KatecheoRootShell) -> UINavigationController? {
+    shell.tabRoots?
+        .compactMap { $0 as? UINavigationController }
+        .first { $0.viewControllers.first is VersesHomeViewController }
 }
 
 /// Shared shell API for `NativeRootTabBarController` and `PadLegacySidebarShell`.

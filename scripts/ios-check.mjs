@@ -1375,8 +1375,8 @@ try {
   if (!deep.includes('selectHomeFilter("reading")') && !deep.includes("selectHomeFilter(\"reading\")")) {
     errors.push("Deep links de Leitura têm de abrir Ferramentas → Leitura.");
   }
-  if (!deep.includes("Tab.tools") && !deep.includes("selectedIndex = Tab.tools") && !/selectedIndex = 2/.test(deep)) {
-    errors.push("Deep links: Ferramentas é o índice 2 (Caderno=0, Grupos=1).");
+  if (!/case tools = 3/.test(deep) && !deep.includes("toolsTabNav(in:")) {
+    errors.push("Deep links: Ferramentas usa NativeRootTabBarController.toolsIndex (Caderno=0, Grupos=1, Fundamentos=2, Ferramentas=3).");
   }
   const versesScreens = read("ios/App/Katecheo/VersesScreens.swift");
   if (
