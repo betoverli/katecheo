@@ -49,5 +49,6 @@
         }
       ]
     }
-  ]
+  ],
+  "crons": [{ "path": "/api/fundamentos/cron", "schedule": "17 9 * * *" }]
 }
