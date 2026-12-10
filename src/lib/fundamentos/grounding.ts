@@ -168,3 +168,100 @@ export function dropUncitedSentences(text: string): { text: string; dropped: num
   });
   return { text: paragraphs.filter((p) => p.trim()).join("\n\n").trim(), dropped };
 }
+
+/** Minimal shape of a Bible reference hit (answer or excerpt), offsets in UTF-16 units. */
+export type RefHit = {
+  start: number;
+  length: number;
+  bookId: string;
+  chapter: number;
+  verseStart: number | null;
+  verseEnd: number | null;
+};
+
+/**
+ * A reference in the answer is allowed only when the cited excerpts themselves contain it:
+ * same book + chapter, and (for verse refs) the verse range sits inside a range (or a
+ * chapter-only mention) found in the excerpts. Chapter-only answer refs need any mention of
+ * that chapter.
+ */
+export function refSupportedBy(ref: RefHit, sourceRefs: RefHit[]): boolean {
+  return sourceRefs.some((s) => {
+    if (s.bookId !== ref.bookId || s.chapter !== ref.chapter) return false;
+    if (ref.verseStart === null || s.verseStart === null) return true;
+    const rs = ref.verseStart;
+    const re = ref.verseEnd ?? ref.verseStart;
+    const ss = s.verseStart;
+    const se = s.verseEnd ?? s.verseStart;
+    return rs >= ss && re <= se;
+  });
+}
+
+/**
+ * Bible refs must ALWAYS come from the content. Any ref in the answer that the cited excerpts
+ * do not contain is stripped: a parenthetical made only of refs is removed; otherwise the whole
+ * sentence carrying the invented ref is dropped (it is not grounded in the material).
+ */
+export function stripUnsupportedRefs(
+  text: string,
+  answerRefs: RefHit[],
+  sourceRefs: RefHit[],
+): { text: string; removed: number } {
+  const bad = answerRefs.filter((r) => !refSupportedBy(r, sourceRefs));
+  if (!bad.length) return { text, removed: 0 };
+  // Mark spans: parenthetical-only groups are cut; other refs flag their sentence for removal.
+  const cuts: Array<[number, number]> = [];
+  const flagged: number[] = [];
+  for (const r of bad) {
+    const open = text.lastIndexOf("(", r.start);
+    const close = text.indexOf(")", r.start + r.length);
+    if (open !== -1 && close !== -1) {
+      const inner = text.slice(open + 1, close);
+      // Only refs and separators inside → safe to drop the whole parenthetical.
+      let rest = inner;
+      for (const a of answerRefs) {
+        if (a.start > open && a.start + a.length <= close) rest = rest.replace(text.slice(a.start, a.start + a.length), "");
+      }
+      if (!/[\p{L}\p{N}]/u.test(rest.replace(/\b(cf|ver|veja|see|vea|e|y|and)\b\.?/giu, ""))) {
+        // Keep supported refs from that parenthetical? Strict: drop it only if all refs are bad.
+        const insideAll = answerRefs.filter((a) => a.start > open && a.start + a.length <= close);
+        if (insideAll.every((a) => bad.includes(a))) {
+          cuts.push([text[open - 1] === " " ? open - 1 : open, close + 1]);
+          continue;
+        }
+      }
+    }
+    flagged.push(r.start);
+  }
+  let removed = bad.length;
+  // Drop sentences containing flagged refs.
+  let out = "";
+  let offset = 0;
+  const pieces = text.split(/(?<=[.!?…])(\s+)/);
+  for (const piece of pieces) {
+    const start = offset;
+    const end = offset + piece.length;
+    offset = end;
+    if (/^\s+$/.test(piece)) {
+      out += piece;
+      continue;
+    }
+    if (flagged.some((p) => p >= start && p < end)) continue;
+    // Apply parenthetical cuts within this sentence.
+    let s = piece;
+    for (const [a, b] of [...cuts].sort((x, y) => y[0] - x[0])) {
+      if (a >= start && b <= end) s = s.slice(0, a - start) + s.slice(b - start);
+    }
+    out += s;
+  }
+  out = out
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/ +([.,;:!?])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .join("\n")
+    .trim();
+  if (!out) removed = bad.length;
+  return { text: out, removed };
+}

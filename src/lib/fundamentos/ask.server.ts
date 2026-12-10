@@ -21,8 +21,7 @@ import {
   type LabeledChunk,
   type LessonGroup,
   type RetrievedChunk,
-  type SourceKind,
-} from "./grounding";
+  type SourceKind, refSupportedBy, stripUnsupportedRefs } from "./grounding";
 import { findAnswerBibleRefs, type AnswerBibleRef } from "./refs";
 import { hasVectorColumn, lessonsByKeys, sourcesByIds, toVectorLiteral, type LessonRow, type SourceRow } from "./store.server";
 
@@ -55,7 +54,7 @@ export type FundAskResponse = {
   suggestions: FundLessonCard[];
   bibleRefs: AnswerBibleRef[];
   usage: { inputTokens: number; outputTokens: number };
-  debug?: { topSimilarity: number | null; dropped: string[]; coverage: number; rawCoverage?: number; droppedSentences?: number; reason?: string };
+  debug?: { topSimilarity: number | null; dropped: string[]; coverage: number; rawCoverage?: number; droppedSentences?: number; removedRefs?: number; sourceRefCount?: number; reason?: string };
 };
 
 type ChunkRow = {
@@ -246,6 +245,12 @@ export async function askFundamentos(sql: Sql, rawQuestion: string, locale: Loca
   if (!grounded.text) return refuse("ungrounded_answer", usage, grounded.droppedLabels);
 
   const cited = labeled.filter((c) => grounded.citedLabels.includes(c.label));
+  // Bible refs must come from the content itself: only refs found in the cited excerpts survive.
+  const sourceRefs = cited.flatMap((c) => findAnswerBibleRefs(c.body, "pt"));
+  const refCheck = stripUnsupportedRefs(grounded.text, findAnswerBibleRefs(grounded.text, locale), sourceRefs);
+  grounded.text = refCheck.text;
+  if (!grounded.text) return refuse("ungrounded_answer", usage, grounded.droppedLabels);
+  const bibleRefs = findAnswerBibleRefs(grounded.text, locale).filter((r) => refSupportedBy(r, sourceRefs));
   const sources = await sourcesByIds(sql, [...new Set(cited.map((c) => c.sourceId))]);
   const cards = grounded.lessonKeys.map((key, i) => {
     const lesson = lessons.get(key);
@@ -268,8 +273,8 @@ export async function askFundamentos(sql: Sql, rawQuestion: string, locale: Loca
     locale,
     lessons: cards,
     suggestions: [],
-    bibleRefs: findAnswerBibleRefs(grounded.text, locale),
+    bibleRefs,
     usage,
-    ...(opts.debug ? { debug: { topSimilarity, dropped: grounded.droppedLabels, coverage, rawCoverage, droppedSentences: strict.dropped } } : {}),
+    ...(opts.debug ? { debug: { topSimilarity, dropped: grounded.droppedLabels, coverage, rawCoverage, droppedSentences: strict.dropped, removedRefs: refCheck.removed, sourceRefCount: sourceRefs.length } } : {}),
   };
 }

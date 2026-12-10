@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import { classifyVideo, lessonNumberFromTitle, mapVideoToLesson, normalizeApiLessons, youtubeIdFrom, type FundLesson } from "./catalog.ts";
 import { chunkPdfPages, chunkTranscript, cleanPdfPage, parseJson3, pdfUrlAt, youtubeUrlAt } from "./chunk.ts";
-import { citationCoverage, dropUncitedSentences, groundAnswer, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
+import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
@@ -118,6 +118,40 @@ describe("fundamentos strict grounding", () => {
     const r = dropUncitedSentences("A piedade difere do conceito popular de pena. Ela é devoção a Deus [1]. Veja Salmo 4:3 [1].\n\nFrase solta sem nenhuma fonte aqui no fim.");
     assert.equal(r.text, "Ela é devoção a Deus [1]. Veja Salmo 4:3 [1].");
     assert.equal(r.dropped, 2);
+  });
+});
+
+describe("fundamentos bible refs come only from the content", () => {
+  const ref = (text: string, raw: string, bookId: string, chapter: number, vs: number | null, ve: number | null = null) => ({
+    start: text.indexOf(raw), length: raw.length, bookId, chapter, verseStart: vs, verseEnd: ve,
+  });
+  // Excerpts mention 1 Timóteo 4:7-8 and Mateus 6 (chapter only).
+  const source = [ref("1 Timóteo 4:7-8", "1 Timóteo 4:7-8", "1TI", 4, 7, 8), ref("Mateus 6", "Mateus 6", "MAT", 6, null)];
+
+  it("accepts refs inside excerpt ranges and chapters", () => {
+    assert.equal(refSupportedBy(ref("x", "x", "1TI", 4, 8), source), true);
+    assert.equal(refSupportedBy(ref("x", "x", "MAT", 6, 6), source), true);
+    assert.equal(refSupportedBy(ref("x", "x", "1TI", 4, 12), source), false);
+    assert.equal(refSupportedBy(ref("x", "x", "JHN", 3, 16), source), false);
+  });
+
+  it("strips invented refs: parenthetical removed, inline sentence dropped", () => {
+    const text = "A piedade é exercício espiritual, como diz 1 Timóteo 4:8 [1]. Deus ama o mundo (João 3:16) [1]. Isso aparece em Romanos 8:28 também [1].";
+    const answer = [
+      ref(text, "1 Timóteo 4:8", "1TI", 4, 8),
+      ref(text, "João 3:16", "JHN", 3, 16),
+      ref(text, "Romanos 8:28", "ROM", 8, 28),
+    ];
+    const r = stripUnsupportedRefs(text, answer, source);
+    assert.equal(r.text, "A piedade é exercício espiritual, como diz 1 Timóteo 4:8 [1]. Deus ama o mundo [1].");
+    assert.equal(r.removed, 2);
+  });
+
+  it("leaves text untouched when every ref is in the content", () => {
+    const text = "Ore no secreto, como em Mateus 6 [1].";
+    const r = stripUnsupportedRefs(text, [ref(text, "Mateus 6", "MAT", 6, null)], source);
+    assert.equal(r.text, text);
+    assert.equal(r.removed, 0);
   });
 });
 
