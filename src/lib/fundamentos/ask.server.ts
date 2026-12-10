@@ -57,7 +57,7 @@ export type FundAskResponse = {
   usage: { inputTokens: number; outputTokens: number };
   /** Follow-up rewritten as a standalone question (used for retrieval); null on a first turn. */
   standaloneQuestion: string | null;
-  debug?: { topSimilarity: number | null; dropped: string[]; coverage: number; rawCoverage?: number; droppedSentences?: number; removedRefs?: number; sourceRefCount?: number; narrationFixes?: number; reason?: string; rewriteFallback?: boolean; queries?: string[]; suggestedLessons?: string[]; modelAnswer?: string };
+  debug?: { topSimilarity: number | null; dropped: string[]; coverage: number; rawCoverage?: number; droppedSentences?: number; removedRefs?: number; sourceRefCount?: number; narrationFixes?: number; reason?: string; rewriteFallback?: boolean; queries?: string[]; suggestedLessons?: string[]; modelAnswer?: string; historyRetry?: boolean };
 };
 
 type ChunkRow = {
@@ -316,18 +316,31 @@ export async function askFundamentos(
     covered: z.boolean().describe("false somente se a pergunta trata de assunto fora do conteúdo dos trechos"),
     answer: z.string().describe("resposta com marcas [S#] ao fim de cada frase; vazio somente se a pergunta estiver fora do conteúdo"),
   });
-  const result = await generateText({
-    model: fundConfig.chatModel,
-    system: systemPrompt(locale),
-    prompt: answerPrompt(excerptBlock(labeled, lessons), question, standaloneQuestion, history, queries),
-    output: Output.object({ schema }),
-    temperature: 0.1,
-    maxRetries: 2,
-  });
+  const excerpts = excerptBlock(labeled, lessons);
+  const generate = (h: FundTurn[]) =>
+    generateText({
+      model: fundConfig.chatModel,
+      system: systemPrompt(locale),
+      prompt: answerPrompt(excerpts, question, standaloneQuestion, h, queries),
+      output: Output.object({ schema }),
+      temperature: 0.1,
+      maxRetries: 2,
+    });
+  let result = await generate(history);
   const usage = { inputTokens: result.usage?.inputTokens ?? 0, outputTokens: result.usage?.outputTokens ?? 0 };
-  const out = result.output;
+  let out = result.output;
   // Strong retrieval: the model must answer from the chunks (it may say coverage is partial).
   const strongRetrieval = topSimilarity !== null && topSimilarity >= fundConfig.strongSimilarity;
+  // Follow-up with strong retrieval but an empty answer: the history can make the model over-cautious.
+  // Retry once with the standalone question only (same excerpts, same grounding checks).
+  let historyRetry = false;
+  if (!out?.answer.trim() && strongRetrieval && history.length && standaloneQuestion) {
+    historyRetry = true;
+    result = await generate([]);
+    usage.inputTokens += result.usage?.inputTokens ?? 0;
+    usage.outputTokens += result.usage?.outputTokens ?? 0;
+    out = result.output;
+  }
   // Admin debug only (never sent to the app): what the model wrote before the grounding checks.
   modelAnswer = out?.answer?.slice(0, 1200);
   if (!out?.answer.trim() || (!out.covered && !strongRetrieval)) return refuse("model_not_covered", usage);
@@ -383,6 +396,6 @@ export async function askFundamentos(
     bibleRefs,
     usage: addUsage(usage),
     standaloneQuestion,
-    ...(opts.debug ? { debug: { topSimilarity, dropped: grounded.droppedLabels, coverage, rawCoverage, droppedSentences: strict.dropped, removedRefs: refCheck.removed, sourceRefCount: sourceRefs.length, narrationFixes: narration.changed, rewriteFallback, queries } } : {}),
+    ...(opts.debug ? { debug: { topSimilarity, dropped: grounded.droppedLabels, coverage, rawCoverage, droppedSentences: strict.dropped, removedRefs: refCheck.removed, sourceRefCount: sourceRefs.length, narrationFixes: narration.changed, rewriteFallback, queries, historyRetry } } : {}),
   };
 }
