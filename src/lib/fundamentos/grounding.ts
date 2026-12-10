@@ -265,3 +265,35 @@ export function stripUnsupportedRefs(
   if (!out) removed = bad.length;
   return { text: out, removed };
 }
+
+const SOURCE_REFS_LABEL: Record<string, string> = {
+  pt: "Textos bíblicos citados nas lições",
+  en: "Bible texts cited in the lessons",
+  es: "Textos bíblicos citados en las lecciones",
+};
+
+/**
+ * When the answer itself names no Bible text but the cited excerpts do, append one closing line
+ * listing those refs (exactly as written in the material, max `max`), each group carrying its
+ * lesson marker. Refs therefore always come from the content.
+ */
+export function appendSourceRefs(
+  text: string,
+  refs: Array<{ text: string; marker: number }>,
+  locale: string,
+  max = 4,
+): string {
+  const seen = new Set<string>();
+  const picked: Array<{ text: string; marker: number }> = [];
+  for (const r of refs) {
+    const key = r.text.replace(/\s+/g, " ").trim();
+    if (!key || seen.has(key.toLowerCase())) continue;
+    seen.add(key.toLowerCase());
+    picked.push({ text: key, marker: r.marker });
+    if (picked.length >= max) break;
+  }
+  if (!picked.length) return text;
+  const markers = [...new Set(picked.map((p) => p.marker))].sort((a, b) => a - b);
+  const label = SOURCE_REFS_LABEL[locale] ?? SOURCE_REFS_LABEL.pt;
+  return `${text}\n\n${label}: ${picked.map((p) => p.text).join("; ")} [${markers.join(", ")}].`;
+}

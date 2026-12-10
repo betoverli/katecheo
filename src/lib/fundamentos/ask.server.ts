@@ -21,7 +21,7 @@ import {
   type LabeledChunk,
   type LessonGroup,
   type RetrievedChunk,
-  type SourceKind, refSupportedBy, stripUnsupportedRefs } from "./grounding";
+  type SourceKind, refSupportedBy, stripUnsupportedRefs, appendSourceRefs } from "./grounding";
 import { findAnswerBibleRefs, type AnswerBibleRef } from "./refs";
 import { hasVectorColumn, lessonsByKeys, sourcesByIds, toVectorLiteral, type LessonRow, type SourceRow } from "./store.server";
 
@@ -250,6 +250,13 @@ export async function askFundamentos(sql: Sql, rawQuestion: string, locale: Loca
   const refCheck = stripUnsupportedRefs(grounded.text, findAnswerBibleRefs(grounded.text, locale), sourceRefs);
   grounded.text = refCheck.text;
   if (!grounded.text) return refuse("ungrounded_answer", usage, grounded.droppedLabels);
+  if (!findAnswerBibleRefs(grounded.text, locale).some((r) => refSupportedBy(r, sourceRefs))) {
+    // Answer named no Scripture: surface the texts the cited lesson excerpts themselves cite.
+    const fromChunks = cited.flatMap((c) =>
+      findAnswerBibleRefs(c.body, "pt").map((r) => ({ text: r.text, marker: grounded.lessonKeys.indexOf(c.lessonKey) + 1 })),
+    ).filter((r) => r.marker > 0);
+    grounded.text = appendSourceRefs(grounded.text, fromChunks, locale);
+  }
   const bibleRefs = findAnswerBibleRefs(grounded.text, locale).filter((r) => refSupportedBy(r, sourceRefs));
   const sources = await sourcesByIds(sql, [...new Set(cited.map((c) => c.sourceId))]);
   const cards = grounded.lessonKeys.map((key, i) => {

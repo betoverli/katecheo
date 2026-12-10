@@ -24,7 +24,7 @@ const FULL_NAMES = [...new Set(BOOKS.flatMap((b) => [b.names.pt, b.names.en, b.n
   .join("|");
 
 const CHAPTER_ONLY_RE = new RegExp(
-  `(?<![\\p{L}\\p{N}])((?:[123]|I{1,3})\\s+)?(${FULL_NAMES})\\s+(\\d{1,3})(?![\\p{N}]|\\s*[:.,]\\s*\\d)`,
+  `(?<![\\p{L}\\p{N}])((?:[123]|I{1,3})\\s+)?(${FULL_NAMES})\\s+(\\d{1,3})(?![\\p{N}]|\\s*[:.]\\s*\\d|,\\d)`,
   "gu",
 );
 

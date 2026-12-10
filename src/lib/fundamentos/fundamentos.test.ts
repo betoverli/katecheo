@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import { classifyVideo, lessonNumberFromTitle, mapVideoToLesson, normalizeApiLessons, youtubeIdFrom, type FundLesson } from "./catalog.ts";
 import { chunkPdfPages, chunkTranscript, cleanPdfPage, parseJson3, pdfUrlAt, youtubeUrlAt } from "./chunk.ts";
-import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
+import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
@@ -145,6 +145,14 @@ describe("fundamentos bible refs come only from the content", () => {
     const r = stripUnsupportedRefs(text, answer, source);
     assert.equal(r.text, "A piedade é exercício espiritual, como diz 1 Timóteo 4:8 [1]. Deus ama o mundo [1].");
     assert.equal(r.removed, 2);
+  });
+
+  it("appends refs from the cited excerpts when the answer names none", () => {
+    const out = appendSourceRefs("Ore no secreto [1].", [
+      { text: "Mateus 6:6", marker: 1 }, { text: "Mateus  6:6", marker: 1 }, { text: "Tiago 1:5", marker: 2 },
+    ], "en");
+    assert.equal(out, "Ore no secreto [1].\n\nBible texts cited in the lessons: Mateus 6:6; Tiago 1:5 [1, 2].");
+    assert.equal(appendSourceRefs("x [1].", [], "pt"), "x [1].");
   });
 
   it("leaves text untouched when every ref is in the content", () => {
