@@ -897,10 +897,25 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
       return respond(result);
     }
 
-    if (route.kind === "fundamentos-ask" || route.kind === "fundamentos-status") {
+    if (
+      route.kind === "fundamentos-ask" ||
+      route.kind === "fundamentos-status" ||
+      route.kind === "fundamentos-conversations" ||
+      route.kind === "fundamentos-conversation"
+    ) {
       const fundApi = await import("./v1-fundamentos.server");
       if (route.kind === "fundamentos-status") {
         return respond(await fundApi.fundamentosStatusForUser(user.id), 200, { "Cache-Control": "no-store" });
+      }
+      if (route.kind === "fundamentos-conversations") {
+        return respond(await fundApi.listFundConversationsForUser(user.id), 200, { "Cache-Control": "no-store" });
+      }
+      if (route.kind === "fundamentos-conversation") {
+        const result =
+          method === "DELETE"
+            ? await fundApi.deleteFundConversationForUser(user.id, route.conversationId)
+            : await fundApi.getFundConversationForUser(user.id, route.conversationId);
+        return respond(result.body, result.status, { "Cache-Control": "no-store" });
       }
       const payload = await readAndParse(request, fundApi.fundamentosAskSchema, respond);
       if (payload instanceof Response) return payload;
