@@ -16,7 +16,13 @@ final class NoteTransitionLightTests: XCTestCase {
         AppAppearance.setTheme("system")
         // Popping a note flushes it through `persist()` asynchronously — let that land, then
         // wipe the cache so later suites (row 0 of Caderno) never see this suite's notes.
-        spin(0.5)
+        // The editor's save debounce is 0.45 s and `persist()` is async: keep wiping until the
+        // disk stays empty, so later suites (row 0 of Caderno) never see this suite's notes.
+        for _ in 0..<6 {
+            LocalNoteCache.saveNotes([])
+            spin(0.3)
+            if LocalNoteCache.loadNotes().isEmpty { break }
+        }
         LocalNoteCache.saveNotes([])
         try await super.tearDown()
     }

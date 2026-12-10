@@ -80,6 +80,13 @@ enum OnboardingStore {
         hasSeenSettingsGuide = true
     }
 
+    /// Unit-test seam: same effect as the `-katecheoSkipAutoSignIn` launch argument, so a
+    /// test of the tab/sheet chrome is not covered by the Caderno's automatic sign-in.
+    static func setSkipAutoSignInForTesting(_ skip: Bool) {
+        applyLaunchArgumentsIfNeeded()
+        skipAutoSignIn = skip
+    }
+
     /// Test / Settings helpers — reset without requiring a process relaunch.
     static func resetForTesting() {
         hasSeenOnboarding = false

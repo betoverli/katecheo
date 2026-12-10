@@ -60,6 +60,11 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         isGroupMode ? filteredCards.count : filtered.count
     }
 
+    /// Test hook — row of a note in the visible Caderno list (nil if not shown).
+    func testing_rowIndex(ofNoteId id: String) -> Int? {
+        isGroupMode ? nil : filtered.firstIndex(where: { $0.id == id })
+    }
+
     /// Seed group note cards without waiting on the network (screenshots / unit tests).
     func testing_replaceGroupCards(_ cards: [NativeAPIClient.GroupNoteCardDTO]) {
         groupCards = cards
@@ -1496,6 +1501,10 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
     private var didAutoPresentSignIn = false
 
     private func showSignIn(auto: Bool) {
+        // A list that is no longer on screen (e.g. a tab shell torn down by an earlier test)
+        // must not try to present: UIKit refuses it ("view is not in the window hierarchy") and
+        // the attempt can race with sheets presented by the live shell.
+        guard isViewLoaded, view.window != nil else { return }
         if auto {
             if didAutoPresentSignIn { return }
             didAutoPresentSignIn = true
