@@ -48,11 +48,12 @@ final class IPadNavigationTests: XCTestCase {
         try XCTSkipUnless(isPad, "iPad-only tab chrome")
         let tabs = NativeRootTabBarController()
         tabs.loadViewIfNeeded()
-        XCTAssertEqual(tabs.viewControllers?.count, 4)
+        XCTAssertEqual(tabs.viewControllers?.count, 5)
         XCTAssertTrue(tabs.viewControllers?[0] is NotebookSplitViewController)
         XCTAssertTrue(tabs.viewControllers?[1] is GroupsSplitViewController)
         XCTAssertTrue(tabs.viewControllers?[2] is UINavigationController)
         XCTAssertTrue(tabs.viewControllers?[3] is UINavigationController)
+        XCTAssertTrue(tabs.viewControllers?[4] is UINavigationController)
         // tabSidebar is applied outside XCTest (hangs drawHierarchy in unit-test windows).
         // Assert the four destinations + a11y id used under the test host.
         XCTAssertEqual(tabs.view.accessibilityIdentifier, "pad.shell.tabs")
@@ -261,7 +262,7 @@ final class IPadNavigationTests: XCTestCase {
 
         tabs.presentToolsSheet(animated: false)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertEqual(tabs.selectedIndex, 2)
+        XCTAssertEqual(tabs.selectedIndex, NativeRootTabBarController.toolsIndex)
         XCTAssertNil(
             (tabs.presentedViewController as? UINavigationController)?
                 .view.accessibilityIdentifier,
@@ -273,7 +274,7 @@ final class IPadNavigationTests: XCTestCase {
 
         tabs.presentProfileSheet(animated: false)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertEqual(tabs.selectedIndex, 3)
+        XCTAssertEqual(tabs.selectedIndex, NativeRootTabBarController.profileIndex)
         XCTAssertTrue(
             (tabs.selectedViewController as? UINavigationController)?.viewControllers.first is ProfileViewController
         )
@@ -397,11 +398,11 @@ final class IPadNavigationTests: XCTestCase {
         }
     }
 
-    func testPhone_stillHasFourTabs() throws {
+    func testPhone_hasFiveTabs() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPhone tab contract")
         let tabs = NativeRootTabBarController()
         tabs.loadViewIfNeeded()
-        XCTAssertEqual(tabs.viewControllers?.count, 4)
+        XCTAssertEqual(tabs.viewControllers?.count, 5)
     }
 
     private static func sampleGroup() -> NativeAPIClient.GroupDTO {

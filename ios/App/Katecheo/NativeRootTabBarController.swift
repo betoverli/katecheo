@@ -1,7 +1,7 @@
 import UIKit
 
 /// Root tabs.
-/// - iPhone: Caderno · Grupos · Ferramentas · Perfil (unchanged push tabs).
+/// - iPhone: Caderno · Grupos · Fundamentos · Ferramentas · Perfil (push tabs).
 /// - iPadOS 18+ regular width: Caderno · Grupos stay as destinations; Ferramentas /
 ///   Perfil open as formSheet panels (Caderno/Grupos stay visible behind). Compact
 ///   iPad (Split View) keeps normal tabs.
@@ -16,6 +16,11 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
     /// XCUITest opt-in: expand the production tabSidebar (tiled) so landscape honesty
     /// tests can tap a real hittable list row beside the editor.
     static let expandTabSidebarLaunchArgument = "-katecheoUITestExpandTabSidebar"
+
+    /// Tab positions (KA-25 inserted Fundamentos between Grupos and Ferramentas).
+    static let fundamentosIndex = 2
+    static let toolsIndex = 3
+    static let profileIndex = 4
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -41,6 +46,17 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         groups.tabBarItem.accessibilityLabel = String(localized: "Grupos")
         groups.tabBarItem.accessibilityIdentifier = "tab.grupos"
 
+        let fundamentos = UINavigationController(rootViewController: FundamentosViewController())
+        KCChrome.style(navigationController: fundamentos)
+        fundamentos.navigationBar.prefersLargeTitles = true
+        fundamentos.tabBarItem = UITabBarItem(
+            title: String(localized: "Fundamentos"),
+            image: UIImage(systemName: "text.book.closed"),
+            tag: 4
+        )
+        fundamentos.tabBarItem.accessibilityLabel = String(localized: "Fundamentos")
+        fundamentos.tabBarItem.accessibilityIdentifier = "tab.fundamentos"
+
         let tools = UINavigationController(rootViewController: VersesHomeViewController())
         KCChrome.style(navigationController: tools)
         tools.tabBarItem = UITabBarItem(
@@ -61,7 +77,7 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         profile.tabBarItem.accessibilityLabel = String(localized: "Perfil")
         profile.tabBarItem.accessibilityIdentifier = "tab.perfil"
 
-        viewControllers = [notebook, groups, tools, profile]
+        viewControllers = [notebook, groups, fundamentos, tools, profile]
         selectedIndex = 0
         if UITestSeed.preferGruposTab {
             selectedIndex = 1
@@ -224,11 +240,11 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         guard PadChrome.presentsUtilitySheets(for: traitCollection),
               let index = viewControllers?.firstIndex(of: viewController)
         else { return true }
-        if index == 2 {
+        if index == Self.toolsIndex {
             presentToolsSheet(animated: true)
             return false
         }
-        if index == 3 {
+        if index == Self.profileIndex {
             presentProfileSheet(animated: true)
             return false
         }
@@ -243,7 +259,7 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         configure: ((VersesHomeViewController) -> Void)? = nil
     ) {
         if !PadChrome.presentsUtilitySheets(for: traitCollection) {
-            selectedIndex = 2
+            selectedIndex = Self.toolsIndex
             if let nav = selectedViewController as? UINavigationController,
                let home = nav.viewControllers.first as? VersesHomeViewController
             {
@@ -284,7 +300,7 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         configure: ((ProfileViewController, UINavigationController) -> Void)? = nil
     ) {
         if !PadChrome.presentsUtilitySheets(for: traitCollection) {
-            selectedIndex = 3
+            selectedIndex = Self.profileIndex
             if let nav = selectedViewController as? UINavigationController,
                let home = nav.viewControllers.first as? ProfileViewController
             {
@@ -377,12 +393,13 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
     @objc private func refreshActivityDots() {
         applyDot(at: 0, on: KCActivityStore.notebookDot, label: String(localized: "Caderno com itens não lidos"))
         applyDot(at: 1, on: KCActivityStore.groupsDot, label: String(localized: "Grupos com atividade não lida"))
-        applyDot(at: 2, on: KCActivityStore.toolsDot, label: String(localized: "Ferramentas com leitura pendente"))
-        applyDot(at: 3, on: KCActivityStore.profileDot, label: String(localized: "Perfil com pedidos de amizade"))
+        applyDot(at: Self.toolsIndex, on: KCActivityStore.toolsDot, label: String(localized: "Ferramentas com leitura pendente"))
+        applyDot(at: Self.profileIndex, on: KCActivityStore.profileDot, label: String(localized: "Perfil com pedidos de amizade"))
     }
 
     private func applyDot(at index: Int, on: Bool, label: String) {
-        guard let item = viewControllers?[index].tabBarItem else { return }
+        guard let controllers = viewControllers, controllers.indices.contains(index) else { return }
+        let item = controllers[index].tabBarItem
         item.badgeValue = on ? "" : nil
         item.badgeColor = KCDesign.accent
         item.accessibilityValue = on ? label : nil
