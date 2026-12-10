@@ -281,7 +281,7 @@ export function appendSourceRefs(
   text: string,
   refs: Array<{ text: string; marker: number }>,
   locale: string,
-  max = 4,
+  max = 3,
 ): string {
   const seen = new Set<string>();
   const picked: Array<{ text: string; marker: number }> = [];
