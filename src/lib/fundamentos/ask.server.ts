@@ -57,7 +57,7 @@ export type FundAskResponse = {
   usage: { inputTokens: number; outputTokens: number };
   /** Follow-up rewritten as a standalone question (used for retrieval); null on a first turn. */
   standaloneQuestion: string | null;
-  debug?: { topSimilarity: number | null; dropped: string[]; coverage: number; rawCoverage?: number; droppedSentences?: number; removedRefs?: number; sourceRefCount?: number; narrationFixes?: number; reason?: string; rewriteFallback?: boolean; queries?: string[]; suggestedLessons?: string[] };
+  debug?: { topSimilarity: number | null; dropped: string[]; coverage: number; rawCoverage?: number; droppedSentences?: number; removedRefs?: number; sourceRefCount?: number; narrationFixes?: number; reason?: string; rewriteFallback?: boolean; queries?: string[]; suggestedLessons?: string[]; modelAnswer?: string };
 };
 
 type ChunkRow = {
@@ -145,7 +145,7 @@ function systemPrompt(locale: Locale): string {
     "Regras obrigatórias:",
     "1. Não use nenhum conhecimento externo, nem opiniões próprias, nem outras fontes, nem a Bíblia além do que os trechos citam.",
     "2. TODA frase da resposta, inclusive a primeira, deve terminar com a marca do trecho que a sustenta, como [S1] ou [S2, S4]. Frases sem marca serão apagadas. Use só marcas que existem.",
-    "3. Os trechos foram escolhidos por serem os mais próximos da pergunta. Responda com o que eles dizem. Se cobrirem só uma parte do tema, responda essa parte e diga com clareza, de forma direta, que esse ponto é tratado só em parte, sem citar «a lição». Só defina covered=false quando os trechos tratarem de um assunto claramente diferente do que foi perguntado (pergunta fora do conteúdo das lições). Quando covered=true, ou quando houver algum trecho relacionado, sempre preencha answer.",
+    "3. Os trechos foram escolhidos por serem os mais próximos da pergunta. Responda com o que eles dizem. Se cobrirem só uma parte do tema, responda essa parte e diga com clareza, de forma direta, que esse ponto é tratado só em parte, sem citar «a lição». Mesmo numa resposta parcial, cada frase precisa da sua marca [S#]: diga o que os trechos ensinam sobre o ponto mais próximo (por exemplo, a quem o batismo se destina ou o que ele exige) em vez de apenas dizer que não há informação. Só defina covered=false quando os trechos tratarem de um assunto claramente diferente do que foi perguntado (pergunta fora do conteúdo das lições). Quando covered=true, ou quando houver algum trecho relacionado, sempre preencha answer.",
     "4. Não atribua aos autores algo que eles não disseram. Prefira parafrasear fielmente; citações literais entre aspas devem ficar em português, exatamente como no trecho.",
     "5. Se os trechos que você usou citam textos bíblicos, mencione naturalmente na resposta até 3 dessas referências (as mais relevantes para a pergunta), escritas por extenso no formato Livro capítulo:versículo, com o nome do livro no idioma da resposta (ex.: 1 Timóteo 4:8 / 1 Timothy 4:8 / 1 Timoteo 4:8). Use somente referências que aparecem nos trechos; nunca acrescente outras.",
     `6. Escreva a resposta em ${LANG_NAME[locale]}, em tom humano, pastoral e claro, em 1 a 4 parágrafos curtos, sem títulos e sem markdown.`,
@@ -286,6 +286,7 @@ export async function askFundamentos(
   const chunks = await retrieve(sql, queries);
   const groups = groupByLesson(chunks);
   const topSimilarity = chunks.reduce<number | null>((m, c) => (c.similarity === null ? m : Math.max(m ?? 0, c.similarity)), null);
+  let modelAnswer: string | undefined;
   const refuse = async (reason: string, usage = { inputTokens: 0, outputTokens: 0 }, dropped: string[] = []): Promise<FundAskResponse> => {
     // Nearby lessons: only when retrieval found something at least loosely related.
     const near = topSimilarity === null || topSimilarity >= fundConfig.minSimilarity - 0.12 ? await suggestionCards(sql, groups) : [];
@@ -299,7 +300,7 @@ export async function askFundamentos(
       bibleRefs: [],
       usage: addUsage(usage),
       standaloneQuestion,
-      ...(opts.debug ? { debug: { topSimilarity, dropped, coverage: 0, reason, rewriteFallback, queries, suggestedLessons: near.map((l) => l.lessonKey) } } : {}),
+      ...(opts.debug ? { debug: { topSimilarity, dropped, coverage: 0, reason, rewriteFallback, queries, suggestedLessons: near.map((l) => l.lessonKey), modelAnswer } } : {}),
     };
   };
 
@@ -324,6 +325,8 @@ export async function askFundamentos(
   const out = result.output;
   // Strong retrieval: the model must answer from the chunks (it may say coverage is partial).
   const strongRetrieval = topSimilarity !== null && topSimilarity >= fundConfig.strongSimilarity;
+  // Admin debug only (never sent to the app): what the model wrote before the grounding checks.
+  modelAnswer = out?.answer?.slice(0, 1200);
   if (!out?.answer.trim() || (!out.covered && !strongRetrieval)) return refuse("model_not_covered", usage);
 
   const grounded = groundAnswer(out.answer, labeled);
