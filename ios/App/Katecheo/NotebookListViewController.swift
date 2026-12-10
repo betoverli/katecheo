@@ -1501,6 +1501,10 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
     private var didAutoPresentSignIn = false
 
     private func showSignIn(auto: Bool) {
+        // A list that is no longer on screen (e.g. a tab shell torn down by an earlier test)
+        // must not try to present: UIKit refuses it ("view is not in the window hierarchy") and
+        // the attempt can race with sheets presented by the live shell.
+        guard isViewLoaded, view.window != nil else { return }
         if auto {
             if didAutoPresentSignIn { return }
             didAutoPresentSignIn = true

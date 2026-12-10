@@ -73,7 +73,16 @@ final class FundamentosViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let bottom = inputBar.isHidden ? 0 : inputBar.bounds.height + KCDesign.Space.xs + KCDesign.Space.md
+        // Distance from the bottom of the scroll view up to the top of the question bar.
+        // Using frames (not just the bar height) also covers the gap between the bar and the
+        // keyboard guide and any bottom safe area the scroll view extends into, so the end of
+        // the content (credit links) always scrolls fully above the bar.
+        var bottom: CGFloat = 0
+        if !inputBar.isHidden, inputBar.bounds.height > 0 {
+            let barTop = inputBar.convert(CGPoint.zero, to: scrollView).y
+            let overlap = scrollView.bounds.maxY - barTop
+            bottom = max(overlap, inputBar.bounds.height) + KCDesign.Space.md
+        }
         if scrollView.contentInset.bottom != bottom {
             scrollView.contentInset.bottom = bottom
             scrollView.verticalScrollIndicatorInsets.bottom = bottom
@@ -781,7 +790,10 @@ final class FundamentosFlowView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         _ = arrange(width: bounds.width, apply: true)
-        if abs(bounds.width - laidOutWidth) > 0.5 {
+        // A chip that wrapped onto a new row after the first measurement grows past the height
+        // Auto Layout gave this view: ask again so the credit footer reserves the full height.
+        let needed = bounds.width > 0 ? arrange(width: bounds.width, apply: false) : 0
+        if abs(bounds.width - laidOutWidth) > 0.5 || needed > bounds.height + 0.5 {
             laidOutWidth = bounds.width
             invalidateIntrinsicContentSize()
         }
