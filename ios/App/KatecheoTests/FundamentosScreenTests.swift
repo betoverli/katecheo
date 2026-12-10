@@ -14,7 +14,7 @@ final class FundamentosScreenTests: XCTestCase {
 
     private static let ptJSON = """
     {"ok":true,"covered":true,"locale":"pt",
-     "answer":"Piedade, segundo a lição, não é aparência religiosa, mas uma vida inteira voltada para Deus, que nasce do temor do Senhor [1]. O texto lembra 1 Timóteo 4:8: a piedade para tudo é proveitosa [1]. A lição sobre oração mostra que ela se forma no secreto, na oração diária, como em Mateus 6 [2].",
+     "answer":"Piedade não é aparência religiosa, mas uma vida inteira voltada para Deus, que nasce do temor do Senhor [1]. O texto lembra 1 Timóteo 4:8: a piedade para tudo é proveitosa [1]. A oração nos forma no secreto, na oração diária, como em Mateus 6 [2].",
      "lessons":[
        {"index":1,"lessonKey":"L147","number":147,"title":"Piedade: O caminho da Perfeição","cycleNumber":15,"cycleTitle":"O caráter do que caminha com Cristo","pageUrl":"https://www.fundamentos.me/ensinos/piedade-o-caminho-da-perfeicao",
         "sources":[{"kind":"pdf","page":2,"t":null,"url":"https://example.com/147.pdf#page=2"},{"kind":"pdf","page":3,"t":null,"url":"https://example.com/147.pdf#page=3"}]},
@@ -43,7 +43,7 @@ final class FundamentosScreenTests: XCTestCase {
     }
 
     private static func enAnswer() -> NativeAPIClient.FundamentosAnswerDTO {
-        let text = "According to the lesson, godliness is not religious appearance but a whole life turned toward God, born from the fear of the Lord [1]. It quotes 1 Timothy 4:8: “a piedade para tudo é proveitosa” [1]. The lesson on prayer shows it is formed in secret, in daily prayer, as in Matthew 6 [2]."
+        let text = "Godliness is not religious appearance but a whole life turned toward God, born from the fear of the Lord [1]. It quotes 1 Timothy 4:8: “a piedade para tudo é proveitosa” [1]. Prayer forms us in secret, in daily prayer, as in Matthew 6 [2]."
         let ns = text as NSString
         let r1 = ns.range(of: "1 Timothy 4:8")
         let r2 = ns.range(of: "Matthew 6")
@@ -144,12 +144,12 @@ final class FundamentosScreenTests: XCTestCase {
         let pt = try decodePT()
         let cases: [(String, Bundle, FundamentosViewController.State)] = [
             ("fund-pt-idle", Self.bundle(for: "pt-BR"), .idle),
-            ("fund-pt-answer", Self.bundle(for: "pt-BR"), .answer(question: "O que é piedade segundo o Fundamentos?", pt)),
+            ("fund-pt-answer", Self.bundle(for: "pt-BR"), .answer(question: "O que é piedade?", pt)),
             ("fund-pt-refusal", Self.bundle(for: "pt-BR"), .answer(question: "Quanto devo dar de dízimo por mês?", Self.refusal())),
             ("fund-pt-limit", Self.bundle(for: "pt-BR"), .limitReached(question: "O que é santificação?", limit: 30)),
             ("fund-pt-signedout", Self.bundle(for: "pt-BR"), .signedOut),
             ("fund-en-idle", Self.bundle(for: "en"), .idle),
-            ("fund-en-answer", Self.bundle(for: "en"), .answer(question: "What does Fundamentos teach about godliness?", Self.enAnswer())),
+            ("fund-en-answer", Self.bundle(for: "en"), .answer(question: "What is godliness?", Self.enAnswer())),
         ]
         for (name, bundle, state) in cases {
             FundamentosL10n.bundle = bundle
