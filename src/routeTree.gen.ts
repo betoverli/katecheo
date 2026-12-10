@@ -61,6 +61,9 @@ import { Route as ReadingIdRouteImport } from './routes/reading.$id'
 import { Route as ReadingAllRouteImport } from './routes/reading.all'
 import { Route as UHandleRouteImport } from './routes/u.$handle'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiFundamentosAdminRouteImport } from './routes/api/fundamentos/admin'
+import { Route as ApiFundamentosCronRouteImport } from './routes/api/fundamentos/cron'
+import { Route as ApiFundamentosWebsubRouteImport } from './routes/api/fundamentos/websub'
 import { Route as ApiInternalCatalogPushRouteImport } from './routes/api/internal/catalog-push'
 import { Route as CollectionsCategoryCategoryIdRouteImport } from './routes/collections.category.$categoryId'
 import { Route as NotebookGIdRouteImport } from './routes/notebook.g.$id'
@@ -329,6 +332,21 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiFundamentosAdminRoute = ApiFundamentosAdminRouteImport.update({
+  id: '/api/fundamentos/admin',
+  path: '/api/fundamentos/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiFundamentosCronRoute = ApiFundamentosCronRouteImport.update({
+  id: '/api/fundamentos/cron',
+  path: '/api/fundamentos/cron',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiFundamentosWebsubRoute = ApiFundamentosWebsubRouteImport.update({
+  id: '/api/fundamentos/websub',
+  path: '/api/fundamentos/websub',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiInternalCatalogPushRoute = ApiInternalCatalogPushRouteImport.update({
   id: '/api/internal/catalog-push',
   path: '/api/internal/catalog-push',
@@ -415,6 +433,9 @@ export interface FileRoutesByFullPath {
   '/profile/': typeof ProfileIndexRoute
   '/reading/': typeof ReadingIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/fundamentos/admin': typeof ApiFundamentosAdminRoute
+  '/api/fundamentos/cron': typeof ApiFundamentosCronRoute
+  '/api/fundamentos/websub': typeof ApiFundamentosWebsubRoute
   '/api/internal/catalog-push': typeof ApiInternalCatalogPushRoute
   '/collections/category/$categoryId': typeof CollectionsCategoryCategoryIdRoute
   '/notebook/g/$id': typeof NotebookGIdRoute
@@ -470,6 +491,9 @@ export interface FileRoutesByTo {
   '/profile': typeof ProfileIndexRoute
   '/reading': typeof ReadingIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/fundamentos/admin': typeof ApiFundamentosAdminRoute
+  '/api/fundamentos/cron': typeof ApiFundamentosCronRoute
+  '/api/fundamentos/websub': typeof ApiFundamentosWebsubRoute
   '/api/internal/catalog-push': typeof ApiInternalCatalogPushRoute
   '/collections/category/$categoryId': typeof CollectionsCategoryCategoryIdRoute
   '/notebook/g/$id': typeof NotebookGIdRoute
@@ -531,6 +555,9 @@ export interface FileRoutesById {
   '/profile/': typeof ProfileIndexRoute
   '/reading/': typeof ReadingIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/fundamentos/admin': typeof ApiFundamentosAdminRoute
+  '/api/fundamentos/cron': typeof ApiFundamentosCronRoute
+  '/api/fundamentos/websub': typeof ApiFundamentosWebsubRoute
   '/api/internal/catalog-push': typeof ApiInternalCatalogPushRoute
   '/collections/category/$categoryId': typeof CollectionsCategoryCategoryIdRoute
   '/notebook/g/$id': typeof NotebookGIdRoute
@@ -593,6 +620,9 @@ export interface FileRouteTypes {
     | '/profile/'
     | '/reading/'
     | '/api/auth/$'
+    | '/api/fundamentos/admin'
+    | '/api/fundamentos/cron'
+    | '/api/fundamentos/websub'
     | '/api/internal/catalog-push'
     | '/collections/category/$categoryId'
     | '/notebook/g/$id'
@@ -648,6 +678,9 @@ export interface FileRouteTypes {
     | '/profile'
     | '/reading'
     | '/api/auth/$'
+    | '/api/fundamentos/admin'
+    | '/api/fundamentos/cron'
+    | '/api/fundamentos/websub'
     | '/api/internal/catalog-push'
     | '/collections/category/$categoryId'
     | '/notebook/g/$id'
@@ -708,6 +741,9 @@ export interface FileRouteTypes {
     | '/profile/'
     | '/reading/'
     | '/api/auth/$'
+    | '/api/fundamentos/admin'
+    | '/api/fundamentos/cron'
+    | '/api/fundamentos/websub'
     | '/api/internal/catalog-push'
     | '/collections/category/$categoryId'
     | '/notebook/g/$id'
@@ -749,6 +785,9 @@ export interface RootRouteChildren {
   NIdRoute: typeof NIdRoute
   UHandleRoute: typeof UHandleRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiFundamentosAdminRoute: typeof ApiFundamentosAdminRoute
+  ApiFundamentosCronRoute: typeof ApiFundamentosCronRoute
+  ApiFundamentosWebsubRoute: typeof ApiFundamentosWebsubRoute
   ApiInternalCatalogPushRoute: typeof ApiInternalCatalogPushRoute
   ApiNativeV1SplatRoute: typeof ApiNativeV1SplatRoute
   ApiNativeV1IndexRoute: typeof ApiNativeV1IndexRoute
@@ -1120,6 +1159,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/fundamentos/admin': {
+      id: '/api/fundamentos/admin'
+      path: '/api/fundamentos/admin'
+      fullPath: '/api/fundamentos/admin'
+      preLoaderRoute: typeof ApiFundamentosAdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/fundamentos/cron': {
+      id: '/api/fundamentos/cron'
+      path: '/api/fundamentos/cron'
+      fullPath: '/api/fundamentos/cron'
+      preLoaderRoute: typeof ApiFundamentosCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/fundamentos/websub': {
+      id: '/api/fundamentos/websub'
+      path: '/api/fundamentos/websub'
+      fullPath: '/api/fundamentos/websub'
+      preLoaderRoute: typeof ApiFundamentosWebsubRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/internal/catalog-push': {
       id: '/api/internal/catalog-push'
       path: '/api/internal/catalog-push'
@@ -1292,6 +1352,9 @@ const rootRouteChildren: RootRouteChildren = {
   NIdRoute: NIdRoute,
   UHandleRoute: UHandleRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiFundamentosAdminRoute: ApiFundamentosAdminRoute,
+  ApiFundamentosCronRoute: ApiFundamentosCronRoute,
+  ApiFundamentosWebsubRoute: ApiFundamentosWebsubRoute,
   ApiInternalCatalogPushRoute: ApiInternalCatalogPushRoute,
   ApiNativeV1SplatRoute: ApiNativeV1SplatRoute,
   ApiNativeV1IndexRoute: ApiNativeV1IndexRoute,
