@@ -95,6 +95,7 @@
 		A1B2C0102FED7965001685F1 /* LocalSessionCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C0112FED7965001685F1 /* LocalSessionCache.swift */; };
 		E4F1A0142FED796500168550 /* NativeRootTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A0152FED796500168550 /* NativeRootTabBarController.swift */; };
 		E4F1A0162FED796500168550 /* ComingSoonTabViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A0172FED796500168550 /* ComingSoonTabViewController.swift */; };
+		KA25FUND2FED7965001685AA /* FundamentosViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = KA25FUND1FED7965001685AA /* FundamentosViewController.swift */; };
 		E4F1A0182FED796500168550 /* NotebookListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A0192FED796500168550 /* NotebookListViewController.swift */; };
 		E4F1A01A2FED796500168550 /* NoteDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A01B2FED796500168550 /* NoteDetailViewController.swift */; };
 		E4F1A01C2FED796500168550 /* NoteSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A01D2FED796500168550 /* NoteSettingsViewController.swift */; };
@@ -106,6 +107,7 @@
 		E4F1B0182FED796500168560 /* NativeForgotPasswordViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1B0192FED796500168560 /* NativeForgotPasswordViewController.swift */; };
 		E4F1B01A2FED796500168560 /* NativeForgotPasswordForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1B01B2FED796500168560 /* NativeForgotPasswordForm.swift */; };
 		TBAUTH2FED7965001685TB /* AuthSignInScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBAUTH1FED7965001685TB /* AuthSignInScreenTests.swift */; };
+		KA25FUNT2FED7965001685TB /* FundamentosScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KA25FUNT1FED7965001685TB /* FundamentosScreenTests.swift */; };
 		TBONB22FED7965001685TB /* OnboardingFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBONB21FED7965001685TB /* OnboardingFlowTests.swift */; };
 		TBSET12FED7965001685TB /* SettingsGuideTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBSET11FED7965001685TB /* SettingsGuideTests.swift */; };
 		TBNOTE12FED7965001685TB /* NoteRowPreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBNOTE11FED7965001685TB /* NoteRowPreviewTests.swift */; };
@@ -200,6 +202,7 @@
 		A1B2C0112FED7965001685F1 /* LocalSessionCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSessionCache.swift; sourceTree = "<group>"; };
 		E4F1A0152FED796500168550 /* NativeRootTabBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeRootTabBarController.swift; sourceTree = "<group>"; };
 		E4F1A0172FED796500168550 /* ComingSoonTabViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComingSoonTabViewController.swift; sourceTree = "<group>"; };
+		KA25FUND1FED7965001685AA /* FundamentosViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosViewController.swift; sourceTree = "<group>"; };
 		E4F1A0192FED796500168550 /* NotebookListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookListViewController.swift; sourceTree = "<group>"; };
 		NBFILS11FED7965001685NF /* NotebookFilterMultiSelectSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookFilterMultiSelectSheet.swift; sourceTree = "<group>"; };
 		NBFILT11FED7965001685NF /* NotebookNoteFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookNoteFilter.swift; sourceTree = "<group>"; };
@@ -213,6 +216,7 @@
 		E4F1B0192FED796500168560 /* NativeForgotPasswordViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeForgotPasswordViewController.swift; sourceTree = "<group>"; };
 		E4F1B01B2FED796500168560 /* NativeForgotPasswordForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeForgotPasswordForm.swift; sourceTree = "<group>"; };
 		TBAUTH1FED7965001685TB /* AuthSignInScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSignInScreenTests.swift; sourceTree = "<group>"; };
+		KA25FUNT1FED7965001685TB /* FundamentosScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosScreenTests.swift; sourceTree = "<group>"; };
 		TBONB21FED7965001685TB /* OnboardingFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingFlowTests.swift; sourceTree = "<group>"; };
 		KCONB11FED7965001685V2 /* OnboardingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingStore.swift; sourceTree = "<group>"; };
 		KCUISEED1FED7965001685V2 /* UITestSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSeed.swift; sourceTree = "<group>"; };
@@ -378,6 +382,7 @@
 				F6A6E0152FED7965001685B0 /* LegacyWebStorageImporter.swift */,
 				E4F1A0152FED796500168550 /* NativeRootTabBarController.swift */,
 				E4F1A0172FED796500168550 /* ComingSoonTabViewController.swift */,
+				KA25FUND1FED7965001685AA /* FundamentosViewController.swift */,
 				E4F1A0192FED796500168550 /* NotebookListViewController.swift */,
 				KCSPLIT11FED7965001685SP /* NotebookSplitViewController.swift */,
 				KCPAD11FED7965001685PD /* PadChrome.swift */,
@@ -446,6 +451,7 @@
 				D3E0F0122FED796500168541 /* DeviceIdStoreTests.swift */,
 				T5CONF21FED7965001685T5 /* ConfirmationDialogTests.swift */,
 				TBAUTH1FED7965001685TB /* AuthSignInScreenTests.swift */,
+				KA25FUNT1FED7965001685TB /* FundamentosScreenTests.swift */,
 				TBONB21FED7965001685TB /* OnboardingFlowTests.swift */,
 				TBSET11FED7965001685TB /* SettingsGuideTests.swift */,
 				BDLINK21FED7965001685BD /* BibleDeepLinkTests.swift */,
@@ -702,6 +708,7 @@
 				F6A6E0142FED7965001685B0 /* LegacyWebStorageImporter.swift in Sources */,
 				E4F1A0142FED796500168550 /* NativeRootTabBarController.swift in Sources */,
 				E4F1A0162FED796500168550 /* ComingSoonTabViewController.swift in Sources */,
+				KA25FUND2FED7965001685AA /* FundamentosViewController.swift in Sources */,
 				E4F1A0182FED796500168550 /* NotebookListViewController.swift in Sources */,
 				KCSPLIT12FED7965001685SP /* NotebookSplitViewController.swift in Sources */,
 				KCPAD12FED7965001685PD /* PadChrome.swift in Sources */,
@@ -762,6 +769,7 @@
 				D3E0F0132FED796500168541 /* DeviceIdStoreTests.swift in Sources */,
 				T5CONF22FED7965001685T5 /* ConfirmationDialogTests.swift in Sources */,
 				TBAUTH2FED7965001685TB /* AuthSignInScreenTests.swift in Sources */,
+				KA25FUNT2FED7965001685TB /* FundamentosScreenTests.swift in Sources */,
 				TBONB22FED7965001685TB /* OnboardingFlowTests.swift in Sources */,
 				TBSET12FED7965001685TB /* SettingsGuideTests.swift in Sources */,
 				BDLINK22FED7965001685BD /* BibleDeepLinkTests.swift in Sources */,
