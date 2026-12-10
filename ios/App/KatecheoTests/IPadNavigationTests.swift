@@ -189,6 +189,11 @@ final class IPadNavigationTests: XCTestCase {
 
     func testPad_toolsAndProfile_presentAsFormSheets() throws {
         try XCTSkipUnless(isPad, "iPad-only Tools/Profile sheets")
+        // The Caderno auto-presents a full-screen sign-in when it is empty and signed out
+        // (the cache is wiped in setUp). That raced with the Tools sheet and made this test
+        // read the sign-in (style fullScreen) instead. Skip the auto sign-in for this case.
+        OnboardingStore.setSkipAutoSignInForTesting(true)
+        defer { OnboardingStore.setSkipAutoSignInForTesting(false) }
 
         let tabs = NativeRootTabBarController()
         _ = makePadWindow(root: tabs, size: CGSize(width: 1180, height: 820))
