@@ -60,6 +60,11 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         isGroupMode ? filteredCards.count : filtered.count
     }
 
+    /// Test hook — row of a note in the visible Caderno list (nil if not shown).
+    func testing_rowIndex(ofNoteId id: String) -> Int? {
+        isGroupMode ? nil : filtered.firstIndex(where: { $0.id == id })
+    }
+
     /// Seed group note cards without waiting on the network (screenshots / unit tests).
     func testing_replaceGroupCards(_ cards: [NativeAPIClient.GroupNoteCardDTO]) {
         groupCards = cards

@@ -81,7 +81,9 @@ final class NotebookSplitRoutingTests: XCTestCase {
 
         XCTAssertGreaterThan(list.testing_filteredRowCount, 0, "seeded note must appear in Caderno")
 
-        list.testing_selectRow(at: 0)
+        // Open the seeded note by id: another suite may have left its own notes on disk.
+        let row = try XCTUnwrap(list.testing_rowIndex(ofNoteId: titled.id), "seeded note must be listed")
+        list.testing_selectRow(at: row)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
         let top = try XCTUnwrap(nav.topViewController as? NoteDetailViewController)
