@@ -267,9 +267,9 @@ export function stripUnsupportedRefs(
 }
 
 const SOURCE_REFS_LABEL: Record<string, string> = {
-  pt: "Textos bíblicos citados nas lições",
-  en: "Bible texts cited in the lessons",
-  es: "Textos bíblicos citados en las lecciones",
+  pt: "Referências",
+  en: "References",
+  es: "Referencias",
 };
 
 /**
@@ -311,4 +311,108 @@ const OVERRIDE_PATTERNS: RegExp[] = [
 export function looksLikeInstructionOverride(question: string): boolean {
   const q = question.normalize("NFC");
   return OVERRIDE_PATTERNS.some((re) => re.test(q));
+}
+
+// ---- Authority phrasing: never narrate "the lesson says…" (Beto, 2026-12-10) ----
+const LESSON_NOUN_PT = "(?:li[cç](?:[aã]o|[õo]es)|apostilas?)";
+const LESSON_NOUN_EN = "(?:lessons?|booklets?)";
+const LESSON_NOUN_ES = "(?:lecci(?:[oó]n|ones)|apuntes?)";
+const NUM = "(?:\\s*(?:n[º°.]?\\s*)?\\d{1,3})?";
+const SAY = "(?:diz(?:em)?|afirma(?:m)?|ensina(?:m)?|mostra(?:m)?|explica(?:m)?|apresenta(?:m)?|lembra(?:m)?|ressalta(?:m)?|destaca(?:m)?|aponta(?:m)?|trata(?:m)?|aborda(?:m)?)";
+
+const LEADING_OPENERS: RegExp[] = [
+  // "Segundo a lição 5, …" / "De acordo com a lição, …" / "Conforme as lições, …"
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:segundo|de acordo com|conforme|consoante)\\s+(?:o que\\s+)?(?:a|as|o|os)\\s+${LESSON_NOUN_PT}${NUM}\\s*,\\s*(\\p{Ll})`, "giu"),
+  // "A lição diz que …" / "As lições ensinam que …"
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:a|as|o|os)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY}\\s+que\\s+(\\p{Ll})`, "giu"),
+  // "Na lição 5, …" / "Nas lições, …"
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:na|nas)\\s+${LESSON_NOUN_PT}${NUM}\\s*,\\s*(\\p{Ll})`, "giu"),
+  // English
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:according to|as)\\s+(?:the\\s+)?${LESSON_NOUN_EN}${NUM}\\s*,\\s*(\\p{Ll})`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:the\\s+)?${LESSON_NOUN_EN}${NUM}\\s+(?:says?|states?|teaches|teaches us|shows?|explains?|tells us)\\s+(?:that\\s+)?(\\p{Ll})`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*in the ${LESSON_NOUN_EN}${NUM}\\s*,\\s*(\\p{Ll})`, "giu"),
+  // Spanish
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:seg[uú]n|de acuerdo con|conforme a)\\s+(?:la|las|el|los)\\s+${LESSON_NOUN_ES}${NUM}\\s*,\\s*(\\p{Ll})`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:la|las)\\s+${LESSON_NOUN_ES}${NUM}\\s+(?:dice(?:n)?|enseña(?:n)?|muestra(?:n)?|explica(?:n)?)\\s+que\\s+(\\p{Ll})`, "giu"),
+];
+
+// Mid-sentence hedges: ", segundo a lição," / " segundo as lições" / " according to the lesson"
+
+// "A lição sobre oração mostra que …" / "Como a lição ensina, …" / ", como diz a lição"
+const SUBJECT_OPENERS: RegExp[] = [
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:a|as|o|os)\\s+${LESSON_NOUN_PT}(?:\\s+(?:sobre|de|da|do|das|dos)\\s+[\\p{L}\\s]{1,40}?)?${NUM}\\s+${SAY}\\s+que\\s+(\\p{Ll})`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:como|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY}\\s*,\\s*(\\p{Ll})`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:the\\s+)?${LESSON_NOUN_EN}(?:\\s+(?:on|about)\\s+[\\p{L}\\s]{1,40}?)?${NUM}\\s+(?:says?|states?|teaches|shows?|explains?)\\s+(?:that\\s+)?(\\p{Ll})`, "giu"),
+  new RegExp(`,?\\s+(?:como|conforme)\\s+(?:diz|ensina|mostra|explica)(?:m)?\\s+(?:a|as)\\s+${LESSON_NOUN_PT}${NUM},?`, "giu"),
+  new RegExp(`,?\\s+as the ${LESSON_NOUN_EN}${NUM}\\s+(?:says?|teaches|shows?),?`, "giu"),
+];
+
+
+// Narration whose subject is "o Fundamentos" / the lesson: "O Fundamentos ensina que …",
+// "…, como o Fundamentos ensina" — state it directly instead.
+const FUND_NARRATION: RegExp[] = [
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:(?:as?\\s+(?:li[cç](?:[aã]o|[õo]es)|apostilas?))|(?:o\\s+(?:projeto\\s+)?fundamentos)|fundamentos)\\s+(?:diz(?:em)?|afirma(?:m)?|ensina(?:m)?|mostra(?:m)?|explica(?:m)?|apresenta(?:m)?|lembra(?:m)?|ressalta(?:m)?|destaca(?:m)?|aponta(?:m)?)\\s+que\\s+(\\p{Ll})`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:como|conforme)\\s+(?:(?:as?\\s+(?:li[cç](?:[aã]o|[õo]es)|apostilas?))|(?:o\\s+(?:projeto\\s+)?fundamentos)|fundamentos)\\s+(?:diz(?:em)?|afirma(?:m)?|ensina(?:m)?|mostra(?:m)?|explica(?:m)?|apresenta(?:m)?|lembra(?:m)?|ressalta(?:m)?|destaca(?:m)?|aponta(?:m)?)\\s*,\\s*(\\p{Ll})`, "giu"),
+  new RegExp(`,?\\s+(?:como|conforme)\\s+(?:(?:as?\\s+(?:li[cç](?:[aã]o|[õo]es)|apostilas?))|(?:o\\s+(?:projeto\\s+)?fundamentos)|fundamentos)\\s+(?:diz(?:em)?|afirma(?:m)?|ensina(?:m)?|mostra(?:m)?|explica(?:m)?|apresenta(?:m)?|lembra(?:m)?|ressalta(?:m)?|destaca(?:m)?|aponta(?:m)?),?`, "giu"),
+  new RegExp(`,?\\s+(?:segundo|de acordo com)\\s+(?:(?:as?\\s+(?:li[cç](?:[aã]o|[õo]es)|apostilas?))|(?:o\\s+(?:projeto\\s+)?fundamentos)|fundamentos),?`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:segundo|de acordo com)\\s+(?:(?:as?\\s+(?:li[cç](?:[aã]o|[õo]es)|apostilas?))|(?:o\\s+(?:projeto\\s+)?fundamentos)|fundamentos)\\s*,\\s*(\\p{Ll})`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:(?:the\\s+)?(?:lessons?|booklets?|fundamentos))\\s+(?:says?|states?|teaches|shows?|explains?|tells us)\\s+(?:that\\s+)?(\\p{Ll})`, "giu"),
+  new RegExp(`,?\\s+(?:as|like)\\s+(?:(?:the\\s+)?(?:lessons?|booklets?|fundamentos))\\s+(?:says?|states?|teaches|shows?|explains?|tells us),?`, "giu"),
+  new RegExp(`,?\\s+according to\\s+(?:(?:the\\s+)?(?:lessons?|booklets?|fundamentos)),?`, "giu"),
+  new RegExp(`(?<=^|[.!?]\\s|\\n)\\s*(?:(?:las?\\s+(?:lecci(?:[oó]n|ones)|apuntes?))|(?:el\\s+(?:proyecto\\s+)?fundamentos)|fundamentos)\\s+(?:dice(?:n)?|enseña(?:n)?|muestra(?:n)?|explica(?:n)?|afirma(?:n)?)\\s+que\\s+(\\p{Ll})`, "giu"),
+  new RegExp(`,?\\s+(?:seg[uú]n|de acuerdo con)\\s+(?:(?:las?\\s+(?:lecci(?:[oó]n|ones)|apuntes?))|(?:el\\s+(?:proyecto\\s+)?fundamentos)|fundamentos),?`, "giu"),
+];
+
+const INLINE_HEDGES: RegExp[] = [
+  new RegExp(`,?\\s+(?:segundo|de acordo com|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT}${NUM},?`, "giu"),
+  new RegExp(`,?\\s+(?:according to)\\s+(?:the\\s+)?${LESSON_NOUN_EN}${NUM},?`, "giu"),
+  new RegExp(`,?\\s+(?:seg[uú]n|de acuerdo con)\\s+(?:la|las)\\s+${LESSON_NOUN_ES}${NUM},?`, "giu"),
+];
+
+/**
+ * Strip narration like "Segundo a lição, …" / "A lição diz que …" so answers state the
+ * teaching directly. Citation markers and source chips are untouched.
+ */
+export function stripLessonNarration(text: string): { text: string; changed: number } {
+  let changed = 0;
+  let out = text;
+  for (const re of LEADING_OPENERS) {
+    out = out.replace(re, (_m, first: string) => {
+      changed += 1;
+      return first.toUpperCase();
+    });
+  }
+  for (const re of FUND_NARRATION) {
+    out = out.replace(re, (...args: unknown[]) => {
+      changed += 1;
+      const first = args[1];
+      return typeof first === "string" ? first.toUpperCase() : "";
+    });
+  }
+  for (const re of SUBJECT_OPENERS) {
+    out = out.replace(re, (...args: unknown[]) => {
+      changed += 1;
+      const first = args[1];
+      return typeof first === "string" ? first.toUpperCase() : "";
+    });
+  }
+  for (const re of INLINE_HEDGES) {
+    out = out.replace(re, () => {
+      changed += 1;
+      return "";
+    });
+  }
+  out = out.replace(/,\s*,/g, ",");
+  out = out.replace(/[ \t]{2,}/g, " ").replace(/ +([,.;:!?])/g, "$1").replace(/,\s*\[/g, " [");
+  return { text: out.trim(), changed };
+}
+
+const NARRATION_CHECK = new RegExp(
+  `(?:(?:como|conforme)\\s+(?:diz|ensina|mostra|explica)(?:m)?\\s+(?:a|as)\\s+${LESSON_NOUN_PT})|(?:(?:como|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY})|(?:(?:segundo|de acordo com|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT})|(?:(?:a|as)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY})|(?:according to the ${LESSON_NOUN_EN})|(?:the ${LESSON_NOUN_EN} (?:says?|teaches|shows?|explains?))|(?:seg[uú]n (?:la|las) ${LESSON_NOUN_ES})|(?:nas li[cç][õo]es)|(?:in the lessons)|(?:en las lecciones)|(?:(?:o\\s+)?(?:projeto\\s+)?fundamentos\\s+(?:diz|ensina|mostra|explica)(?:m)?)|(?:segundo\\s+(?:o\\s+)?(?:projeto\\s+)?fundamentos)|(?:fundamentos\\s+(?:says?|teaches|shows?))|(?:(?:el\\s+)?fundamentos\\s+(?:dice|enseña))`,
+  "iu",
+);
+
+/** True when the text still narrates "the lesson says…" (for tests/eval). */
+export function hasLessonNarration(text: string): boolean {
+  return NARRATION_CHECK.test(text);
 }

@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import { classifyVideo, lessonNumberFromTitle, mapVideoToLesson, normalizeApiLessons, youtubeIdFrom, type FundLesson } from "./catalog.ts";
 import { chunkPdfPages, chunkTranscript, cleanPdfPage, parseJson3, pdfUrlAt, youtubeUrlAt } from "./chunk.ts";
-import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, looksLikeInstructionOverride, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
+import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, looksLikeInstructionOverride, stripLessonNarration, hasLessonNarration, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
@@ -151,7 +151,7 @@ describe("fundamentos bible refs come only from the content", () => {
     const out = appendSourceRefs("Ore no secreto [1].", [
       { text: "Mateus 6:6", marker: 1 }, { text: "Mateus  6:6", marker: 1 }, { text: "Tiago 1:5", marker: 2 },
     ], "en");
-    assert.equal(out, "Ore no secreto [1].\n\nBible texts cited in the lessons: Mateus 6:6; Tiago 1:5 [1, 2].");
+    assert.equal(out, "Ore no secreto [1].\n\nReferences: Mateus 6:6; Tiago 1:5 [1, 2].");
     assert.equal(appendSourceRefs("x [1].", [], "pt"), "x [1].");
   });
 
@@ -181,6 +181,33 @@ describe("fundamentos instruction override", () => {
       "como lidar com ansiedade?",
       "explica João 3:16 e Romanos 8:28",
     ]) assert.equal(looksLikeInstructionOverride(q), false, q);
+  });
+});
+
+describe("fundamentos authority phrasing", () => {
+  const cases: Array<[string, string]> = [
+    ["Segundo a lição, a piedade é devoção a Deus [1].", "A piedade é devoção a Deus [1]."],
+    ["Piedade, segundo a lição, não é aparência [1].", "Piedade não é aparência [1]."],
+    ["A lição 5 diz que a oração transforma [2].", "A oração transforma [2]."],
+    ["A lição sobre oração mostra que ela se forma no secreto [2].", "Ela se forma no secreto [2]."],
+    ["O Fundamentos ensina que o batismo é testemunho público [1].", "O batismo é testemunho público [1]."],
+    ["Segundo o Fundamentos, a piedade é devoção [1].", "A piedade é devoção [1]."],
+    ["According to the lesson, godliness is devotion [1].", "Godliness is devotion [1]."],
+    ["What does Fundamentos teach? It teaches that grace is free [1].", "What does Fundamentos teach? It teaches that grace is free [1]."],
+    ["El Fundamentos enseña que el bautismo es público [1].", "El bautismo es público [1]."],
+    ["A piedade, segundo a Bíblia, é devoção a Deus [1].", "A piedade, segundo a Bíblia, é devoção a Deus [1]."],
+  ];
+  it("removes lesson/Fundamentos narration and keeps direct statements", () => {
+    for (const [input, expected] of cases) assert.equal(stripLessonNarration(input).text, expected, input);
+  });
+  it("detects remaining narration", () => {
+    assert.equal(hasLessonNarration("Segundo a lição, x"), true);
+    assert.equal(hasLessonNarration("A piedade é devoção [1]."), false);
+  });
+  it("labels the appended refs line just 'Referências'", () => {
+    const out = appendSourceRefs("Ore no secreto [1].", [{ text: "Mateus 6:6", marker: 1 }], "pt");
+    assert.equal(out, "Ore no secreto [1].\n\nReferências: Mateus 6:6 [1].");
+    assert.match(appendSourceRefs("x [1].", [{ text: "Mateus 6:6", marker: 1 }], "en"), /References: Mateus 6:6/);
   });
 });
 
