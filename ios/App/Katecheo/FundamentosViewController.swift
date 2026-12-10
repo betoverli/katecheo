@@ -10,6 +10,10 @@ enum FundamentosL10n {
 
     /// Locale matching `bundle` (dates in the history list follow the app language).
     static var locale: Locale {
+        // Tests swap in a `pt.lproj`/`en.lproj` bundle: its folder name is the language.
+        if bundle.bundleURL.pathExtension == "lproj" {
+            return Locale(identifier: bundle.bundleURL.deletingPathExtension().lastPathComponent)
+        }
         if let lang = bundle.preferredLocalizations.first { return Locale(identifier: lang) }
         return .current
     }
