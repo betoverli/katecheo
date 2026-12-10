@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { fetchLessonCatalog, isIngestedKind, mapVideoToLesson, type FundLesson } from "./catalog";
 import { chunkPdfPages, chunkTranscript, type CaptionSegment, type TextChunk } from "./chunk";
+import { fundConfig } from "./config";
 import { embedTexts } from "./embed.server";
 import { fetchPdfPages } from "./pdf.server";
 import { markSource, replaceChunks, upsertLessons, upsertSource } from "./store.server";
@@ -144,7 +145,7 @@ export async function processPending(sql: Sql, opts: { limit?: number; budgetMs?
   const rows = await sql<{ id: string; lesson_key: string; kind: "pdf" | "edited" | "live"; video_id: string | null; title: string | null; duration_s: number | null; number: number | null; ltitle: string; pdf_url: string | null }>`
     select s.id, s.lesson_key, s.kind, s.video_id, s.title, s.duration_s, l.number, l.title as ltitle, l.pdf_url
     from fund_sources s join fund_lessons l on l.lesson_key = s.lesson_key
-    where s.status = 'pending' order by s.created_at limit ${opts.limit ?? 5}`;
+    where s.status = 'pending' and s.kind = any(${fundConfig.sourceKinds}) order by s.created_at limit ${opts.limit ?? 5}`;
   const out: IngestResult[] = [];
   for (const r of rows) {
     if (opts.budgetMs && Date.now() - started > opts.budgetMs) break;

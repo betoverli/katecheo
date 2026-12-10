@@ -26,4 +26,16 @@ export const fundConfig = {
     return num("FUNDAMENTOS_MIN_SIMILARITY", 0.62);
   },
   maxQuestionChars: 600,
+  /**
+   * Source kinds used for answers and ingestion. v1 = PDFs only (video transcripts postponed);
+   * set FUNDAMENTOS_SOURCE_KINDS="pdf,edited,live" to enable videos later.
+   */
+  get sourceKinds(): Array<"pdf" | "edited" | "live"> {
+    const raw = str("FUNDAMENTOS_SOURCE_KINDS", "pdf");
+    const kinds = raw.split(",").map((k) => k.trim()).filter((k): k is "pdf" | "edited" | "live" => k === "pdf" || k === "edited" || k === "live");
+    return kinds.length ? kinds : ["pdf"];
+  },
+  get videosEnabled(): boolean {
+    return this.sourceKinds.some((k) => k !== "pdf");
+  },
 };

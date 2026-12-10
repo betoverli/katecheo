@@ -3,6 +3,7 @@ import type { Sql } from "@/lib/db";
 import { fetchLessonCatalog, type FundLesson } from "./catalog";
 import { ingestChannelVideo, ingestPdf, processPending, syncCatalog } from "./ingest.server";
 import { FUND_CHANNEL_ID } from "./catalog";
+import { fundConfig } from "./config";
 import { leaseNeedsRenewal, parseYoutubeFeed, requestSubscription } from "./websub.server";
 
 export async function handleFeedNotification(sql: Sql, xml: string, budgetMs = 45_000) {
@@ -24,6 +25,12 @@ export async function handleFeedNotification(sql: Sql, xml: string, budgetMs = 4
   }
   const results = [];
   for (const e of entries) {
+    if (!fundConfig.videosEnabled) {
+      // v1 answers from PDFs only: log the push, keep the new lesson PDF sync above.
+      await sql`insert into fund_events (video_id, title, status, detail) values (${e.videoId}, ${e.title}, 'skipped', 'videos disabled (FUNDAMENTOS_SOURCE_KINDS)')`;
+      results.push({ videoId: e.videoId, status: "skipped_videos_disabled" });
+      continue;
+    }
     const already = await sql<{ n: number }>`
       select count(*)::int as n from fund_sources where id = ${`yt:${e.videoId}`} and status = 'ready'`;
     if (Number(already[0]?.n ?? 0) > 0) {
@@ -66,7 +73,7 @@ export async function runDailyMaintenance(sql: Sql, opts: { callbackUrl: string 
     where status = 'pending' and received_at > now() - interval '14 days' and video_id is not null
     order by video_id, received_at desc limit 5`;
   const retried = [];
-  for (const u of unmapped) {
+  for (const u of fundConfig.videosEnabled ? unmapped : []) {
     if (Date.now() - started > budget * 0.75) break;
     const { mapping, result } = await ingestChannelVideo(sql, { id: u.video_id, title: u.title }, synced.lessons);
     if (mapping.lessonKey) await sql`update fund_events set status = ${result?.status ?? "skipped"} where video_id = ${u.video_id} and status = 'pending'`;
