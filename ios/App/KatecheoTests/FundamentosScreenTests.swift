@@ -14,12 +14,12 @@ final class FundamentosScreenTests: XCTestCase {
 
     private static let ptJSON = """
     {"ok":true,"covered":true,"locale":"pt",
-     "answer":"Piedade, segundo a lição, não é aparência religiosa, mas uma vida inteira voltada para Deus, que nasce do temor do Senhor [1]. O texto lembra 1 Timóteo 4:8: a piedade para tudo é proveitosa [1]. Na live, o professor explica que ela se forma no secreto, na oração diária, como em Mateus 6 [2].",
+     "answer":"Piedade, segundo a lição, não é aparência religiosa, mas uma vida inteira voltada para Deus, que nasce do temor do Senhor [1]. O texto lembra 1 Timóteo 4:8: a piedade para tudo é proveitosa [1]. A lição sobre oração mostra que ela se forma no secreto, na oração diária, como em Mateus 6 [2].",
      "lessons":[
        {"index":1,"lessonKey":"L147","number":147,"title":"Piedade: O caminho da Perfeição","cycleNumber":15,"cycleTitle":"O caráter do que caminha com Cristo","pageUrl":"https://www.fundamentos.me/ensinos/piedade-o-caminho-da-perfeicao",
-        "sources":[{"kind":"pdf","page":3,"t":null,"url":"https://example.com/147.pdf#page=3"},{"kind":"edited","page":null,"t":754,"url":"https://www.youtube.com/watch?v=9BD3HiZwIE0&t=754s"},{"kind":"live","page":null,"t":3725,"url":"https://www.youtube.com/watch?v=abcdefghijk&t=3725s"}]},
+        "sources":[{"kind":"pdf","page":2,"t":null,"url":"https://example.com/147.pdf#page=2"},{"kind":"pdf","page":3,"t":null,"url":"https://example.com/147.pdf#page=3"}]},
        {"index":2,"lessonKey":"L52","number":52,"title":"Oração","cycleNumber":3,"cycleTitle":"Caminhando como sacerdote","pageUrl":null,
-        "sources":[{"kind":"live","page":null,"t":5310,"url":"https://www.youtube.com/watch?v=bcdefghijkl&t=5310s"}]}
+        "sources":[{"kind":"pdf","page":4,"t":null,"url":"https://example.com/52.pdf#page=4"}]}
      ],
      "suggestions":[],
      "bibleRefs":[{"start":143,"length":15,"text":"1 Timóteo 4:8","bookId":"1TI","chapter":4,"verseStart":8,"verseEnd":null}],
@@ -43,7 +43,7 @@ final class FundamentosScreenTests: XCTestCase {
     }
 
     private static func enAnswer() -> NativeAPIClient.FundamentosAnswerDTO {
-        let text = "According to the lesson, godliness is not religious appearance but a whole life turned toward God, born from the fear of the Lord [1]. It quotes 1 Timothy 4:8: “a piedade para tudo é proveitosa” [1]. In the live session the teacher explains it is formed in secret, in daily prayer, as in Matthew 6 [2]."
+        let text = "According to the lesson, godliness is not religious appearance but a whole life turned toward God, born from the fear of the Lord [1]. It quotes 1 Timothy 4:8: “a piedade para tudo é proveitosa” [1]. The lesson on prayer shows it is formed in secret, in daily prayer, as in Matthew 6 [2]."
         let ns = text as NSString
         let r1 = ns.range(of: "1 Timothy 4:8")
         let r2 = ns.range(of: "Matthew 6")
@@ -52,11 +52,11 @@ final class FundamentosScreenTests: XCTestCase {
             answer: text,
             lessons: [
                 .init(index: 1, lessonKey: "L147", number: 147, title: "Piedade: O caminho da Perfeição", cycleNumber: 15, cycleTitle: "O caráter do que caminha com Cristo", pageUrl: "https://www.fundamentos.me/ensinos/piedade-o-caminho-da-perfeicao", sources: [
+                    .init(kind: "pdf", page: 2, t: nil, url: "https://example.com/147.pdf#page=2"),
                     .init(kind: "pdf", page: 3, t: nil, url: "https://example.com/147.pdf#page=3"),
-                    .init(kind: "edited", page: nil, t: 754, url: "https://www.youtube.com/watch?v=9BD3HiZwIE0&t=754s"),
                 ]),
                 .init(index: 2, lessonKey: "L52", number: 52, title: "Oração", cycleNumber: 3, cycleTitle: "Caminhando como sacerdote", pageUrl: nil, sources: [
-                    .init(kind: "live", page: nil, t: 5310, url: "https://www.youtube.com/watch?v=bcdefghijkl&t=5310s"),
+                    .init(kind: "pdf", page: 4, t: nil, url: "https://example.com/52.pdf#page=4"),
                 ]),
             ],
             suggestions: [],
@@ -79,7 +79,7 @@ final class FundamentosScreenTests: XCTestCase {
                     .init(kind: "pdf", page: 2, t: nil, url: "https://example.com/88.pdf#page=2"),
                 ]),
                 .init(index: 2, lessonKey: "L90", number: 90, title: "Mordomia", cycleNumber: 9, cycleTitle: "Caminhando com a Igreja", pageUrl: nil, sources: [
-                    .init(kind: "edited", page: nil, t: 312, url: "https://www.youtube.com/watch?v=cdefghijklm&t=312s"),
+                    .init(kind: "pdf", page: 3, t: nil, url: "https://example.com/90.pdf#page=3"),
                 ]),
             ],
             bibleRefs: [],
@@ -94,7 +94,7 @@ final class FundamentosScreenTests: XCTestCase {
         let dto = try decodePT()
         XCTAssertTrue(dto.covered)
         XCTAssertEqual(dto.lessons.count, 2)
-        XCTAssertEqual(dto.lessons[0].sources.map(\.kind), ["pdf", "edited", "live"])
+        XCTAssertEqual(dto.lessons[0].sources.map(\.kind), ["pdf", "pdf"])
         XCTAssertEqual(dto.remaining, 27)
 
         let limited = try NativeAPIClient.decodeFundamentosResponse(
