@@ -398,8 +398,8 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
     }
 
     private func applyDot(at index: Int, on: Bool, label: String) {
-        guard let controllers = viewControllers, controllers.indices.contains(index) else { return }
-        let item = controllers[index].tabBarItem
+        guard let controllers = viewControllers, controllers.indices.contains(index),
+              let item = controllers[index].tabBarItem else { return }
         item.badgeValue = on ? "" : nil
         item.badgeColor = KCDesign.accent
         item.accessibilityValue = on ? label : nil
