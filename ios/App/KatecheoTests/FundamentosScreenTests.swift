@@ -334,6 +334,7 @@ final class FundamentosScreenTests: XCTestCase {
         let table = try XCTUnwrap(Self.find("fundamentos.history.table", in: history.view) as? UITableView)
         XCTAssertEqual(table.numberOfRows(inSection: 0), Self.historyItems.count)
         history.tableView(table, didSelectRowAt: IndexPath(row: 1, section: 0))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2)) // let the animated replace finish
         XCTAssertEqual(nav.viewControllers.count, 2)
         XCTAssertTrue(nav.viewControllers.first === home)
         let reopened = try XCTUnwrap(nav.viewControllers.last as? FundamentosConversationViewController)
