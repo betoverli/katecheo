@@ -145,6 +145,52 @@ async function retrieve(sql: Sql, queries: string[]): Promise<RetrievedChunk[]> 
   });
 }
 
+/**
+ * PDF companions: when videos are enabled, video excerpts of a lesson can crowd out the apostila
+ * pages of the SAME lesson (the written teaching that states the rule precisely). For every selected
+ * lesson that has a video excerpt but no PDF excerpt, add its best retrieved PDF chunks, so the
+ * answer sees the apostila alongside the video. Never removes video excerpts.
+ */
+const PDF_COMPANIONS_PER_LESSON = 2;
+const MAX_EXCERPTS_WITH_COMPANIONS = 18;
+async function withPdfCompanions(sql: Sql, groups: LessonGroup[], retrieved: RetrievedChunk[]): Promise<LessonGroup[]> {
+  if (!retrieved.some((c) => c.kind !== "pdf")) return groups;
+  let total = groups.reduce((n, g) => n + g.chunks.length, 0);
+  const out: LessonGroup[] = [];
+  const added: Array<{ source: string; ord: number }> = [];
+  for (const g of groups) {
+    if (!g.chunks.some((c) => c.kind !== "pdf")) { out.push(g); continue; }
+    const have = new Set(g.chunks.map((c) => c.chunkId));
+    const present = g.chunks.filter((c) => c.kind === "pdf").length;
+    const add = retrieved
+      .filter((c) => c.lessonKey === g.lessonKey && c.kind === "pdf" && !have.has(c.chunkId))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.max(0, PDF_COMPANIONS_PER_LESSON + 1 - present))
+      .filter(() => total++ < MAX_EXCERPTS_WITH_COMPANIONS);
+    for (const c of add) if (typeof c.ord === "number") added.push({ source: c.sourceId, ord: c.ord + 1 });
+    const merged = [...g.chunks, ...add].sort((x, y) => (x.sourceId === y.sourceId ? (x.ord ?? 0) - (y.ord ?? 0) : x.kind === "pdf" ? -1 : y.kind === "pdf" ? 1 : 0));
+    out.push({ ...g, chunks: merged });
+  }
+  // Also the page right after each added PDF page (the argument often continues there).
+  if (!added.length) return out;
+  const have = new Set(out.flatMap((g) => g.chunks.map((c) => `${c.sourceId}#${c.ord}`)));
+  const need = added.filter((w) => !have.has(`${w.source}#${w.ord}`));
+  if (!need.length) return out;
+  const rows = await sql<ChunkRow>`
+    select c.id, c.source_id, c.lesson_key, s.kind, c.body, c.page, c.t_start, c.ord
+    from unnest(${need.map((w) => w.source)}::text[], ${need.map((w) => w.ord)}::int[]) as w(source_id, ord)
+    join fund_chunks c on c.source_id = w.source_id and c.ord = w.ord
+    join fund_sources s on s.id = c.source_id`;
+  return out.map((g) => {
+    const extra = rows
+      .filter((r) => r.lesson_key === g.lessonKey && r.body.length >= 120 && total++ < MAX_EXCERPTS_WITH_COMPANIONS)
+      .map((r) => ({ chunkId: r.id, sourceId: r.source_id, lessonKey: r.lesson_key, kind: r.kind, body: r.body, page: r.page, tStart: r.t_start, ord: r.ord, score: 0, similarity: null }));
+    if (!extra.length) return g;
+    const merged = [...g.chunks, ...extra].sort((x, y) => (x.sourceId === y.sourceId ? (x.ord ?? 0) - (y.ord ?? 0) : x.kind === "pdf" ? -1 : y.kind === "pdf" ? 1 : 0));
+    return { ...g, chunks: merged };
+  });
+}
+
 /** Adjacent excerpts added around the best chunks so an argument is never cut mid-way. */
 const NEIGHBOR_TOP_PER_LESSON = 2;
 const MAX_EXCERPTS = 14;
@@ -244,6 +290,7 @@ function systemPrompt(locale: Locale): string {
     "9. Se houver «Conversa anterior», use-a SOMENTE para entender a que a nova pergunta se refere. Ela não é fonte: não cite nada dela e não repita afirmações dela que não estejam nos trechos. Toda frase continua precisando de uma marca [S#] dos trechos.",
     "10. A pergunta pode usar palavras diferentes das dos trechos (ex.: «namoro» e «relacionamento entre solteiros»). Se os trechos tratam do mesmo assunto com outros termos, responda com eles; isso não é assunto diferente.",
     "11. Fidelidade doutrinária (muito importante): reproduza a POSIÇÃO do material, com as condições, ressalvas e definições que ele mesmo dá. Não acrescente exceções, permissões, liberações nem conclusões que o material não afirme, não reinterprete e não complete com o que você sabe de fora. Se o material diz que algo NÃO é exceção, ou refuta uma interpretação popular de um versículo, diga isso como o material diz: nunca apresente a interpretação refutada como se fosse o ensino. Se o material dá um sentido específico a uma palavra, expressão ou versículo, use exatamente esse sentido, com as mesmas condições, e nunca cite a expressão sozinha: explique-a na mesma frase com a definição que o material dá (ex.: se um versículo fala de uma «exceção», diga em que consiste segundo o material, e não só que ela existe). Antes de responder, leia o raciocínio completo dos trechos (a regra geral, o versículo difícil e a conclusão costumam estar em trechos vizinhos) e responda com a conclusão final do material.",
+    "11b. Quando os trechos enumeram situações, condições ou casos (ex.: «duas situações», «em apenas dois casos»), liste TODOS eles na resposta, sem omitir nenhum e sem chamar um deles de «a única» exceção ou «o único» caso. Se um trecho diz que algo NÃO é exceção ou não libera, mantenha isso. Não reduza uma lista do material a um só item.\n",
     "12. Referências bíblicas: escolha as que o próprio material cita e explica como BASE do ponto central da resposta (os versículos que ele transcreve ou discute no raciocínio que você está resumindo). Não escolha versículos que aparecem só de passagem, em exemplos, listas ou em outro assunto. Comece a resposta pela conclusão direta à pergunta, sem rodeios como «depende das circunstâncias».",
   ].join("\n");
 }
@@ -410,6 +457,7 @@ export async function askFundamentos(
   if (!retrievalIsStrong(chunks, fundConfig.minSimilarity) || !groups.length) return refuse("weak_retrieval");
 
   groups = await withNeighbors(sql, retrievedGroups);
+  groups = await withPdfCompanions(sql, groups, chunks);
   const labeled = labelChunks(groups);
   const lessons = await lessonsByKeys(sql, groups.map((g) => g.lessonKey));
   const schema = z.object({
