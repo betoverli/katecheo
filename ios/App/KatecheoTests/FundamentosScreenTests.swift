@@ -362,6 +362,20 @@ final class FundamentosScreenTests: XCTestCase {
 
     // MARK: - Screenshots
 
+    /// KA-29: real server answer (preview) to a long question, with short paragraphs.
+    private static func ptLongParagraphs() -> NativeAPIClient.FundamentosAnswerDTO {
+        answer(
+            "O casamento é uma aliança sagrada e indissolúvel, sustentada pelo comprometimento da vontade, e não apenas pelo sentimento [1]. Deus odeia o repúdio e a violência, considerando-os igualmente graves [2].\n\nA regra geral é que quem repudia sua mulher e casa com outra comete adultério, e quem casa com a mulher repudiada também comete adultério [2]. Isso ocorre porque o que Deus uniu, o homem não deve separar [2].\n\nA infidelidade de um dos cônjuges não é uma exceção que libera para um novo casamento [2]. As Escrituras indicam que as únicas situações em que o casamento pode ser desfeito, liberando para um novo casamento, são a morte de um dos cônjuges ou quando a relação é pecaminosa desde o início, enquadrando-se em \"relações sexuais ilícitas\" (porneia) [2]. Neste último caso, a relação era ilícita e inválida desde o princípio [2].\n\nSe um discípulo se divorcia, mesmo que por questões jurídicas ou sociais, não está autorizado a casar-se novamente enquanto o cônjuge anterior estiver vivo [3]. Um segundo casamento, estando o cônjuge ainda vivo, é considerado adultério [3, 2]. Aqueles que vivem em um segundo casamento enquanto o cônjuge anterior está vivo são considerados adúlteros e não herdarão o reino de Deus, conforme 1 Coríntios 6:9–10 e Lucas 16:18 [3].",
+            refs: [("1 Coríntios 6:9–10", "1CO", 6, 9, 10), ("Lucas 16:18", "LUK", 16, 18, 18)],
+            lessons: [
+                .init(index: 1, lessonKey: "L95", number: 95, title: "O casamento", cycleNumber: 11, cycleTitle: "Caminhando como família", pageUrl: nil, sources: [.init(kind: "pdf", page: 5, t: nil, url: "https://example.com/95.pdf"), .init(kind: "pdf", page: 6, t: nil, url: "https://example.com/95.pdf")]),
+                .init(index: 2, lessonKey: "L105", number: 105, title: "Divórcio e Recasamento", cycleNumber: 11, cycleTitle: "Caminhando como família", pageUrl: nil, sources: [.init(kind: "pdf", page: 3, t: nil, url: "https://example.com/105.pdf"), .init(kind: "pdf", page: 4, t: nil, url: "https://example.com/105.pdf")]),
+                .init(index: 3, lessonKey: "L106", number: 106, title: "Sofismas sobre o divórcio", cycleNumber: 11, cycleTitle: "Caminhando como família", pageUrl: nil, sources: [.init(kind: "pdf", page: 6, t: nil, url: "https://example.com/106.pdf"), .init(kind: "pdf", page: 7, t: nil, url: "https://example.com/106.pdf")])
+            ]
+        )
+    }
+
+
     private enum Shot {
         case home(FundamentosViewController.State)
         case conversation([FundamentosConversationViewController.Turn])
@@ -434,6 +448,36 @@ final class FundamentosScreenTests: XCTestCase {
             }
             window.isHidden = true
         }
+    }
+
+    /// KA-29: a long answer with short paragraphs (one idea, 2–3 sentences each) keeps its blank
+    /// lines on screen. Fixture = real preview answer; no app code change.
+    func testScreenshots_ptBR_longAnswerParagraphs() throws {
+        let size = CGSize(width: 390, height: 844)
+        let dto = Self.ptLongParagraphs()
+        XCTAssertGreaterThanOrEqual(dto.answer.components(separatedBy: "\n\n").count, 4)
+        XCTAssertTrue(FundamentosViewController.attributedAnswer(dto).string.contains("\n\n"), "paragraph breaks must survive rendering")
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        ReferencePrefs.copyLocale = "pt"
+        let (window, tabs, nav, home) = makeShell(size: size)
+        home.apply(.idle)
+        let conversation = FundamentosConversationViewController(initialQuestion: "Eu divorciei da minha esposa. Posso casar novamente?")
+        conversation.testing_disableAutoState = true
+        nav.pushViewController(conversation, animated: false)
+        conversation.loadViewIfNeeded()
+        conversation.testing_show(turns: [.init(question: "Eu divorciei da minha esposa. Posso casar novamente?", state: .answer(dto))], conversationId: "0b6f7c1e-1234-4abc-9def-0123456789ab")
+        tabs.view.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let top = try XCTUnwrap(Self.render(tabs.view, size: size))
+        XCTAssertTrue(Self.hasVisiblePixels(top), "fund-pt-paragraphs must not be blank")
+        Self.write(top, name: "fund-pt-paragraphs.png", into: self)
+        let scroll = conversation.scrollView
+        scroll.layoutIfNeeded()
+        let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        scroll.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        if let tail = Self.render(tabs.view, size: size) { Self.write(tail, name: "fund-pt-paragraphs-end.png", into: self) }
+        window.isHidden = true
     }
 
     // MARK: - Shell
