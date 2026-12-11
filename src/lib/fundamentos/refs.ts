@@ -1,5 +1,6 @@
 import { BOOKS, type Locale } from "@/lib/bible/books";
 import { parseReference, scanReferences } from "@/lib/bible/parse";
+import { dotRefsToColon } from "./refrank";
 
 /** A Bible reference found in an answer; offsets are UTF-16 code units (same as NSString). */
 export type AnswerBibleRef = {
@@ -28,8 +29,21 @@ const CHAPTER_ONLY_RE = new RegExp(
   "gu",
 );
 
+/**
+ * The shared Bible parser folds "-" away before reading the tail, so "Romanos 7:1-3" comes back as
+ * verse 1 only. Read the range from the matched text itself so pills and grounding see 1–3.
+ */
+function rangeEnd(raw: string, start: number | null, parsedEnd: number | null): number | null {
+  if (start === null) return parsedEnd;
+  const m = raw.match(/\d+\s*[:.]\s*\d+\s*[–-]\s*(\d+)\s*$/);
+  const end = m ? Number(m[1]) : parsedEnd ?? start;
+  return end >= start ? end : start;
+}
+
 /** Scan an answer for verse refs (existing scanner) plus chapter-only refs ("Mateus 24"). */
-export function findAnswerBibleRefs(text: string, locale: Locale): AnswerBibleRef[] {
+export function findAnswerBibleRefs(rawText: string, locale: Locale): AnswerBibleRef[] {
+  // Same-length rewrite of dotted verses ("Mateus 19.9") so they are recognised and offsets hold.
+  const text = dotRefsToColon(rawText);
   const out: AnswerBibleRef[] = [];
   const seen: Array<[number, number]> = [];
   const overlaps = (s: number, e: number) => seen.some(([a, b]) => s < b && e > a);
@@ -46,7 +60,7 @@ export function findAnswerBibleRefs(text: string, locale: Locale): AnswerBibleRe
         bookId: hit.passage.bookId,
         chapter: hit.passage.chapter,
         verseStart: hit.passage.verseStart,
-        verseEnd: hit.passage.verseEnd,
+        verseEnd: rangeEnd(hit.raw, hit.passage.verseStart, hit.passage.verseEnd),
       });
     }
   }
