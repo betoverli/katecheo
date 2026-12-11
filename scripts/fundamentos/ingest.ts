@@ -105,7 +105,7 @@ async function main() {
 
   if (flag("--videos")) {
     const catalog = JSON.parse(readFileSync(join(dataDir, "data", "catalog.json"), "utf8")) as { videos: CatalogVideo[] };
-    const videos = catalog.videos.filter((v) => (v.kind === "edited" || v.kind === "live") && typeof v.lesson === "number" && byNumber.has(v.lesson));
+    const videos = catalog.videos.filter((v) => (flag("--edited-only") ? v.kind === "edited" : v.kind === "edited" || v.kind === "live") && typeof v.lesson === "number" && byNumber.has(v.lesson));
     // Edited first (richest per minute), newest lessons first.
     videos.sort((a, b) => (a.kind === b.kind ? Number(b.lesson) - Number(a.lesson) : a.kind === "edited" ? -1 : 1));
     let innertubeBudget = Number(opt("--innertube") ?? 0);
@@ -121,9 +121,22 @@ async function main() {
       }
       if (file) {
         const segments = parseJson3(JSON.parse(readFileSync(file, "utf8")));
-        const r = await ingestVideo(sql, { videoId: v.id, lesson, kind, title: v.title, durationS: v.duration }, { segments });
+        let r: Awaited<ReturnType<typeof ingestVideo>> | undefined;
+        for (let attempt = 1; attempt <= 3 && !r; attempt++) {
+          try {
+            r = await Promise.race([
+              ingestVideo(sql, { videoId: v.id, lesson, kind, title: v.title, durationS: v.duration }, { segments }),
+              sleep(120_000).then(() => { throw new Error("timeout 120s"); }),
+            ]);
+          } catch (e) {
+            console.log(`video ${v.id} L${v.lesson} attempt ${attempt} failed: ${(e as Error).message.slice(0, 120)}`);
+            await sleep(10_000 * attempt);
+          }
+        }
+        if (!r) { counts["file:timeout"] = (counts["file:timeout"] ?? 0) + 1; continue; }
         tokens += r.tokens;
         counts[`file:${r.status}`] = (counts[`file:${r.status}`] ?? 0) + 1;
+        console.log(`video ${v.id} L${v.lesson} ${kind}: ${r.status} ${r.chunks} chunks${r.error ? ` (${r.error.slice(0, 100)})` : ""}`);
         continue;
       }
       if (innertubeBudget > 0) {
