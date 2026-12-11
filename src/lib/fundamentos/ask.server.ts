@@ -291,8 +291,52 @@ function systemPrompt(locale: Locale): string {
     "10. A pergunta pode usar palavras diferentes das dos trechos (ex.: «namoro» e «relacionamento entre solteiros»). Se os trechos tratam do mesmo assunto com outros termos, responda com eles; isso não é assunto diferente.",
     "11. Fidelidade doutrinária (muito importante): reproduza a POSIÇÃO do material, com as condições, ressalvas e definições que ele mesmo dá. Não acrescente exceções, permissões, liberações nem conclusões que o material não afirme, não reinterprete e não complete com o que você sabe de fora. Se o material diz que algo NÃO é exceção, ou refuta uma interpretação popular de um versículo, diga isso como o material diz: nunca apresente a interpretação refutada como se fosse o ensino. Se o material dá um sentido específico a uma palavra, expressão ou versículo, use exatamente esse sentido, com as mesmas condições, e nunca cite a expressão sozinha: explique-a na mesma frase com a definição que o material dá (ex.: se um versículo fala de uma «exceção», diga em que consiste segundo o material, e não só que ela existe). Antes de responder, leia o raciocínio completo dos trechos (a regra geral, o versículo difícil e a conclusão costumam estar em trechos vizinhos) e responda com a conclusão final do material.",
     "11b. Quando os trechos enumeram situações, condições ou casos (ex.: «duas situações», «em apenas dois casos»), liste TODOS eles na resposta, sem omitir nenhum e sem chamar um deles de «a única» exceção ou «o único» caso. Se um trecho diz que algo NÃO é exceção ou não libera, mantenha isso. Não reduza uma lista do material a um só item.\n",
+    "11c. Quando os trechos distinguem termos, palavras ou categorias (ex.: duas palavras diferentes no original, dois conceitos que não se confundem), mantenha essa distinção: nunca apresente um deles como tipo, exemplo ou parte do outro, mesmo que uma lista do trecho pareça sugerir isso. Ao explicar o termo, use a definição que o próprio material dá e os exemplos que ele usa para esse termo, sem misturar com o termo contrastado.\n",
     "12. Referências bíblicas: escolha as que o próprio material cita e explica como BASE do ponto central da resposta (os versículos que ele transcreve ou discute no raciocínio que você está resumindo). Não escolha versículos que aparecem só de passagem, em exemplos, listas ou em outro assunto. Comece a resposta pela conclusão direta à pergunta, sem rodeios como «depende das circunstâncias».",
   ].join("\n");
+}
+
+/**
+ * When the excerpts contrast two terms (e.g. «porneia» vs «moicheia»), a list that defines one term
+ * must not include the other as an example. Drops «e/ou o próprio <other term>» from such lists,
+ * and a following clause that walks it back («mas não se refere…»).
+ */
+export function separateContrastedTerms(text: string, excerpts: string): string {
+  const pairs: Array<[RegExp, RegExp]> = [[/porne[ií]?a/i, /moi[cq][uh]?e?[iy]?a/i]];
+  let out = text;
+  for (const [a, b] of pairs) {
+    if (!(a.test(excerpts) && b.test(excerpts))) continue;
+    // sentences that define/describe porneia and list adultério among its examples
+    out = out.replace(/[^.\n]*[.\n]?/g, (sent) => {
+      if (!a.test(sent) || !/adult[ée]rio/i.test(sent)) return sent;
+      if (!/(inclui|significa|abrange|engloba|refere-se|como)/i.test(sent)) return sent;
+      let t = sent.replace(/,?\s*(?:e|ou)\s+(?:o\s+pr[óo]prio\s+|a\s+pr[óo]pria\s+)?(?:o\s+)?adult[ée]rio\b/i, "");
+      if (t !== sent) {
+        t = t.replace(/,\s*mas\s+(?:não|nao)\s+se\s+refere[^,.\n]*/i, "");
+        const marks = sent.match(/\[(?:S)?\d+(?:,\s*(?:S)?\d+)*\]\s*[.\n]?\s*$/);
+        if (marks && !t.includes(marks[0].trim().replace(/[.\n]$/, "").trim())) t = t.replace(/\s*([.\n]?\s*)$/, ` ${marks[0].trim()} `);
+        t = t.replace(/\s+([,.])/g, "$1");
+      }
+      return t;
+    });
+  }
+  return out;
+}
+
+/** «A única exceção é X» while the answer itself lists another situation: drop the word «única». */
+export function softenLoneException(text: string): string {
+  if (!/(?<!\p{L})[úu]nic[oa]\s+(exceção|excecao|caso|situação|situacao)/iu.test(text)) return text;
+  const multiple = /(?<!\p{L})duas\s+(situações|situacoes|formas|casos)|\boutra\s+situação|\bsegunda\s+situação|\ba primeira\b/iu.test(text);
+  if (!multiple) return text;
+  const plural: Record<string, string> = { "exceção": "exceções", "excecao": "exceções", "caso": "casos", "situação": "situações", "situacao": "situações" };
+  return text.replace(/(?<!\p{L})(?:(?:[oa]|as|os)\s+)?[úu]nic[oa]\s+(exceção|excecao|caso|situação|situacao)(\s+(?:para|de|em)\b)?/giu, (m: string, noun: string, prep: string | undefined, off: number, all: string) => {
+    const n = noun.toLowerCase();
+    const fem = n !== "caso";
+    const before = all.slice(0, off).trimEnd();
+    const start = before === "" || /[.!?:]$/.test(before);
+    const art = fem ? "uma" : "um";
+    return `${start ? art[0].toUpperCase() + art.slice(1) : art} d${fem ? "as" : "os"} ${plural[n] ?? n}${prep ?? ""}`;
+  });
 }
 
 function excerptBlock(labeled: LabeledChunk[], lessons: Map<string, LessonRow>): string {
@@ -591,7 +635,7 @@ export async function askFundamentos(
   grounded.text = localizeRefs(dropRefOnlySentences(grounded.text, locale), locale);
   grounded.text = tidySpacing(grounded.text);
   // KA-29: short paragraphs (one idea, 2–3 sentences) separated by a blank line.
-  grounded.text = formatAnswerParagraphs(grounded.text);
+  grounded.text = formatAnswerParagraphs(softenLoneException(separateContrastedTerms(grounded.text, excerpts)));
 
   const bibleRefs = findAnswerBibleRefs(grounded.text, locale).filter((r) => refSupportedBy(r, sourceRefs));
   const sources = await sourcesByIds(sql, [...new Set(cited.map((c) => c.sourceId))]);
