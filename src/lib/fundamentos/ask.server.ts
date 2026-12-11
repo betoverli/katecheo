@@ -290,9 +290,19 @@ function systemPrompt(locale: Locale): string {
     "9. Se houver «Conversa anterior», use-a SOMENTE para entender a que a nova pergunta se refere. Ela não é fonte: não cite nada dela e não repita afirmações dela que não estejam nos trechos. Toda frase continua precisando de uma marca [S#] dos trechos.",
     "10. A pergunta pode usar palavras diferentes das dos trechos (ex.: «namoro» e «relacionamento entre solteiros»). Se os trechos tratam do mesmo assunto com outros termos, responda com eles; isso não é assunto diferente.",
     "11. Fidelidade doutrinária (muito importante): reproduza a POSIÇÃO do material, com as condições, ressalvas e definições que ele mesmo dá. Não acrescente exceções, permissões, liberações nem conclusões que o material não afirme, não reinterprete e não complete com o que você sabe de fora. Se o material diz que algo NÃO é exceção, ou refuta uma interpretação popular de um versículo, diga isso como o material diz: nunca apresente a interpretação refutada como se fosse o ensino. Se o material dá um sentido específico a uma palavra, expressão ou versículo, use exatamente esse sentido, com as mesmas condições, e nunca cite a expressão sozinha: explique-a na mesma frase com a definição que o material dá (ex.: se um versículo fala de uma «exceção», diga em que consiste segundo o material, e não só que ela existe). Antes de responder, leia o raciocínio completo dos trechos (a regra geral, o versículo difícil e a conclusão costumam estar em trechos vizinhos) e responda com a conclusão final do material.",
-    "11b. Quando os trechos enumeram situações, condições ou casos (ex.: «duas situações», «em apenas dois casos»), liste TODOS eles na resposta, sem omitir nenhum e sem chamar um deles de «a única» exceção ou «o único» caso. Se um trecho diz que algo NÃO é exceção ou não libera, mantenha isso. Não reduza uma lista do material a um só item.\n",
+    "11b. Quando os trechos enumeram situações, condições ou casos (ex.: «duas situações», «em apenas dois casos»), nomeie TODOS eles na resposta, sem omitir nenhum, e apresente cada um como o material o apresenta (não transforme em «exceção» algo que o material trata como uma situação diferente). Se um trecho diz que algo NÃO é exceção ou não libera, mantenha isso.\n",
     "12. Referências bíblicas: escolha as que o próprio material cita e explica como BASE do ponto central da resposta (os versículos que ele transcreve ou discute no raciocínio que você está resumindo). Não escolha versículos que aparecem só de passagem, em exemplos, listas ou em outro assunto. Comece a resposta pela conclusão direta à pergunta, sem rodeios como «depende das circunstâncias».",
   ].join("\n");
+}
+
+
+/** ≥2 content words shared between an excerpt sentence and the answer (accent-insensitive, 6-letter stems). */
+function sharesTopic(sentence: string, answer: string): boolean {
+  const words = (x: string) => new Set(x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((w) => w.length >= 5).map((w) => w.slice(0, 6)));
+  const wa = words(answer.replace(/\[\d+(?:,\s*\d+)*\]/g, " "));
+  let n = 0;
+  for (const w of words(sentence)) if (wa.has(w)) n += 1;
+  return n >= 2;
 }
 
 function excerptBlock(labeled: LabeledChunk[], lessons: Map<string, LessonRow>): string {
@@ -576,7 +586,20 @@ export async function askFundamentos(
     3,
     queries,
   );
-  const rankedRefs = ranked.map((r) => ({ text: formatPassageById(r, locale), marker: r.marker }));
+  // A ref only counts if the sentence of the excerpt that names it is about what the answer says
+  // (e.g. «Marcos 7:1-16» appears in a divorce lesson but is about the Pharisees' traditions).
+  const onTopic = (r: { bookId: string; chapter: number; verseStart: number | null }) =>
+    refPool.some((c) =>
+      findAnswerBibleRefs(c.body, "pt").some((h) => {
+        if (h.bookId !== r.bookId || h.chapter !== r.chapter || (h.verseStart ?? null) !== (r.verseStart ?? null)) return false;
+        const from = Math.max(c.body.lastIndexOf(".", h.start - 1), c.body.lastIndexOf("\n", h.start - 1), h.start - 300) + 1;
+        let to = c.body.length;
+        for (const end of [c.body.indexOf(". ", h.start + h.length), c.body.indexOf("\n", h.start + h.length)]) if (end !== -1) to = Math.min(to, end + 1);
+        return sharesTopic(c.body.slice(from, Math.min(to, h.start + h.length + 250)), bodyForTopic);
+      }),
+    );
+  const bodyForTopic = grounded.text.replace(refsLineRe, "");
+  const rankedRefs = ranked.filter(onTopic).map((r) => ({ text: formatPassageById(r, locale), marker: r.marker }));
   const bodyOnly = grounded.text.replace(refsLineRe, "");
   const bodyHasRefs = findAnswerBibleRefs(bodyOnly, locale).some((r) => refSupportedBy(r, sourceRefs));
   if (rankedRefs.length && !bodyHasRefs) {
@@ -584,8 +607,8 @@ export async function askFundamentos(
   } else if (!findAnswerBibleRefs(grounded.text, locale).some((r) => refSupportedBy(r, sourceRefs))) {
     // Answer named no Scripture: surface the texts the cited lesson excerpts themselves cite.
     const fromChunks = refPool.flatMap((c) =>
-      findAnswerBibleRefs(c.body, "pt").map((r) => ({ text: formatPassageById(r, locale) || r.text, marker: markerOf(c.lessonKey) })),
-    ).filter((r) => r.marker > 0);
+      findAnswerBibleRefs(c.body, "pt").map((r) => ({ text: formatPassageById(r, locale) || r.text, marker: markerOf(c.lessonKey), bookId: r.bookId, chapter: r.chapter, verseStart: r.verseStart })),
+    ).filter((r) => r.marker > 0 && onTopic(r));
     grounded.text = appendSourceRefs(bodyOnly, fromChunks, locale);
   }
   grounded.text = localizeRefs(dropRefOnlySentences(grounded.text, locale), locale);

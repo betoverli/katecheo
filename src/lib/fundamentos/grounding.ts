@@ -163,20 +163,44 @@ export function citationCoverage(text: string): number {
  * Remove answer sentences that carry no citation marker (strict grounding: every claim must
  * point to an excerpt). Very short connective fragments are kept.
  */
+function sharesWords(a: string, b: string): boolean {
+  const words = (x: string) => new Set(x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\[\d+(?:,\s*\d+)*\]/g, " ").split(/[^a-z0-9]+/).filter((w) => w.length >= 5).map((w) => w.slice(0, 6)));
+  const wa = words(a);
+  for (const w of words(b)) if (wa.has(w)) return true;
+  return false;
+}
+
 export function dropUncitedSentences(text: string): { text: string; dropped: number } {
   let dropped = 0;
-  const paragraphs = text.split(/\n{2,}/).map((para) => {
-    const sentences = para.split(/(?<=[.!?…])\s+/);
-    const kept = sentences.filter((s) => {
-      const t = s.trim();
-      if (!t) return false;
-      if (/\[\d+(?:,\s*\d+)*\]/.test(t) || t.length <= 25) return true;
-      dropped += 1;
-      return false;
-    });
-    return kept.join(" ");
+  const cited = (t: string) => /\[\d+(?:,\s*\d+)*\]/.test(t);
+  const paragraphs = text.split(/\n{2,}/);
+  // Flatten so "nearby" also crosses paragraph breaks.
+  const flat: Array<{ p: number; s: string }> = [];
+  paragraphs.forEach((para, p) => para.split(/(?<=[.!?…])\s+/).forEach((s) => flat.push({ p, s })));
+  const all = flat.map((f) => f.s).join(" ");
+  // The answer announced a counted list ("duas situações", "três casos"): its items must not be lost.
+  const announced = /(?<!\p{L})(duas|dois|tr[êe]s|quatro|2|3|4)\s+(situa[çc][õo]es|casos|formas|motivos|raz[õo]es|condi[çc][õo]es|circunst[âa]ncias|tipos|points|situations|cases|reasons)/iu.test(all);
+  const item = /^\s*(?:[-•]\s*)?(?:(?:a|o)\s+)?(?:primeir|segund|terceir|quart)[oa]\b|^\s*(?:first|second|third)\b/iu;
+  const keep = flat.map((f, i) => {
+    const t = f.s.trim();
+    if (!t) return false;
+    if (cited(t) || t.length <= 25) return true;
+    if (announced && item.test(t)) return true;
+    const prev = flat[i - 1]?.s ?? "";
+    const next = flat[i + 1]?.s ?? "";
+    // Supported by context: sandwiched between cited sentences, or right after a cited sentence
+    // and sharing its vocabulary (a continuation of the same point).
+    if (cited(prev) && cited(next)) return true;
+    if (cited(prev) && sharesWords(t, prev)) return true;
+    dropped += 1;
+    return false;
   });
-  return { text: paragraphs.filter((p) => p.trim()).join("\n\n").trim(), dropped };
+  const out: string[] = [];
+  paragraphs.forEach((_para, p) => {
+    const kept = flat.filter((f, i) => f.p === p && keep[i]).map((f) => f.s.trim());
+    if (kept.length) out.push(kept.join(" "));
+  });
+  return { text: out.join("\n\n").trim(), dropped };
 }
 
 /** Minimal shape of a Bible reference hit (answer or excerpt), offsets in UTF-16 units. */
