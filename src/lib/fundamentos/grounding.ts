@@ -12,6 +12,8 @@ export type RetrievedChunk = {
   body: string;
   page: number | null;
   tStart: number | null;
+  /** Position of the chunk inside its source (reading order). */
+  ord?: number;
   /** Fused rank score (higher = better). */
   score: number;
   /** Cosine similarity when vector search ran (0..1), else null. */
@@ -377,6 +379,44 @@ const INLINE_HEDGES: RegExp[] = [
   new RegExp(`,?\\s+(?:seg[uú]n|de acuerdo con)\\s+(?:la|las)\\s+${LESSON_NOUN_ES}${NUM},?`, "giu"),
 ];
 
+const MATERIAL_SAY =
+  "(?:diz|afirma|ensina|mostra|explica|esclarece|enfatiza|destaca|ressalta|aponta|apresenta|sugere|recomenda|desaconselha|aconselha|orienta|indica|prop[õo]e|considera|trata|aborda|descreve|utiliza|usa|fala|menciona|alerta|exorta|adverte|defende|chama|" +
+  "says?|teaches|shows?|explains?|clarifies|emphasi[sz]es|suggests?|recommends?|discourages?|encourages?|advises?|indicates?|proposes?|considers?|describes?|uses?|mentions?|warns?|states?|" +
+  "dice|ense[ñn]a|muestra|explica|aclara|enfatiza|sugiere|recomienda|desaconseja|aconseja|orienta|indica|propone|considera|describe|utiliza|menciona|advierte)";
+/** "O material enfatiza que X" → "X" (the source is never narrated, in pt/en/es). */
+// Any clause start: sentence start, or after a comma / ";" / ":" / " e " ("Por isso, o material sugere…").
+const CLAUSE_START = "(^|[.!?;:,]\\s+|\\n|\\s+e\\s+)";
+const MATERIAL_OPENERS: RegExp[] = [
+  // "O material enfatiza que X" → "X"
+  new RegExp(`${CLAUSE_START}(?:o|este|esse|the|el)\\s+material\\s+${MATERIAL_SAY}\\s+(?:que|that)\\s+(\\p{L})`, "giu"),
+  // "O material sugere o termo…" → "Sugere-se o termo…" ; "The material suggests…" → "It is suggested…" ; "El material sugiere…" → "Se sugiere…"
+  new RegExp(`${CLAUSE_START}(o|este|esse|the|el)\\s+material\\s+(${MATERIAL_SAY})\\s+(?!que\\b|that\\b)(\\p{L})`, "giu"),
+];
+const MATERIAL_INLINE: RegExp[] = [
+  new RegExp(`,?\\s+(?:segundo|conforme|de acordo com|according to|seg[uú]n)\\s+(?:o|the|el)\\s+material,?`, "giu"),
+  new RegExp(`,?\\s+como\\s+${MATERIAL_SAY}\\s+o\\s+material,?`, "giu"),
+];
+
+/** English verb → past participle for "it is suggested / recommended…". */
+function englishParticiple(verb: string): string {
+  const v = verb.toLowerCase();
+  const irregular: Record<string, string> = { says: "said", say: "said", teaches: "taught", teach: "taught", shows: "shown", show: "shown", states: "stated", state: "stated" };
+  if (irregular[v]) return irregular[v];
+  const base = v.endsWith("s") && !v.endsWith("ss") ? v.slice(0, -1) : v;
+  if (base.endsWith("e")) return `${base}d`;
+  if (/[^aeiou]y$/.test(base)) return `${base.slice(0, -1)}ied`;
+  return `${base}ed`;
+}
+
+/** "… estados descritos nos trechos" → "… estados descritos" (the excerpts are never referred to). */
+const TRECHOS_PHRASES: RegExp[] = [
+  /\s+(?:nos|nestes|nesses)\s+trechos\b/giu,
+  /\s+(?:described|mentioned|presented|cited)\s+in\s+(?:the|these|those)\s+excerpts\b/giu,
+  /\s+in\s+(?:the|these|those)\s+excerpts\b/giu,
+  /\s+(?:descrit[oa]s?|mencionad[oa]s?|presentad[oa]s?)\s+en\s+(?:los|estos|esos)\s+(?:fragmentos|textos)\b/giu,
+  /\s+en\s+(?:los|estos|esos)\s+fragmentos\b/giu,
+];
+
 /**
  * Strip narration like "Segundo a lição, …" / "A lição diz que …" so answers state the
  * teaching directly. Citation markers and source chips are untouched.
@@ -404,7 +444,39 @@ export function stripLessonNarration(text: string): { text: string; changed: num
       return typeof first === "string" ? first.toUpperCase() : "";
     });
   }
-  for (const re of INLINE_HEDGES) {
+  out = out.replace(MATERIAL_OPENERS[0], (_m, lead: string, first: string) => {
+    changed += 1;
+    const atSentenceStart = lead === "" || /[.!?]\s+$|\n$/.test(lead);
+    return `${lead}${atSentenceStart ? first.toUpperCase() : first}`;
+  });
+  out = out.replace(MATERIAL_OPENERS[1], (_m, lead: string, article: string, verb: string, first: string) => {
+    changed += 1;
+    const a = article.toLowerCase();
+    const atSentenceStart = lead === "" || /[.!?]\s+$|\n$/.test(lead);
+    let head: string;
+    if (a === "the") head = `it is ${englishParticiple(verb)} that`;
+    else if (a === "el") head = `se ${verb.toLowerCase()}`;
+    else head = `${verb.toLowerCase()}-se`;
+    if (atSentenceStart) head = head[0].toUpperCase() + head.slice(1);
+    return `${lead}${head} ${first}`;
+  });
+  // Relative clause: "…, que o material chama de «porneia»" → "…, chamada de «porneia»".
+  out = out.replace(/\bque\s+(?:o|este|esse)\s+material\s+(chama|denomina|nomeia)\s+(de\s+)?/giu, (_m, verb: string, de: string | undefined) => {
+    changed += 1;
+    return `que se ${verb.toLowerCase()} ${de ?? ""}`;
+  });
+  // ", as discussed in these lessons," / "conforme discutido nas lições" → removed.
+  out = out.replace(/(\s*,)?\s+(?:as\s+(?:discussed|seen|explained|presented|taught|stated)\s+in\s+(?:the|these|those)\s+lessons|(?:como|conforme)\s+(?:visto|discutido|explicado|apresentado)\s+nas\s+li[cç][õo]es|(?:como|seg[uú]n)\s+se\s+(?:vio|explica|discute)\s+en\s+las\s+lecciones)(\s*,)?/giu, (_m, leadComma: string | undefined, tailComma: string | undefined) => {
+    changed += 1;
+    return leadComma && tailComma ? "" : "";
+  });
+  for (const re of TRECHOS_PHRASES) {
+    out = out.replace(re, () => {
+      changed += 1;
+      return "";
+    });
+  }
+  for (const re of [...INLINE_HEDGES, ...MATERIAL_INLINE]) {
     out = out.replace(re, () => {
       changed += 1;
       return "";
@@ -416,11 +488,34 @@ export function stripLessonNarration(text: string): { text: string; changed: num
 }
 
 const NARRATION_CHECK = new RegExp(
-  `(?:(?:como|conforme)\\s+(?:diz|ensina|mostra|explica)(?:m)?\\s+(?:a|as)\\s+${LESSON_NOUN_PT})|(?:(?:como|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY})|(?:(?:segundo|de acordo com|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT})|(?:(?:a|as)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY})|(?:according to the ${LESSON_NOUN_EN})|(?:the ${LESSON_NOUN_EN} (?:says?|teaches|shows?|explains?))|(?:seg[uú]n (?:la|las) ${LESSON_NOUN_ES})|(?:nas li[cç][õo]es)|(?:in the lessons)|(?:en las lecciones)|(?:(?:o\\s+)?(?:projeto\\s+)?fundamentos\\s+(?:diz|ensina|mostra|explica)(?:m)?)|(?:segundo\\s+(?:o\\s+)?(?:projeto\\s+)?fundamentos)|(?:fundamentos\\s+(?:says?|teaches|shows?))|(?:(?:el\\s+)?fundamentos\\s+(?:dice|enseña))`,
+  `(?:(?:^|[.!?;:,]\\s+|\\n|\\s+e\\s+)(?:o|este|esse|the|el)\\s+material\\b)|(?:\\b(?:nos|nestes|nesses)\\s+trechos\\b)|(?:\\bin\\s+(?:the|these|those)\\s+excerpts\\b)|(?:(?:o|este|esse|the|el)\\s+material\\s+${MATERIAL_SAY})|(?:(?:segundo|conforme|according to|seg[uú]n)\\s+(?:o|the|el)\\s+material)|(?:(?:como|conforme)\\s+(?:diz|ensina|mostra|explica)(?:m)?\\s+(?:a|as)\\s+${LESSON_NOUN_PT})|(?:(?:como|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY})|(?:(?:segundo|de acordo com|conforme)\\s+(?:a|as)\\s+${LESSON_NOUN_PT})|(?:(?:a|as)\\s+${LESSON_NOUN_PT}${NUM}\\s+${SAY})|(?:according to the ${LESSON_NOUN_EN})|(?:the ${LESSON_NOUN_EN} (?:says?|teaches|shows?|explains?))|(?:seg[uú]n (?:la|las) ${LESSON_NOUN_ES})|(?:nas li[cç][õo]es)|(?:in the lessons)|(?:en las lecciones)|(?:(?:o\\s+)?(?:projeto\\s+)?fundamentos\\s+(?:diz|ensina|mostra|explica)(?:m)?)|(?:segundo\\s+(?:o\\s+)?(?:projeto\\s+)?fundamentos)|(?:fundamentos\\s+(?:says?|teaches|shows?))|(?:(?:el\\s+)?fundamentos\\s+(?:dice|enseña))`,
   "iu",
 );
 
 /** True when the text still narrates "the lesson says…" (for tests/eval). */
 export function hasLessonNarration(text: string): boolean {
   return NARRATION_CHECK.test(text);
+}
+
+const NO_INFO_RE = /(?:n[ãa]o\s+(?:fornece|trata|aborda|cont[ée]m|apresenta|menciona|oferece|h[áa]\s+(?:informa|conte[úu]do|instru))|does\s+not\s+(?:provide|contain|address|cover|mention|offer)|no\s+(?:proporciona|contiene|trata|aborda|menciona|ofrece|hay\s+informaci))/iu;
+const NO_INFO_SUBJECT_RE = /\b(?:material|texto|trechos?|conte[úu]do|excerpts?|content|fragmentos?|contenido|ensino|ensinamentos?)\b/iu;
+
+/**
+ * True when the answer's FIRST sentence only says that the material does not cover the topic
+ * («O material não fornece instruções sobre…»). The model sometimes writes that instead of marking
+ * covered=false for an off-topic question; it must be treated as a refusal.
+ */
+export function looksLikeNoInfoAnswer(text: string): boolean {
+  const first = text.trim().split(/(?<=[.!?])\s+/)[0] ?? "";
+  return NO_INFO_RE.test(first) && NO_INFO_SUBJECT_RE.test(first);
+}
+
+/** Restores a missing space/line break: "fisicamente [1].Após" → "fisicamente [1]. Após"; "[3].Referências:" → "[3].\n\nReferências:". */
+export function tidySpacing(text: string): string {
+  return text
+    .replace(/([\]\)])\.(?=(?:Referências|References|Referencias):)/gu, "$1.\n\n")
+    .replace(/([\]\).!?])(?=\p{Lu}\p{Ll})/gu, (m, p1: string, offset: number, whole: string) => {
+      // "].Após" / ".Após": a sentence end glued to the next sentence.
+      return /[\]\)]/.test(p1) || (p1 === "." && /\]/.test(whole[offset - 1] ?? "")) ? `${p1} ` : m;
+    });
 }

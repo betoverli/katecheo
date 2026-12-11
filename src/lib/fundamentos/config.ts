@@ -11,10 +11,23 @@ function str(name: string, fallback: string): string {
 
 export const fundConfig = {
   get chatModel() {
-    return str("FUNDAMENTOS_CHAT_MODEL", "google/gemini-2.5-flash-lite");
+    return str("FUNDAMENTOS_CHAT_MODEL", "google/gemini-2.5-flash");
+  },
+  /** Query rewrite / language detection model: always cheap, independent of the answer model. */
+  get expandModel() {
+    return str("FUNDAMENTOS_EXPAND_MODEL", "google/gemini-2.5-flash-lite");
   },
   get embedModel() {
     return str("FUNDAMENTOS_EMBED_MODEL", "google/text-multilingual-embedding-002");
+  },
+  /** Optional cap on Gemini 2.5 "thinking" tokens for the answer call (cost control when the chat model is gemini-2.5-flash). Unset = model default. */
+  get thinkingBudget(): number | null {
+    const raw = typeof process !== "undefined" ? process.env.FUNDAMENTOS_THINKING_BUDGET : undefined;
+    const n = raw ? Number(raw) : NaN;
+    if (Number.isFinite(n) && n >= 0) return n;
+    // Default for gemini-2.5-flash: a small thinking budget (faithfulness on doctrinal nuance at ~5x less
+    // cost/latency than unlimited thinking). Other models: provider default.
+    return this.chatModel === "google/gemini-2.5-flash" ? 512 : null;
   },
   /** Must match `vector(768)` in migrations/0031_fundamentos.sql. */
   embedDims: 768,

@@ -161,3 +161,120 @@ describe("fundamentos unanswered log", async () => {
     assert.doesNotMatch(h, /user-123/);
   });
 });
+
+import { guessLanguage, parseLanguage, resolveAnswerLanguage } from "./conversation.ts";
+import { dotRefsToColon, rankSourceRefs } from "./refrank.ts";
+import { hasLessonNarration, looksLikeNoInfoAnswer, stripLessonNarration } from "./grounding.ts";
+
+const hitsIn = (body: string) => {
+  const re = /(Lucas|Romanos|1 Coríntios)\s+(\d+)[.:](\d+)(?:-(\d+))?/g;
+  const ids: Record<string, string> = { Lucas: "LUK", Romanos: "ROM", "1 Coríntios": "1CO" };
+  return [...body.matchAll(re)].map((m) => ({ start: m.index!, length: m[0].length, text: m[0], bookId: ids[m[1]], chapter: Number(m[2]), verseStart: Number(m[3]), verseEnd: m[4] ? Number(m[4]) : null }));
+};
+
+describe("KA-28 answer language follows the question", () => {
+  it("parses the model's language tag", () => {
+    assert.equal(parseLanguage("pt"), "pt");
+    assert.equal(parseLanguage("pt-BR"), "pt");
+    assert.equal(parseLanguage("EN"), "en");
+    assert.equal(parseLanguage("español"), "es");
+    assert.equal(parseLanguage("unclear"), null);
+    assert.equal(parseLanguage(""), null);
+    assert.equal(parseLanguage(undefined), null);
+  });
+  it("guesses the language offline and stays null when unsure", () => {
+    assert.equal(guessLanguage("Eu divorciei da minha esposa. Posso casar novamente?"), "pt");
+    assert.equal(guessLanguage("Can I get married again after a divorce?"), "en");
+    assert.equal(guessLanguage("¿Puedo casarme de nuevo después del divorcio?"), "es");
+    assert.equal(guessLanguage("batismo"), null);
+    assert.equal(guessLanguage("ok"), null);
+  });
+  it("question language wins; app locale is only the fallback", () => {
+    assert.equal(resolveAnswerLanguage("pt", "Can I get married again?", "en"), "pt");
+    assert.equal(resolveAnswerLanguage(null, "Eu divorciei da minha esposa. Posso casar novamente?", "en"), "pt");
+    assert.equal(resolveAnswerLanguage(null, "¿Puedo casarme de nuevo después del divorcio?", "pt"), "es");
+    assert.equal(resolveAnswerLanguage(null, "batismo", "en"), "en");
+  });
+  it("sanitizeExpansion carries the language through", () => {
+    const out = sanitizeExpansion({ standalone: "x", variants: ["a b c"], language: "es" }, "pregunta", []);
+    assert.equal(out.language, "es");
+    assert.equal(sanitizeExpansion({ standalone: "x", variants: [] }, "q", []).language, null);
+  });
+});
+
+describe("KA-28 refs ranked by relevance to the answer", () => {
+  const chunk0 = {
+    marker: 1,
+    body: [
+      "“Quem repudiar sua mulher e casar com outra comete adultério” Lucas 16.18.",
+      "Muito texto sobre outro assunto, a lista de pecados dos injustos que não herdarão o reino, os impuros e os idólatras 1 Coríntios 6:9.",
+      "“a mulher casada está ligada pela lei ao marido enquanto ele vive; mas, se o marido morrer, estará livre da lei e poderá contrair novas núpcias” Romanos 7.1-3.",
+    ].join("\n"),
+  };
+  const chunk = { ...chunk0, hits: hitsIn(chunk0.body) };
+  it("puts the verses the answer is built on first and drops passing mentions", () => {
+    const ranked = rankSourceRefs([chunk], "A mulher casada está ligada ao marido enquanto ele vive; se o marido morrer, fica livre e pode contrair novas núpcias. Quem repudiar a mulher e casar com outra comete adultério.", 3);
+    assert.ok(ranked.length >= 2);
+    assert.equal(ranked[0].bookId, "ROM");
+    assert.ok(!ranked.some((r) => r.bookId === "1CO"));
+  });
+  it("returns nothing when no ref relates to the answer", () => {
+    assert.deepEqual(rankSourceRefs([chunk], "Texto sem relação alguma.", 3), []);
+  });
+});
+
+describe("KA-28 dotted verses in the material", () => {
+  it("rewrites 'Mateus 19.9' to colon notation without moving offsets", () => {
+    const src = "Veja Mateus 19.9. Também Lucas 16.18; Romanos 7.1-3 e 1 Coríntios 6.9.";
+    const out = dotRefsToColon(src);
+    assert.equal(out, "Veja Mateus 19:9. Também Lucas 16:18; Romanos 7:1-3 e 1 Coríntios 6:9.");
+    assert.equal(out.length, src.length);
+  });
+  it("leaves numbers that do not follow a word alone", () => {
+    assert.equal(dotRefsToColon("(3.1)"), "(3.1)");
+    assert.equal(dotRefsToColon("1.000"), "1.000");
+  });
+});
+
+describe("KA-28 never narrates 'o material'", () => {
+  it("states the teaching directly (pt/en/es)", () => {
+    const a = stripLessonNarration("O vínculo é indissolúvel [1]. O material enfatiza que não se deve casar de novo [2].");
+    assert.equal(a.text, "O vínculo é indissolúvel [1]. Não se deve casar de novo [2].");
+    assert.equal(stripLessonNarration("The material clarifies that adultery does not end a marriage [1].").text, "Adultery does not end a marriage [1].");
+    assert.equal(stripLessonNarration("El material explica que la muerte libera [1].").text, "La muerte libera [1].");
+    assert.equal(stripLessonNarration("A morte libera, segundo o material, o cônjuge [1].").text, "A morte libera o cônjuge [1].");
+    assert.ok(hasLessonNarration("O material explica que isso é assim."));
+    assert.ok(hasLessonNarration("A paz vem de Deus [1]. O material desaconselha o namoro [2]."));
+    assert.ok(!hasLessonNarration("Usar material de higiene é bom."));
+  });
+  it("rewrites mid-sentence 'o material <verbo>' and drops 'nos trechos'", () => {
+    const a = stripLessonNarration('Por isso, o material sugere o termo "compromisso" [1].');
+    assert.equal(a.text, 'Por isso, sugere-se o termo "compromisso" [1].');
+    assert.ok(hasLessonNarration('Por isso, o material sugere o termo "compromisso" [1].'));
+    assert.equal(stripLessonNarration("O material desaconselha o namoro [2].").text, "Desaconselha-se o namoro [2].");
+    assert.equal(stripLessonNarration("El material sugiere el término compromiso [1].").text, "Se sugiere el término compromiso [1].");
+    assert.equal(stripLessonNarration("The material suggests the term commitment [1].").text, "It is suggested that the term commitment [1].");
+    const b = stripLessonNarration("Há diferentes destinos e estados descritos nos trechos [1, 2].");
+    assert.equal(b.text, "Há diferentes destinos e estados descritos [1, 2].");
+    assert.ok(hasLessonNarration("Há diferentes destinos descritos nos trechos [1]."));
+    assert.ok(!hasLessonNarration(b.text));
+  });
+});
+
+describe("KA-28 off-topic answers written as 'o material não trata disso' are refusals", () => {
+  it("detects a first sentence that only says the source lacks the topic", () => {
+    assert.ok(looksLikeNoInfoAnswer("O material não fornece instruções sobre como fazer um bolo de chocolate [1, 2]. Ele fala de outra coisa [1]."));
+    assert.ok(looksLikeNoInfoAnswer("The material does not provide information about the World Cup."));
+    assert.ok(looksLikeNoInfoAnswer("El texto no trata de ese tema."));
+    assert.ok(!looksLikeNoInfoAnswer("O batismo é para quem se arrependeu [1]. O material não fornece detalhes sobre a data [2]."));
+    assert.ok(!looksLikeNoInfoAnswer("Não se deve casar de novo enquanto o cônjuge viver [1]."));
+  });
+});
+
+describe("KA-28 tidy spacing", () => {
+  it("restores a missing space or line break after a citation marker", async () => {
+    const { tidySpacing } = await import("./grounding.ts");
+    assert.equal(tidySpacing("morrerem fisicamente [1].Após a morte [2]. É importante [2].Referências: Atos 2:27."), "morrerem fisicamente [1]. Após a morte [2]. É importante [2].\n\nReferências: Atos 2:27.");
+    assert.equal(tidySpacing("Normal [1]. Frase [2]."), "Normal [1]. Frase [2].");
+  });
+});
