@@ -509,3 +509,13 @@ export function looksLikeNoInfoAnswer(text: string): boolean {
   const first = text.trim().split(/(?<=[.!?])\s+/)[0] ?? "";
   return NO_INFO_RE.test(first) && NO_INFO_SUBJECT_RE.test(first);
 }
+
+/** Restores a missing space/line break: "fisicamente [1].Após" → "fisicamente [1]. Após"; "[3].Referências:" → "[3].\n\nReferências:". */
+export function tidySpacing(text: string): string {
+  return text
+    .replace(/([\]\)])\.(?=(?:Referências|References|Referencias):)/gu, "$1.\n\n")
+    .replace(/([\]\).!?])(?=\p{Lu}\p{Ll})/gu, (m, p1: string, offset: number, whole: string) => {
+      // "].Após" / ".Após": a sentence end glued to the next sentence.
+      return /[\]\)]/.test(p1) || (p1 === "." && /\]/.test(whole[offset - 1] ?? "")) ? `${p1} ` : m;
+    });
+}

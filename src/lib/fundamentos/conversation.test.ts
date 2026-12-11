@@ -270,3 +270,11 @@ describe("KA-28 off-topic answers written as 'o material não trata disso' are r
     assert.ok(!looksLikeNoInfoAnswer("Não se deve casar de novo enquanto o cônjuge viver [1]."));
   });
 });
+
+describe("KA-28 tidy spacing", () => {
+  it("restores a missing space or line break after a citation marker", async () => {
+    const { tidySpacing } = await import("./grounding.ts");
+    assert.equal(tidySpacing("morrerem fisicamente [1].Após a morte [2]. É importante [2].Referências: Atos 2:27."), "morrerem fisicamente [1]. Após a morte [2]. É importante [2].\n\nReferências: Atos 2:27.");
+    assert.equal(tidySpacing("Normal [1]. Frase [2]."), "Normal [1]. Frase [2].");
+  });
+});

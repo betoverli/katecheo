@@ -21,7 +21,7 @@ import {
   type LabeledChunk,
   type LessonGroup,
   type RetrievedChunk,
-  type SourceKind, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, looksLikeInstructionOverride, stripLessonNarration, looksLikeNoInfoAnswer, hasLessonNarration } from "./grounding";
+  type SourceKind, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, looksLikeInstructionOverride, stripLessonNarration, looksLikeNoInfoAnswer, hasLessonNarration, tidySpacing } from "./grounding";
 import { findAnswerBibleRefs, type AnswerBibleRef } from "./refs";
 import { rankSourceRefs } from "./refrank";
 import { formatPassageById } from "@/lib/bible/passage";
@@ -540,6 +540,8 @@ export async function askFundamentos(
     grounded.text = appendSourceRefs(bodyOnly, fromChunks, locale);
   }
   grounded.text = localizeRefs(dropRefOnlySentences(grounded.text, locale), locale);
+  grounded.text = tidySpacing(grounded.text);
+
   const bibleRefs = findAnswerBibleRefs(grounded.text, locale).filter((r) => refSupportedBy(r, sourceRefs));
   const sources = await sourcesByIds(sql, [...new Set(cited.map((c) => c.sourceId))]);
   const cards = grounded.lessonKeys.map((key, i) => {
