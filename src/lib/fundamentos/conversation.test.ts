@@ -278,3 +278,50 @@ describe("KA-28 tidy spacing", () => {
     assert.equal(tidySpacing("Normal [1]. Frase [2]."), "Normal [1]. Frase [2].");
   });
 });
+
+describe("KA-29 readable paragraphs", () => {
+  it("splits a long single-paragraph answer into short paragraphs of 2–3 sentences", async () => {
+    const { formatAnswerParagraphs, splitAnswerSentences } = await import("./grounding.ts");
+    const one =
+      "O batismo em Cristo é o meio pelo qual somos unidos a Ele [1]. Ele é mais do que um ato simbólico [2]. Através do batismo, ocorre o milagre do novo nascimento [1]. Este batismo nos reveste de Cristo, conforme Gálatas 3:26–27 [1]. Jesus ordenou que seus discípulos batizassem [2]. A sequência é crer e ser batizado, como em Marcos 16:16 [2]. Pedro instruiu ao arrependimento e ao batismo, conforme Atos 2:38 [2, 1]. O batismo faz o Espírito Santo vir habitar em nós [1].";
+    const out = formatAnswerParagraphs(one);
+    const paras = out.split("\n\n");
+    assert.ok(paras.length >= 3, out);
+    for (const p of paras) assert.ok(splitAnswerSentences(p).length <= 3, p);
+    // Only whitespace changes.
+    assert.equal(out.replace(/\s+/g, " "), one);
+    assert.equal(formatAnswerParagraphs(out), out);
+  });
+
+  it("keeps short answers in one paragraph and the refs line as its own paragraph", async () => {
+    const { formatAnswerParagraphs } = await import("./grounding.ts");
+    assert.equal(formatAnswerParagraphs("Deus é amor [1]. Ele nos amou primeiro [1]."), "Deus é amor [1]. Ele nos amou primeiro [1].");
+    const withRefs = "A [1]. B [1]. C [1]. D [1].\nReferências: Atos 2:38 [1].";
+    const out = formatAnswerParagraphs(withRefs);
+    assert.ok(out.endsWith("\n\nReferências: Atos 2:38 [1]."), out);
+    assert.equal(out.split("\n\n").length, 3, out);
+  });
+
+  it("turns single newlines between sentences into paragraph breaks and keeps short lists", async () => {
+    const { formatAnswerParagraphs } = await import("./grounding.ts");
+    assert.equal(formatAnswerParagraphs("Primeira frase [1].\nSegunda frase [1]."), "Primeira frase [1].\n\nSegunda frase [1].");
+    assert.equal(formatAnswerParagraphs("Texto [1].\\n\\nOutro [1]."), "Texto [1].\n\nOutro [1].");
+    const list = "Os passos são estes [1]:\n\n1. Ouvir a Palavra [1].\n2. Guardar a Palavra [1].\n3. Praticar a Palavra [1].";
+    assert.equal(formatAnswerParagraphs(list), list);
+  });
+
+  it("does not split on abbreviations, Bible refs or quotes", async () => {
+    const { splitAnswerSentences } = await import("./grounding.ts");
+    const s = splitAnswerSentences('Jesus disse: “Portanto o que Deus uniu, não separe o homem” (Marcos 10:9) [2, 3]. Isso vale para todos [1]. Cf. Lucas 16:18 [1].');
+    assert.equal(s.length, 3, JSON.stringify(s));
+    assert.equal(s[0], 'Jesus disse: “Portanto o que Deus uniu, não separe o homem” (Marcos 10:9) [2, 3].');
+  });
+
+  it("existing guards keep blank-line paragraph breaks", async () => {
+    const { dropUncitedSentences, stripLessonNarration, tidySpacing } = await import("./grounding.ts");
+    const t = "Primeira frase longa o bastante aqui [1].\n\nSegunda frase longa o bastante aqui [1].\n\nReferências: Atos 2:38 [1].";
+    assert.equal(dropUncitedSentences(t).text, t);
+    assert.equal(stripLessonNarration(t).text, t);
+    assert.equal(tidySpacing(t), t);
+  });
+});

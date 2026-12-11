@@ -519,3 +519,86 @@ export function tidySpacing(text: string): string {
       return /[\]\)]/.test(p1) || (p1 === "." && /\]/.test(whole[offset - 1] ?? "")) ? `${p1} ` : m;
     });
 }
+
+const REFS_LINE_START = /^\s*(?:Referências|References|Referencias)\s*:/u;
+const LIST_ITEM = /^\s*(?:[-*•–]|\d{1,2}[.)])\s+/u;
+/** Abbreviations whose final dot is not a sentence end (pt/en/es). */
+const ABBREV = /(?:^|[\s("“«])(?:cf|ex|etc|p|pp|v|vv|cap|vs|Sr|Sra|Dr|Mr|Mrs|St|Mt|approx|aprox|i\.e|e\.g)\.$/iu;
+
+/** Splits a paragraph into sentences, keeping citation markers and punctuation with their sentence. */
+export function splitAnswerSentences(paragraph: string): string[] {
+  const text = paragraph.replace(/\s*\n\s*/g, " ").trim();
+  const out: string[] = [];
+  const re = /[.!?…]+["”’»)\]]*(?:\s*\[\d+(?:,\s*\d+)*\])?(?=\s+|$)/gu;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const end = (m.index ?? 0) + m[0].length;
+    const candidate = text.slice(last, end);
+    const next = text.slice(end).trimStart();
+    // Not a boundary: abbreviation, or the next token starts lowercase / with a citation marker.
+    if (ABBREV.test(candidate.trim()) || (next && !/^[\p{Lu}\p{N}"“«¿¡(\\[]/u.test(next))) continue;
+    if (candidate.trim()) out.push(candidate.trim());
+    last = end;
+  }
+  const tail = text.slice(last).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function chunkSentences(sentences: string[], max: number): string[][] {
+  const n = sentences.length;
+  if (n <= max) return [sentences];
+  const groups = Math.ceil(n / max);
+  const size = Math.ceil(n / groups);
+  const out: string[][] = [];
+  for (let i = 0; i < n; i += size) out.push(sentences.slice(i, i + size));
+  // Never leave a trailing one-sentence paragraph: borrow the previous paragraph's last sentence.
+  const prev = out[out.length - 2];
+  if (out.length > 1 && out[out.length - 1].length === 1 && prev.length >= 3) {
+    out[out.length - 1].unshift(prev.pop()!);
+  }
+  return out;
+}
+
+/**
+ * KA-29: readable layout. Paragraphs are separated by one blank line; a paragraph longer than
+ * `maxSentences` (default 3) is split into balanced paragraphs of 2–3 sentences, one idea each.
+ * Short answers (≤ 3 sentences) stay as they are. A short list written by the model keeps its
+ * items on consecutive lines. The closing "Referências:" line is always its own paragraph.
+ * Only whitespace changes: words, citation markers [n] and Bible refs are untouched.
+ */
+export function formatAnswerParagraphs(text: string, maxSentences = 3): string {
+  let t = text.replace(/\r\n?/g, "\n");
+  if (!t.includes("\n") && /\\n/.test(t)) t = t.replace(/\\n/g, "\n");
+  const lines = t.split("\n");
+  let refsLine = "";
+  const refsIdx = lines.findIndex((l) => REFS_LINE_START.test(l));
+  let bodyLines = lines;
+  if (refsIdx >= 0) {
+    refsLine = lines.slice(refsIdx).join(" ").replace(/\s+/g, " ").trim();
+    bodyLines = lines.slice(0, refsIdx);
+  }
+  // Blocks separated by blank lines; inside a block, single newlines also start a new paragraph
+  // unless the block is a list.
+  const blocks: string[] = [];
+  for (const block of bodyLines.join("\n").split(/\n\s*\n/)) {
+    const inner = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!inner.length) continue;
+    if (inner.filter((l) => LIST_ITEM.test(l)).length >= 2) {
+      blocks.push(inner.join("\n"));
+      continue;
+    }
+    blocks.push(...inner);
+  }
+  const paragraphs: string[] = [];
+  for (const block of blocks) {
+    if (block.includes("\n")) {
+      paragraphs.push(block);
+      continue;
+    }
+    for (const group of chunkSentences(splitAnswerSentences(block), maxSentences)) paragraphs.push(group.join(" "));
+  }
+  let result = paragraphs.join("\n\n");
+  if (refsLine) result = result ? `${result}\n\n${refsLine}` : refsLine;
+  return result.trim();
+}
