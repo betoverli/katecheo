@@ -377,10 +377,10 @@ final class FundamentosCycleRowView: UIView {
 
 /// Lesson row: cover thumbnail, "Lição N" overline, title, teacher (photo + name), what is available.
 final class FundamentosLessonRowView: UIView {
-    let thumb = FundamentosRemoteImageView()
+    let thumb = FundamentosRemoteImageView(frame: .zero)
     let overline = UILabel()
     let titleLabel = UILabel()
-    let avatar = FundamentosAvatarView()
+    let avatar = FundamentosAvatarView(frame: .zero)
     let authorLabel = UILabel()
     private let authorRow = UIStackView()
     private let badges = UIStackView()
@@ -724,7 +724,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
 
     private func build() {
         if let thumbURL = NativeAPIClient.fundamentosAssetURL(lesson.thumbUrl) {
-            let cover = FundamentosRemoteImageView()
+            let cover = FundamentosRemoteImageView(frame: .zero)
             cover.maxPixel = 1400
             cover.layer.cornerRadius = KCDesign.Radius.lg
             cover.layer.cornerCurve = .continuous
@@ -745,7 +745,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
         stack.addArrangedSubview(titleLabel)
 
         if let author = FundamentosFormat.author(lesson.author) {
-            let avatar = FundamentosAvatarView()
+            let avatar = FundamentosAvatarView(frame: .zero)
             avatar.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 avatar.widthAnchor.constraint(equalToConstant: 36),
