@@ -632,6 +632,8 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         title = FundamentosL10n.s("Fundamentos")
         navigationItem.largeTitleDisplayMode = .always
         navigationItem.backButtonTitle = FundamentosL10n.s("Fundamentos")
+        // Back button on pushed screens is just "‹" so it never collides with their titles.
+        navigationItem.backButtonDisplayMode = .minimal
         navigationController?.navigationBar.prefersLargeTitles = true
         view.accessibilityIdentifier = "fundamentos.screen"
 
@@ -976,7 +978,8 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         let scroller = UIScrollView()
         scroller.showsHorizontalScrollIndicator = false
         scroller.alwaysBounceHorizontal = true
-        scroller.clipsToBounds = false
+        // Clip to the strip (inset by the card padding) so scrolled chips never spill past the card edge.
+        scroller.clipsToBounds = true
         let row = UIStackView()
         row.axis = .horizontal
         row.spacing = KCDesign.Space.xs

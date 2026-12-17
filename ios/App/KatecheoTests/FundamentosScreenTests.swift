@@ -628,12 +628,21 @@ final class FundamentosScreenTests: XCTestCase {
 
                 // Dark mode, larger text.
                 nav.popToRootViewController(animated: false)
+                // Let the pop settle on the home (large title + search) before pushing again.
+                tabs.view.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
                 window.overrideUserInterfaceStyle = .dark
                 let dark = FundamentosLessonViewController(lesson: catalog.cycles[0].lessons[0])
                 dark.testing_disableAutoState = true
                 nav.pushViewController(dark, animated: false)
+                dark.loadViewIfNeeded()
                 tabs.view.layoutIfNeeded()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                let darkTitle = try XCTUnwrap(Self.find("fundamentos.lesson.title", in: dark.view))
+                XCTAssertFalse(darkTitle.isHidden)
+                XCTAssertGreaterThan(darkTitle.bounds.height, 0)
+                XCTAssertLessThan(nav.navigationBar.frame.maxY, darkTitle.convert(darkTitle.bounds, to: nav.view).minY + 1,
+                                  "inline nav bar must not cover the lesson header")
                 if let image = Self.render(tabs.view, size: size) { Self.write(image, name: "fund-pt-lesson-dark.png", into: self) }
                 nav.popToRootViewController(animated: false)
                 tabs.view.layoutIfNeeded()

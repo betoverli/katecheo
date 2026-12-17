@@ -536,6 +536,7 @@ final class FundamentosCycleViewController: UIViewController, UITableViewDataSou
         KCChrome.styleScreen(view)
         title = FundamentosFormat.cycleLabel(cycle.number)
         navigationItem.largeTitleDisplayMode = .never
+        navigationItem.backButtonDisplayMode = .minimal
         view.accessibilityIdentifier = "fundamentos.cycle.\(cycle.number)"
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
@@ -555,6 +556,11 @@ final class FundamentosCycleViewController: UIViewController, UITableViewDataSou
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        FundamentosNavBar.settleInlineBarAfterTransition(for: self)
     }
 
     func numberOfSections(in tableView: UITableView) -> Int { 1 }
@@ -657,6 +663,40 @@ enum FundamentosPDFCache {
     }
 }
 
+/// Pushed Fundamentos screens use an inline title. When pushed straight from the home (large title +
+/// search bar) after the home was restored by a pop, iOS 26 can leave the bar background at the
+/// home's large-title + search height, covering the top of the pushed screen. Re-laying out the bar
+/// once the push settled collapses it to the inline height.
+@MainActor
+enum FundamentosNavBar {
+    static func settleInlineBar(for vc: UIViewController) {
+        guard let nav = vc.navigationController, nav.topViewController === vc else { return }
+        let bar = nav.navigationBar
+        // Make the bar re-evaluate its height for the inline item. The bar keeps preferring large
+        // titles so the home still shows its large title when the user goes back.
+        let preferred = bar.prefersLargeTitles
+        vc.navigationItem.largeTitleDisplayMode = .never
+        bar.prefersLargeTitles = false
+        bar.setNeedsLayout()
+        bar.layoutIfNeeded()
+        bar.prefersLargeTitles = preferred
+        bar.setNeedsLayout()
+        bar.layoutIfNeeded()
+        nav.view.setNeedsLayout()
+        nav.view.layoutIfNeeded()
+        vc.view.setNeedsLayout()
+        vc.view.layoutIfNeeded()
+    }
+
+    static func settleInlineBarAfterTransition(for vc: UIViewController) {
+        settleInlineBar(for: vc)
+        DispatchQueue.main.async { [weak vc] in
+            guard let vc else { return }
+            settleInlineBar(for: vc)
+        }
+    }
+}
+
 // MARK: - Lesson detail
 
 final class FundamentosLessonViewController: UIViewController, QLPreviewControllerDataSource {
@@ -708,6 +748,11 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
         ])
         build()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        FundamentosNavBar.settleInlineBarAfterTransition(for: self)
     }
 
     // MARK: Layout
