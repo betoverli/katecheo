@@ -1,0 +1,992 @@
+import QuickLook
+import UIKit
+
+// KA-27 — Fundamentos browse: cycles → lessons → lesson detail (cover, teacher, description,
+// PDF via QuickLook, video / live / Spotify links, "ask about this lesson"). UIKit only.
+
+typealias FundamentosLesson = NativeAPIClient.FundamentosCatalogLessonDTO
+typealias FundamentosCycle = NativeAPIClient.FundamentosCycleDTO
+typealias FundamentosCatalog = NativeAPIClient.FundamentosCatalogDTO
+
+// MARK: - Catalog cache (memory + disk)
+
+/// Opens instantly from memory or a small JSON file in Caches; the network refresh replaces both.
+@MainActor
+enum FundamentosCatalogStore {
+    private static var memory: FundamentosCatalog?
+
+    static var fileURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("fundamentos-catalog-v1.json")
+    }
+
+    static func cached() -> FundamentosCatalog? {
+        if let memory { return memory }
+        guard let url = fileURL,
+              let data = try? Data(contentsOf: url),
+              let dto = try? NativeAPIClient.decodeFundamentosCatalog(data: data)
+        else { return nil }
+        memory = dto
+        return dto
+    }
+
+    static func store(_ dto: FundamentosCatalog) {
+        memory = dto
+        guard let url = fileURL, let data = try? JSONEncoder().encode(dto) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func refresh() async throws -> FundamentosCatalog {
+        let dto = try await NativeAPIClient.fetchFundamentosCatalog()
+        store(dto)
+        return dto
+    }
+
+    /// Test seam: forget the in-memory copy (the disk file is left alone).
+    static func testing_resetMemory() { memory = nil }
+}
+
+// MARK: - Search
+
+/// Accent/case-insensitive search over lesson number, title, teacher and cycle.
+enum FundamentosSearch {
+    private static let stopWords: Set<String> = [
+        "licao", "licoes", "leccion", "lecciones", "lesson", "lessons", "ciclo", "ciclos", "cycle", "cycles", "pastor", "por", "by",
+    ]
+
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: Locale(identifier: "pt_BR"))
+            .lowercased()
+    }
+
+    static func tokens(_ query: String) -> [String] {
+        fold(query)
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+            .filter { !stopWords.contains($0) }
+    }
+
+    static func lessons(in catalog: FundamentosCatalog, matching query: String) -> [FundamentosLesson] {
+        let toks = tokens(query)
+        guard !toks.isEmpty else { return [] }
+        var out: [FundamentosLesson] = []
+        for cycle in catalog.cycles {
+            let cycleText = "\(cycle.number) \(cycle.title)"
+            for lesson in cycle.lessons where matches(lesson, extra: cycleText, tokens: toks) {
+                out.append(lesson)
+            }
+        }
+        for lesson in catalog.extras where matches(lesson, extra: "", tokens: toks) {
+            out.append(lesson)
+        }
+        return out
+    }
+
+    static func matches(_ lesson: FundamentosLesson, extra: String, tokens: [String]) -> Bool {
+        let numberText = lesson.number.map { String($0) } ?? String(lesson.lessonKey.dropFirst())
+        let haystack = fold([numberText, lesson.title, lesson.author ?? "", lesson.cycleTitle ?? "", extra].joined(separator: " "))
+        let words = Set(haystack.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        return tokens.allSatisfy { token in
+            // Numbers match whole words only ("10" must not hit lesson 105).
+            token.allSatisfy(\.isNumber) ? words.contains(token) : haystack.contains(token)
+        }
+    }
+}
+
+// MARK: - Formatting
+
+enum FundamentosFormat {
+    static func cycleLabel(_ number: Int) -> String {
+        FundamentosL10n.s("Ciclo \(number)")
+    }
+
+    static func cycleLine(number: Int?, title: String?) -> String? {
+        let t = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch (number, t.isEmpty) {
+        case let (n?, false): return FundamentosL10n.s("Ciclo \(n) · \(t)")
+        case let (n?, true): return cycleLabel(n)
+        case (nil, false): return t
+        default: return nil
+        }
+    }
+
+    static func lessonCount(_ count: Int) -> String {
+        count == 1 ? FundamentosL10n.s("1 lição") : FundamentosL10n.s("\(count) lições")
+    }
+
+    /// "Lição 105", "Lição 1.1" (decimal records keep their key), nil for specials.
+    static func lessonLabel(_ lesson: FundamentosLesson) -> String? {
+        if let n = lesson.number { return FundamentosL10n.s("Lição \(n)") }
+        let key = lesson.lessonKey
+        guard key.hasPrefix("L") else { return nil }
+        let rest = String(key.dropFirst())
+        guard !rest.isEmpty, rest.allSatisfy({ $0.isNumber || $0 == "." }) else { return nil }
+        return FundamentosL10n.s("Lição \(rest)")
+    }
+
+    /// Title without the "1.1 · " prefix decimal records carry (the label already says it).
+    static func displayTitle(_ lesson: FundamentosLesson) -> String {
+        let title = lesson.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if lesson.number == nil, lesson.lessonKey.hasPrefix("L") {
+            let prefix = String(lesson.lessonKey.dropFirst()) + " · "
+            if title.hasPrefix(prefix) { return String(title.dropFirst(prefix.count)) }
+        }
+        return title
+    }
+
+    static func duration(_ seconds: Int?) -> String? {
+        guard let seconds, seconds > 0 else { return nil }
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = seconds >= 3600 ? [.hour, .minute] : [.minute]
+        formatter.unitsStyle = .short
+        var calendar = Calendar.current
+        calendar.locale = FundamentosL10n.locale
+        formatter.calendar = calendar
+        return formatter.string(from: TimeInterval(max(seconds, 60)))
+    }
+
+    static func author(_ name: String?) -> String? {
+        guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return FundamentosL10n.s("por \(name)")
+    }
+
+    /// Text placed in the question bar by "Ask about this lesson".
+    static func askPrefill(_ lesson: FundamentosLesson) -> String {
+        let title = displayTitle(lesson)
+        if let n = lesson.number { return FundamentosL10n.s("Sobre a lição \(n), “\(title)”: ") }
+        return FundamentosL10n.s("Sobre “\(title)”: ")
+    }
+}
+
+// MARK: - Images (async + NSCache)
+
+@MainActor
+final class FundamentosImageLoader {
+    static let shared = FundamentosImageLoader()
+
+    private let cache = NSCache<NSString, UIImage>()
+    private var inflight: [NSString: Task<UIImage?, Never>] = [:]
+    var session: URLSession = .shared
+
+    init() {
+        cache.countLimit = 400
+    }
+
+    private func key(_ url: URL, _ maxPixel: CGFloat) -> NSString {
+        "\(Int(maxPixel))|\(url.absoluteString)" as NSString
+    }
+
+    func cachedImage(_ url: URL, maxPixel: CGFloat) -> UIImage? {
+        cache.object(forKey: key(url, maxPixel))
+    }
+
+    func image(_ url: URL, maxPixel: CGFloat) async -> UIImage? {
+        let k = key(url, maxPixel)
+        if let hit = cache.object(forKey: k) { return hit }
+        if let running = inflight[k] { return await running.value }
+        let session = self.session
+        let task = Task<UIImage?, Never> {
+            guard let result = try? await session.data(from: url),
+                  let http = result.1 as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let image = UIImage(data: result.0)
+            else { return nil }
+            let pixelWidth = image.size.width * image.scale
+            guard pixelWidth > maxPixel, image.size.width > 0 else { return image }
+            let target = CGSize(width: maxPixel, height: (maxPixel * image.size.height / image.size.width).rounded())
+            return await image.byPreparingThumbnail(ofSize: target) ?? image
+        }
+        inflight[k] = task
+        let result = await task.value
+        inflight[k] = nil
+        if let result { cache.setObject(result, forKey: k) }
+        return result
+    }
+}
+
+/// Image view that loads a remote image once (cached), with a quiet symbol placeholder.
+class FundamentosRemoteImageView: UIImageView {
+    private var task: Task<Void, Never>?
+    private(set) var currentURL: URL?
+    var maxPixel: CGFloat = 300
+    var placeholderSymbol = "photo"
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        isAccessibilityElement = false
+        showPlaceholder()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func setURL(_ url: URL?) {
+        if let url, url == currentURL, contentMode == .scaleAspectFill { return }
+        task?.cancel()
+        currentURL = url
+        guard let url else {
+            showPlaceholder()
+            return
+        }
+        if let hit = FundamentosImageLoader.shared.cachedImage(url, maxPixel: maxPixel) {
+            show(hit)
+            return
+        }
+        showPlaceholder()
+        let pixels = maxPixel
+        task = Task { @MainActor [weak self] in
+            let loaded = await FundamentosImageLoader.shared.image(url, maxPixel: pixels)
+            guard let self, !Task.isCancelled, self.currentURL == url, let loaded else { return }
+            UIView.transition(with: self, duration: 0.18, options: .transitionCrossDissolve) {
+                self.show(loaded)
+            }
+        }
+    }
+
+    func showPlaceholder() {
+        backgroundColor = .secondarySystemFill
+        tintColor = .tertiaryLabel
+        contentMode = .center
+        image = UIImage(systemName: placeholderSymbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))
+    }
+
+    private func show(_ loaded: UIImage) {
+        backgroundColor = .clear
+        contentMode = .scaleAspectFill
+        image = loaded
+    }
+}
+
+/// Circular teacher photo.
+final class FundamentosAvatarView: FundamentosRemoteImageView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        placeholderSymbol = "person.fill"
+        maxPixel = 192
+        showPlaceholder()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+    }
+}
+
+// MARK: - Rows
+
+/// Tappable row container (cycle or lesson) used inside the home cards.
+final class FundamentosTapRow: UIControl {
+    private let action: () -> Void
+
+    init(content: UIView, inset: NSDirectionalEdgeInsets, action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        content.isUserInteractionEnabled = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor, constant: inset.top),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset.leading),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset.trailing),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset.bottom),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? KCDesign.accentSoft : .clear }
+    }
+
+    @objc private func tapped() {
+        KCHaptics.selection()
+        action()
+    }
+}
+
+/// Cycle row: number badge, title, lesson count, chevron.
+final class FundamentosCycleRowView: UIView {
+    let titleLabel = UILabel()
+    let countLabel = UILabel()
+
+    init(cycle: FundamentosCycle) {
+        super.init(frame: .zero)
+        cycleName = FundamentosFormat.cycleLabel(cycle.number)
+        let badge = UILabel()
+        badge.text = "\(cycle.number)"
+        badge.font = KCDesign.preferred(.subheadline, weight: .bold)
+        badge.adjustsFontForContentSizeCategory = true
+        badge.textColor = KCDesign.accent
+        badge.textAlignment = .center
+        badge.backgroundColor = KCDesign.accentSoft
+        badge.layer.cornerRadius = 16
+        badge.layer.masksToBounds = true
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            badge.widthAnchor.constraint(equalToConstant: 32),
+            badge.heightAnchor.constraint(equalToConstant: 32),
+        ])
+
+        titleLabel.text = cycle.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        titleLabel.font = KCDesign.preferred(.body, weight: .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
+        titleLabel.textColor = .label
+        countLabel.text = FundamentosFormat.lessonCount(cycle.lessons.count)
+        countLabel.font = KCDesign.caption()
+        countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.textColor = .secondaryLabel
+
+        let texts = UIStackView(arrangedSubviews: [titleLabel, countLabel])
+        texts.axis = .vertical
+        texts.spacing = 2
+
+        let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
+        chevron.tintColor = .tertiaryLabel
+        chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+        chevron.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = UIStackView(arrangedSubviews: [badge, texts, chevron])
+        row.axis = .horizontal
+        row.spacing = KCDesign.Space.sm
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    var accessibilitySummary: String {
+        [cycleName, titleLabel.text, countLabel.text]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private var cycleName = ""
+}
+
+/// Lesson row: cover thumbnail, "Lição N" overline, title, teacher (photo + name), what is available.
+final class FundamentosLessonRowView: UIView {
+    let thumb = FundamentosRemoteImageView()
+    let overline = UILabel()
+    let titleLabel = UILabel()
+    let avatar = FundamentosAvatarView()
+    let authorLabel = UILabel()
+    private let authorRow = UIStackView()
+    private let badges = UIStackView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        thumb.maxPixel = 300
+        thumb.layer.cornerRadius = KCDesign.Radius.sm
+        thumb.layer.cornerCurve = .continuous
+        thumb.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            thumb.widthAnchor.constraint(equalToConstant: 96),
+            thumb.heightAnchor.constraint(equalTo: thumb.widthAnchor, multiplier: 9.0 / 16.0),
+        ])
+
+        overline.font = KCDesign.preferred(.caption1, weight: .semibold)
+        overline.adjustsFontForContentSizeCategory = true
+        overline.textColor = KCDesign.accent
+        overline.numberOfLines = 0
+        titleLabel.font = KCDesign.preferred(.subheadline, weight: .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 0
+        authorLabel.font = KCDesign.caption()
+        authorLabel.adjustsFontForContentSizeCategory = true
+        authorLabel.textColor = .secondaryLabel
+        authorLabel.numberOfLines = 0
+
+        avatar.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            avatar.widthAnchor.constraint(equalToConstant: 20),
+            avatar.heightAnchor.constraint(equalToConstant: 20),
+        ])
+        authorRow.axis = .horizontal
+        authorRow.spacing = 6
+        authorRow.alignment = .center
+        authorRow.addArrangedSubview(avatar)
+        authorRow.addArrangedSubview(authorLabel)
+
+        badges.axis = .horizontal
+        badges.spacing = KCDesign.Space.xs
+        badges.alignment = .center
+
+        let texts = UIStackView(arrangedSubviews: [overline, titleLabel, authorRow, badges])
+        texts.axis = .vertical
+        texts.spacing = 4
+        texts.alignment = .leading
+
+        let row = UIStackView(arrangedSubviews: [thumb, texts])
+        row.axis = .horizontal
+        row.spacing = KCDesign.Space.sm
+        row.alignment = .top
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ lesson: FundamentosLesson, showCycle: Bool) {
+        var top = [FundamentosFormat.lessonLabel(lesson)]
+        if showCycle, let n = lesson.cycleNumber { top.append(FundamentosFormat.cycleLabel(n)) }
+        let overlineText = top.compactMap { $0 }.joined(separator: " · ")
+        overline.text = overlineText
+        overline.isHidden = overlineText.isEmpty
+        titleLabel.text = FundamentosFormat.displayTitle(lesson)
+        if let author = lesson.author?.trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
+            authorLabel.text = author
+            avatar.setURL(NativeAPIClient.fundamentosAssetURL(lesson.authorAvatarUrl))
+            authorRow.isHidden = false
+        } else {
+            authorRow.isHidden = true
+        }
+        thumb.setURL(NativeAPIClient.fundamentosAssetURL(lesson.thumbUrl))
+
+        badges.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        var available: [String] = []
+        func badge(_ symbol: String, _ name: String) {
+            let icon = UIImageView(image: UIImage(systemName: symbol))
+            icon.tintColor = .tertiaryLabel
+            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption1)
+            icon.isAccessibilityElement = false
+            badges.addArrangedSubview(icon)
+            available.append(name)
+        }
+        if lesson.pdfUrl != nil { badge("doc.text", FundamentosL10n.s("Apostila")) }
+        if lesson.source("edited") != nil { badge("play.rectangle", FundamentosL10n.s("Vídeo")) }
+        if lesson.source("live") != nil { badge("dot.radiowaves.left.and.right", FundamentosL10n.s("Live")) }
+        badges.isHidden = badges.arrangedSubviews.isEmpty
+        accessibilitySummary = ([overlineText, titleLabel.text ?? "", authorRow.isHidden ? "" : (authorLabel.text ?? "")] + available)
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    private(set) var accessibilitySummary = ""
+}
+
+/// Table cell wrapping a lesson row (cycle screen).
+final class FundamentosLessonCell: UITableViewCell {
+    static let reuseID = "fundamentos.lessonCell"
+    let row = FundamentosLessonRowView()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        kcApplyThemedGroupedCell()
+        accessoryType = .disclosureIndicator
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        let margins = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: margins.topAnchor, constant: 2),
+            row.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            row.bottomAnchor.constraint(equalTo: margins.bottomAnchor, constant: -2),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        kcApplyWarmSelectionBackground(style: .grouped, state: state)
+    }
+
+    func configure(_ lesson: FundamentosLesson, showCycle: Bool = false) {
+        row.configure(lesson, showCycle: showCycle)
+        accessibilityLabel = row.accessibilitySummary
+        accessibilityIdentifier = "fundamentos.browse.\(lesson.lessonKey)"
+    }
+}
+
+// MARK: - Cycle screen
+
+final class FundamentosCycleViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    let cycle: FundamentosCycle
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    var testing_disableAutoState = false
+
+    init(cycle: FundamentosCycle) {
+        self.cycle = cycle
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        KCChrome.styleScreen(view)
+        title = FundamentosFormat.cycleLabel(cycle.number)
+        navigationItem.largeTitleDisplayMode = .never
+        view.accessibilityIdentifier = "fundamentos.cycle.\(cycle.number)"
+
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        KCChrome.styleGroupedTable(tableView)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 96
+        tableView.sectionHeaderHeight = UITableView.automaticDimension
+        tableView.estimatedSectionHeaderHeight = 72
+        tableView.register(FundamentosLessonCell.self, forCellReuseIdentifier: FundamentosLessonCell.reuseID)
+        tableView.accessibilityIdentifier = "fundamentos.cycle.table"
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    func numberOfSections(in tableView: UITableView) -> Int { 1 }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { cycle.lessons.count }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: FundamentosLessonCell.reuseID, for: indexPath)
+        (cell as? FundamentosLessonCell)?.configure(cycle.lessons[indexPath.row])
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        let title = UILabel()
+        title.text = cycle.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        title.font = KCDesign.preferred(.title2, weight: .bold)
+        title.adjustsFontForContentSizeCategory = true
+        title.numberOfLines = 0
+        title.textColor = .label
+        title.accessibilityTraits = .header
+        let count = UILabel()
+        count.text = FundamentosFormat.lessonCount(cycle.lessons.count)
+        count.font = KCDesign.rowSubtitle()
+        count.adjustsFontForContentSizeCategory = true
+        count.textColor = .secondaryLabel
+        let stack = UIStackView(arrangedSubviews: [title, count])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let header = UIView()
+        header.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: header.topAnchor, constant: KCDesign.Space.xs),
+            stack.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -KCDesign.Space.sm),
+        ])
+        return header
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        KCHaptics.selection()
+        let detail = FundamentosLessonViewController(lesson: cycle.lessons[indexPath.row])
+        detail.testing_disableAutoState = testing_disableAutoState
+        navigationController?.pushViewController(detail, animated: true)
+    }
+}
+
+// MARK: - PDF cache
+
+/// Downloads a lesson PDF once into Caches/fundamentos-pdf with a readable file name
+/// (that name is what QuickLook and the share sheet show).
+enum FundamentosPDFCache {
+    static var directory: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("fundamentos-pdf", isDirectory: true)
+    }
+
+    static func fileName(for lesson: FundamentosLesson) -> String {
+        var parts = ["Fundamentos"]
+        if let label = FundamentosFormat.lessonLabel(lesson) { parts.append(label) }
+        parts.append(FundamentosFormat.displayTitle(lesson))
+        let raw = parts.joined(separator: " - ")
+        let banned = CharacterSet(charactersIn: "/\\:?%*|\"<>\n\r\t")
+        let cleaned = raw.unicodeScalars.map { banned.contains($0) ? "-" : String($0) }.joined()
+        return String(cleaned.prefix(120)).trimmingCharacters(in: .whitespaces) + ".pdf"
+    }
+
+    static func localFile(for lesson: FundamentosLesson) -> URL? {
+        let url = directory.appendingPathComponent(fileName(for: lesson))
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+              size.intValue > 1024
+        else { return nil }
+        return url
+    }
+
+    static func download(_ lesson: FundamentosLesson, session: URLSession = .shared) async throws -> URL {
+        if let existing = localFile(for: lesson) { return existing }
+        guard let raw = lesson.pdfUrl, let remote = NativeAPIClient.fundamentosAssetURL(raw) else {
+            throw URLError(.badURL)
+        }
+        let (temp, response) = try await session.download(from: remote)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        let handle = try FileHandle(forReadingFrom: temp)
+        let head = try handle.read(upToCount: 5) ?? Data()
+        try? handle.close()
+        guard head.starts(with: Array("%PDF".utf8)) else { throw URLError(.cannotDecodeContentData) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let dest = directory.appendingPathComponent(fileName(for: lesson))
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.copyItem(at: temp, to: dest)
+        return dest
+    }
+}
+
+// MARK: - Lesson detail
+
+final class FundamentosLessonViewController: UIViewController, QLPreviewControllerDataSource {
+    let lesson: FundamentosLesson
+    var testing_disableAutoState = false
+
+    private let scrollView = UIScrollView()
+    private let stack = UIStackView()
+    private var pdfButton: UIButton?
+    private var shareButton: UIButton?
+    private var previewURL: URL?
+    private var pdfTask: Task<Void, Never>?
+
+    init(lesson: FundamentosLesson) {
+        self.lesson = lesson
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        KCChrome.styleScreen(view)
+        title = FundamentosFormat.lessonLabel(lesson) ?? FundamentosL10n.s("Fundamentos")
+        navigationItem.largeTitleDisplayMode = .never
+        view.accessibilityIdentifier = "fundamentos.lessonDetail"
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        KCChrome.styleScrollSurface(scrollView)
+        view.addSubview(scrollView)
+        stack.axis = .vertical
+        stack.spacing = KCDesign.Space.sm
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(
+            top: KCDesign.Space.sm, leading: KCDesign.Space.md, bottom: KCDesign.Space.xl, trailing: KCDesign.Space.md
+        )
+        scrollView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+        ])
+        build()
+    }
+
+    // MARK: Layout
+
+    private func label(_ text: String, font: UIFont, color: UIColor = .label) -> UILabel {
+        let l = UILabel()
+        l.text = text
+        l.font = font
+        l.textColor = color
+        l.numberOfLines = 0
+        l.adjustsFontForContentSizeCategory = true
+        return l
+    }
+
+    private func build() {
+        if let thumbURL = NativeAPIClient.fundamentosAssetURL(lesson.thumbUrl) {
+            let cover = FundamentosRemoteImageView()
+            cover.maxPixel = 1400
+            cover.layer.cornerRadius = KCDesign.Radius.lg
+            cover.layer.cornerCurve = .continuous
+            cover.translatesAutoresizingMaskIntoConstraints = false
+            cover.heightAnchor.constraint(equalTo: cover.widthAnchor, multiplier: 9.0 / 16.0).isActive = true
+            cover.accessibilityIdentifier = "fundamentos.lesson.cover"
+            cover.setURL(thumbURL)
+            stack.addArrangedSubview(cover)
+            stack.setCustomSpacing(KCDesign.Space.md, after: cover)
+        }
+
+        if let cycle = FundamentosFormat.cycleLine(number: lesson.cycleNumber, title: lesson.cycleTitle) {
+            stack.addArrangedSubview(label(cycle, font: KCDesign.preferred(.footnote, weight: .semibold), color: KCDesign.accent))
+        }
+        let titleLabel = label(FundamentosFormat.displayTitle(lesson), font: KCDesign.preferred(.title2, weight: .bold))
+        titleLabel.accessibilityTraits = .header
+        titleLabel.accessibilityIdentifier = "fundamentos.lesson.title"
+        stack.addArrangedSubview(titleLabel)
+
+        if let author = FundamentosFormat.author(lesson.author) {
+            let avatar = FundamentosAvatarView()
+            avatar.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                avatar.widthAnchor.constraint(equalToConstant: 36),
+                avatar.heightAnchor.constraint(equalToConstant: 36),
+            ])
+            avatar.setURL(NativeAPIClient.fundamentosAssetURL(lesson.authorAvatarUrl))
+            let name = label(author, font: KCDesign.rowSubtitle(), color: .secondaryLabel)
+            let row = UIStackView(arrangedSubviews: [avatar, name])
+            row.axis = .horizontal
+            row.spacing = KCDesign.Space.xs
+            row.alignment = .center
+            row.isAccessibilityElement = true
+            row.accessibilityLabel = author
+            stack.addArrangedSubview(row)
+        }
+
+        if let description = lesson.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
+            let text = label(description, font: KCDesign.body())
+            text.accessibilityIdentifier = "fundamentos.lesson.description"
+            stack.setCustomSpacing(KCDesign.Space.md, after: stack.arrangedSubviews.last ?? titleLabel)
+            stack.addArrangedSubview(text)
+        }
+
+        let section = label(
+            FundamentosL10n.s("Material da lição").uppercased(with: FundamentosL10n.locale),
+            font: KCDesign.sectionHeader(),
+            color: .secondaryLabel
+        )
+        section.accessibilityTraits = .header
+        stack.setCustomSpacing(KCDesign.Space.lg, after: stack.arrangedSubviews.last ?? titleLabel)
+        stack.addArrangedSubview(section)
+
+        if lesson.pdfUrl != nil {
+            let pdf = makeAction(
+                title: FundamentosL10n.s("Ver apostila (PDF)"),
+                subtitle: FundamentosL10n.s("Abrir, salvar ou compartilhar"),
+                symbol: "doc.richtext",
+                prominent: true,
+                id: "fundamentos.lesson.pdf"
+            ) { [weak self] in self?.openPDF() }
+            pdfButton = pdf
+            stack.addArrangedSubview(pdf)
+            let share = makeAction(
+                title: FundamentosL10n.s("Compartilhar PDF"),
+                subtitle: nil,
+                symbol: "square.and.arrow.up",
+                id: "fundamentos.lesson.share"
+            ) { [weak self] in self?.sharePDF() }
+            shareButton = share
+            stack.addArrangedSubview(share)
+        } else {
+            let none = label(FundamentosL10n.s("Esta lição ainda não tem apostila em PDF."), font: KCDesign.caption(), color: .secondaryLabel)
+            none.accessibilityIdentifier = "fundamentos.lesson.noPdf"
+            stack.addArrangedSubview(none)
+        }
+
+        if let video = lesson.source("edited"), let url = URL(string: video.url) {
+            stack.addArrangedSubview(makeAction(
+                title: FundamentosL10n.s("Assistir ao vídeo"),
+                subtitle: FundamentosFormat.duration(video.durationS),
+                symbol: "play.rectangle",
+                id: "fundamentos.lesson.video"
+            ) { [weak self] in self?.open(url) })
+        }
+        if let live = lesson.source("live"), let url = URL(string: live.url) {
+            stack.addArrangedSubview(makeAction(
+                title: FundamentosL10n.s("Assistir à live"),
+                subtitle: FundamentosFormat.duration(live.durationS),
+                symbol: "dot.radiowaves.left.and.right",
+                id: "fundamentos.lesson.live"
+            ) { [weak self] in self?.open(url) })
+        }
+        if let spotify = NativeAPIClient.fundamentosAssetURL(lesson.spotifyUrl) {
+            stack.addArrangedSubview(makeAction(
+                title: FundamentosL10n.s("Ouvir no Spotify"),
+                subtitle: nil,
+                symbol: "headphones",
+                id: "fundamentos.lesson.spotify"
+            ) { [weak self] in self?.open(spotify) })
+        }
+        stack.addArrangedSubview(makeAction(
+            title: FundamentosL10n.s("Perguntar sobre esta lição"),
+            subtitle: nil,
+            symbol: "sparkle.magnifyingglass",
+            id: "fundamentos.lesson.ask"
+        ) { [weak self] in self?.ask() })
+        if let page = NativeAPIClient.fundamentosAssetURL(lesson.pageUrl) {
+            stack.addArrangedSubview(makeAction(
+                title: FundamentosL10n.s("Página da lição"),
+                subtitle: "fundamentos.me",
+                symbol: "safari",
+                id: "fundamentos.lesson.page"
+            ) { [weak self] in self?.open(page) })
+        }
+
+        let credit = label(
+            FundamentosL10n.s("Conteúdo do projeto Fundamentos, usado com autorização."),
+            font: KCDesign.caption(),
+            color: .secondaryLabel
+        )
+        stack.setCustomSpacing(KCDesign.Space.lg, after: stack.arrangedSubviews.last ?? credit)
+        stack.addArrangedSubview(credit)
+    }
+
+    private func makeAction(
+        title: String,
+        subtitle: String?,
+        symbol: String,
+        prominent: Bool = false,
+        id: String,
+        action: @escaping () -> Void
+    ) -> UIButton {
+        var config = prominent ? KCButtonStyle.prominentConfiguration() : KCButtonStyle.glassConfiguration()
+        config.title = title
+        config.subtitle = subtitle
+        config.image = UIImage(systemName: symbol)
+        config.imagePadding = KCDesign.Space.sm
+        config.imagePlacement = .leading
+        config.titleAlignment = .leading
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = KCDesign.preferred(.body, weight: .semibold)
+            return out
+        }
+        config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = KCDesign.caption()
+            return out
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        button.contentHorizontalAlignment = .leading
+        button.accessibilityIdentifier = id
+        return button
+    }
+
+    // MARK: Actions
+
+    private func open(_ url: URL) {
+        KCHaptics.selection()
+        UIApplication.shared.open(url)
+    }
+
+    private func ask() {
+        KCHaptics.light()
+        let prefill = FundamentosFormat.askPrefill(lesson)
+        let push: () -> Void = { [weak self] in
+            guard let self else { return }
+            let conversation = FundamentosConversationViewController(prefill: prefill)
+            conversation.testing_disableAutoState = self.testing_disableAutoState
+            self.navigationController?.pushViewController(conversation, animated: true)
+        }
+        guard NativeAPIClient.hasBearer || testing_disableAutoState else {
+            let signIn = NativeSignInViewController()
+            signIn.onSignedIn = {
+                NotificationCenter.default.post(name: .nativeSessionDidChange, object: nil)
+                push()
+            }
+            let nav = UINavigationController(rootViewController: signIn)
+            nav.modalPresentationStyle = .fullScreen
+            present(nav, animated: true)
+            return
+        }
+        push()
+    }
+
+    private func setPDFBusy(_ busy: Bool) {
+        guard let pdfButton, var config = pdfButton.configuration else { return }
+        config.showsActivityIndicator = busy
+        config.subtitle = busy ? FundamentosL10n.s("Baixando apostila…") : FundamentosL10n.s("Abrir, salvar ou compartilhar")
+        pdfButton.configuration = config
+        pdfButton.isEnabled = !busy
+        shareButton?.isEnabled = !busy
+    }
+
+    private func withPDF(_ then: @escaping (URL) -> Void) {
+        guard pdfTask == nil else { return }
+        if let local = FundamentosPDFCache.localFile(for: lesson) {
+            then(local)
+            return
+        }
+        setPDFBusy(true)
+        let lesson = self.lesson
+        pdfTask = Task { @MainActor [weak self] in
+            do {
+                let url = try await FundamentosPDFCache.download(lesson)
+                guard let self else { return }
+                self.pdfTask = nil
+                self.setPDFBusy(false)
+                then(url)
+            } catch {
+                guard let self else { return }
+                self.pdfTask = nil
+                self.setPDFBusy(false)
+                if !(error is CancellationError) { self.showPDFError() }
+            }
+        }
+    }
+
+    private func openPDF() {
+        KCHaptics.selection()
+        withPDF { [weak self] url in
+            guard let self else { return }
+            self.previewURL = url
+            let preview = QLPreviewController()
+            preview.dataSource = self
+            self.present(preview, animated: true)
+        }
+    }
+
+    private func sharePDF() {
+        KCHaptics.selection()
+        withPDF { [weak self] url in
+            guard let self else { return }
+            let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            if let popover = activity.popoverPresentationController {
+                popover.sourceView = self.shareButton ?? self.view
+                popover.sourceRect = (self.shareButton ?? self.view).bounds
+            }
+            self.present(activity, animated: true)
+        }
+    }
+
+    private func showPDFError() {
+        let alert = UIAlertController(
+            title: FundamentosL10n.s("Não foi possível abrir a apostila"),
+            message: FundamentosL10n.s("Verifique sua conexão e tente novamente."),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: FundamentosL10n.s("OK"), style: .default))
+        present(alert, animated: true)
+    }
+
+    // MARK: QLPreviewControllerDataSource
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
+        previewURL == nil ? 0 : 1
+    }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        (previewURL ?? FundamentosPDFCache.directory) as NSURL
+    }
+}

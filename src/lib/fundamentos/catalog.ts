@@ -22,7 +22,60 @@ export type FundLesson = {
   editedVideoIds: string[];
   liveVideoIds: string[];
   signVideoIds: string[];
+  /** KA-27 browse metadata (optional so older fixtures stay valid). */
+  description?: string | null;
+  thumbUrl?: string | null;
+  /** Site-relative path of the teacher photo we host ("/fundamentos/avatars/<slug>.jpg"). */
+  authorAvatarUrl?: string | null;
+  spotifyUrl?: string | null;
+  publishedAt?: string | null;
+  /** 1-based position of the lesson inside its cycle (from cycle.lessons). */
+  cycleOrder?: number | null;
 };
+
+/**
+ * KA-27: the 12 Fundamentos teachers whose photos ship in public/fundamentos/avatars/.
+ * The listAll avatar URLs (S3) answer 403, so we host small square JPEGs ourselves.
+ */
+export const FUND_TEACHER_AVATARS = new Set([
+  "marcos-moraes",
+  "vanjo-souza",
+  "mario-fagundes",
+  "edmar-ferreira",
+  "manoel-rocha",
+  "joao-bium",
+  "cesar-damasceno",
+  "benito-lopez",
+  "sergio-avilez",
+  "eliseu-moreira",
+  "gilberto-bajo",
+  "helio-azevedo",
+]);
+
+/** Spelling variants seen in listAll / the site for the same teacher. */
+const TEACHER_ALIASES: Record<string, string> = {
+  "sergio-de-avillez": "sergio-avilez",
+  "sergio-avillez": "sergio-avilez",
+  "edmar-gomes-ferreira": "edmar-ferreira",
+};
+
+export function teacherSlug(name: string | null | undefined): string | null {
+  if (!name) return null;
+  const slug = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug) return null;
+  return TEACHER_ALIASES[slug] ?? slug;
+}
+
+/** Hosted photo path for a teacher, or null when we have none. */
+export function teacherAvatarPath(name: string | null | undefined): string | null {
+  const slug = teacherSlug(name);
+  return slug && FUND_TEACHER_AVATARS.has(slug) ? "/fundamentos/avatars/" + slug + ".jpg" : null;
+}
 
 export type VideoKind = "edited" | "live" | "reprise" | "libras" | "short" | "other";
 
@@ -43,12 +96,17 @@ type ApiLesson = Record<string, unknown> & {
   slug?: string;
   id?: string;
   printVersion?: string | null;
-  cycle?: { number?: number; title?: string } | null;
+  cycle?: { number?: number; title?: string; lessons?: unknown[] } | null;
   taughtBy?: { name?: string } | null;
 };
 
 function str(v: unknown): string | null {
   return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+function httpsUrl(v: unknown): string | null {
+  const s = str(v);
+  return s && /^https:\/\//i.test(s) ? s : null;
 }
 
 export function normalizeApiLessons(raw: unknown): FundLesson[] {
@@ -68,6 +126,11 @@ export function normalizeApiLessons(raw: unknown): FundLesson[] {
       const id = youtubeIdFrom(item[field]);
       return id ? [id] : [];
     };
+    const author = str(item.taughtBy?.name);
+    const cycleIds = Array.isArray(item.cycle?.lessons) ? item.cycle.lessons.map((v) => String(v)) : [];
+    const apiId = str(item.id);
+    const pos = apiId ? cycleIds.indexOf(apiId) : -1;
+    const published = str(item.publishedAt);
     out.push({
       lessonKey: number !== null ? lessonKeyFor(number, slug) : rawNumber !== null ? `L${rawNumber}` : lessonKeyFor(null, slug),
       number,
@@ -75,13 +138,19 @@ export function normalizeApiLessons(raw: unknown): FundLesson[] {
       slug,
       cycleNumber: typeof item.cycle?.number === "number" && Number.isInteger(item.cycle.number) ? item.cycle.number : null,
       cycleTitle: str(item.cycle?.title),
-      author: str(item.taughtBy?.name),
+      author,
       pdfUrl: str(item.printVersion_pt) ?? str(item.printVersion),
       pageUrl: slug ? `${FUND_SITE}/ensinos/${slug}` : null,
-      apiId: str(item.id),
+      apiId,
       editedVideoIds: ids("urlShortVideo"),
       liveVideoIds: ids("urlLive"),
       signVideoIds: ids("urlSignLanguageVideo"),
+      description: str(item.description_pt) ?? str(item.description),
+      thumbUrl: httpsUrl(item.imgThumb),
+      authorAvatarUrl: teacherAvatarPath(author),
+      spotifyUrl: httpsUrl(item.urlSpotify),
+      publishedAt: published && !Number.isNaN(Date.parse(published)) ? published : null,
+      cycleOrder: pos >= 0 ? pos + 1 : null,
     });
   }
   return out;

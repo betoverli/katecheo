@@ -2724,6 +2724,78 @@ extension NativeAPIClient {
     }
 }
 
+// MARK: - Fundamentos browse catalog (KA-27)
+
+extension NativeAPIClient {
+    /// Edited video ("edited") or live ("live") of a lesson.
+    struct FundamentosCatalogSourceDTO: Codable, Equatable {
+        var kind: String
+        var url: String
+        var durationS: Int?
+    }
+
+    struct FundamentosCatalogLessonDTO: Codable, Equatable {
+        var lessonKey: String
+        var number: Int?
+        var title: String
+        var author: String?
+        /// Site-relative ("/fundamentos/avatars/x.jpg") or absolute https URL.
+        var authorAvatarUrl: String?
+        var description: String?
+        var thumbUrl: String?
+        var pdfUrl: String?
+        var pageUrl: String?
+        var spotifyUrl: String?
+        var cycleNumber: Int?
+        var cycleTitle: String?
+        var sources: [FundamentosCatalogSourceDTO]
+
+        func source(_ kind: String) -> FundamentosCatalogSourceDTO? {
+            sources.first { $0.kind == kind }
+        }
+    }
+
+    struct FundamentosCycleDTO: Codable, Equatable {
+        var number: Int
+        var title: String
+        var lessons: [FundamentosCatalogLessonDTO]
+    }
+
+    struct FundamentosCatalogDTO: Codable, Equatable {
+        var version: String
+        var cycles: [FundamentosCycleDTO]
+        /// Lessons outside the numbered cycles (L1.1, specials).
+        var extras: [FundamentosCatalogLessonDTO]
+        var lessonCount: Int?
+    }
+
+    static func decodeFundamentosCatalog(data: Data) throws -> FundamentosCatalogDTO {
+        guard let decoded = try? JSONDecoder().decode(FundamentosCatalogDTO.self, from: data) else {
+            throw APIError.decoding
+        }
+        return decoded
+    }
+
+    /// Public catalog (no sign-in needed): cycles → lessons with PDF, videos and teacher photo.
+    static func fetchFundamentosCatalog() async throws -> FundamentosCatalogDTO {
+        var request = try publicRequest(path: "api/native/v1/fundamentos/catalog")
+        request.timeoutInterval = 30
+        let (status, data) = try await perform(request)
+        guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
+        return try decodeFundamentosCatalog(data: data)
+    }
+
+    /// Absolute URL for catalog assets: https URLs as-is, site paths against the API host.
+    static func fundamentosAssetURL(_ raw: String?) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if raw.hasPrefix("/") {
+            return URL(string: raw, relativeTo: baseURL)?.absoluteURL
+        }
+        guard let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
+}
+
 extension ISO8601DateFormatter {
     static let fundamentos: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()

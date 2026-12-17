@@ -7,6 +7,8 @@ import { askFundamentos } from "@/lib/fundamentos/ask.server";
 import { fundConfig } from "@/lib/fundamentos/config";
 import { conversationTitle } from "@/lib/fundamentos/conversation";
 import { logUnanswered } from "@/lib/fundamentos/unanswered.server";
+import { buildFundCatalog, type FundCatalog } from "@/lib/fundamentos/browse";
+import { catalogRows } from "@/lib/fundamentos/store.server";
 import {
   appendTurn,
   createConversation,
@@ -142,4 +144,28 @@ export async function deleteFundConversationForUser(userId: string, id: string):
   const sql = await getSql();
   const ok = await deleteConversation(sql, userId, id);
   return ok ? { status: 200, body: { ok: true } } : { status: 404, body: { ok: false, error: "conversation_not_found" } };
+}
+
+/** KA-27: public browse catalog (cycles → lessons). Same data for everyone, cached per instance. */
+const CATALOG_TTL_MS = 5 * 60 * 1000;
+let catalogCache: { at: number; value: FundCatalog } | null = null;
+
+export async function fundamentosCatalog(
+  sql?: Sql,
+  now: number = Date.now(),
+): Promise<{ status: number; body: FundCatalog | { ok: false; error: string } }> {
+  if (!sql && catalogCache && now - catalogCache.at < CATALOG_TTL_MS) {
+    return { status: 200, body: catalogCache.value };
+  }
+  try {
+    const { lessons, sources } = await catalogRows(sql ?? (await getSql()));
+    const value = buildFundCatalog(lessons, sources);
+    if (!sql) catalogCache = { at: now, value };
+    return { status: 200, body: value };
+  } catch (error) {
+    console.error("[fundamentos] catalog failed", error);
+    // Serve the last good catalog when the database hiccups; otherwise a clean 503.
+    if (!sql && catalogCache) return { status: 200, body: catalogCache.value };
+    return { status: 503, body: { ok: false, error: "catalog_unavailable" } };
+  }
 }

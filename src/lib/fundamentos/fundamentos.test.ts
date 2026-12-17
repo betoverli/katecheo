@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
-import { classifyVideo, lessonNumberFromTitle, mapVideoToLesson, normalizeApiLessons, youtubeIdFrom, type FundLesson } from "./catalog.ts";
+import { classifyVideo, lessonNumberFromTitle, mapVideoToLesson, normalizeApiLessons, teacherAvatarPath, teacherSlug, youtubeIdFrom, type FundLesson } from "./catalog.ts";
+import { buildFundCatalog, pickSources } from "./browse.ts";
+import type { CatalogLessonRow, CatalogSourceRow } from "./store.server.ts";
 import { chunkPdfPages, chunkTranscript, cleanPdfPage, parseJson3, pdfUrlAt, youtubeUrlAt } from "./chunk.ts";
 import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, looksLikeInstructionOverride, stripLessonNarration, hasLessonNarration, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
@@ -308,5 +310,108 @@ describe("fundamentos live/edited dedup", () => {
     assert.equal(liveDedupThreshold("0"), null);
     assert.equal(liveDedupThreshold("1"), null);
     assert.equal(liveDedupThreshold("abc"), null);
+  });
+});
+
+describe("fundamentos browse catalog (KA-27)", () => {
+  const row = (key: string, extra: Partial<CatalogLessonRow> = {}): CatalogLessonRow => ({
+    lesson_key: key, number: Number(key.slice(1)) || null, title: "Lição " + key, cycle_number: 1, cycle_title: "Temas Panorâmicos",
+    author: "Marcos Moraes", pdf_url: "https://cdn.example/" + key + ".pdf", page_url: "https://www.fundamentos.me/ensinos/" + key,
+    description: "Descrição", thumb_url: "https://cdn.example/" + key + ".png", author_avatar_url: "/fundamentos/avatars/marcos-moraes.jpg",
+    spotify_url: null, published_at: null, cycle_order: null, ...extra,
+  });
+  const src = (key: string, kind: "edited" | "live", extra: Partial<CatalogSourceRow> = {}): CatalogSourceRow => ({
+    lesson_key: key, kind, url: "https://www.youtube.com/watch?v=" + key + kind, duration_s: 100, status: "ready", ...extra,
+  });
+
+  it("groups lessons by cycle, orders cycles 1..15 and lessons by number", () => {
+    const cat = buildFundCatalog(
+      [
+        row("L140", { cycle_number: 15, cycle_title: "O caráter do que caminha com Cristo", pdf_url: null }),
+        row("L3"), row("L1"), row("L2"),
+        row("L147", { cycle_number: 15, cycle_title: "O caráter do que caminha com Cristo" }),
+        row("L6", { cycle_number: 2, cycle_title: "Jesus, sua vida e sua obra" }),
+      ],
+      [],
+    );
+    assert.deepEqual(cat.cycles.map((c) => c.number), [1, 2, 15]);
+    assert.deepEqual(cat.cycles[0].lessons.map((l) => l.lessonKey), ["L1", "L2", "L3"]);
+    assert.deepEqual(cat.cycles[2].lessons.map((l) => l.lessonKey), ["L140", "L147"]);
+    assert.equal(cat.cycles[2].title, "O caráter do que caminha com Cristo");
+    assert.equal(cat.lessonCount, 6);
+    assert.equal(cat.extras.length, 0);
+  });
+
+  it("keeps L140 without a PDF (pdfUrl null) but still listed with its videos", () => {
+    const cat = buildFundCatalog(
+      [row("L140", { cycle_number: 15, pdf_url: null })],
+      [src("L140", "edited", { duration_s: 2571 }), src("L140", "live", { duration_s: 5570 })],
+    );
+    const l140 = cat.cycles[0].lessons[0];
+    assert.equal(l140.pdfUrl, null);
+    assert.deepEqual(l140.sources.map((s) => [s.kind, s.durationS]), [["edited", 2571], ["live", 5570]]);
+  });
+
+  it("puts lessons without a cycle (L1.1, specials) in extras, L1.1 first", () => {
+    const cat = buildFundCatalog(
+      [
+        row("special-o-curriculo", { number: null, cycle_number: null, cycle_title: null, pdf_url: null, title: "O currículo do Fundamentos" }),
+        row("L1.1", { number: null, cycle_number: null, cycle_title: null, title: "1.1 · O conselho de Deus" }),
+        row("L1"),
+      ],
+      [],
+    );
+    assert.deepEqual(cat.extras.map((l) => l.lessonKey), ["L1.1", "special-o-curriculo"]);
+    assert.equal(cat.cycles[0].lessons.length, 1);
+  });
+
+  it("falls back safely: missing enriched fields, blank strings and unsafe URLs become null", () => {
+    const cat = buildFundCatalog(
+      [row("L5", { description: "   ", thumb_url: "javascript:alert(1)", author_avatar_url: null, author: "  ", spotify_url: "http://insecure", title: "  " })],
+      [src("L5", "edited", { url: "ftp://x" })],
+    );
+    const l = cat.cycles[0].lessons[0];
+    assert.equal(l.description, null);
+    assert.equal(l.thumbUrl, null);
+    assert.equal(l.author, null);
+    assert.equal(l.authorAvatarUrl, null);
+    assert.equal(l.spotifyUrl, null);
+    assert.equal(l.title, "L5");
+    assert.deepEqual(l.sources, []);
+    assert.deepEqual(buildFundCatalog([], []).cycles, []);
+  });
+
+  it("picks one edited + one live: ingested first, then the longest; version is stable", () => {
+    const picked = pickSources([
+      src("L9", "live", { url: "https://y/short", duration_s: 600 }),
+      src("L9", "live", { url: "https://y/full", duration_s: 6000 }),
+      src("L9", "edited", { url: "https://y/failed", status: "failed", duration_s: 9000 }),
+      src("L9", "edited", { url: "https://y/ok", duration_s: 1000 }),
+    ]);
+    assert.deepEqual(picked.map((s) => s.url), ["https://y/ok", "https://y/full"]);
+    const a = buildFundCatalog([row("L1")], []);
+    const b = buildFundCatalog([row("L1")], []);
+    assert.equal(a.version, b.version);
+    assert.notEqual(a.version, buildFundCatalog([row("L1", { title: "Outro" })], []).version);
+  });
+
+  it("maps listAll browse metadata and hosted teacher photos", () => {
+    const [l] = normalizeApiLessons([
+      {
+        id: "b", number: 105, title: "Divórcio e Recasamento ", slug: "divorcio-e-recasamento", description: "Nesta lição…",
+        imgThumb: "https://cdn/x.png", urlSpotify: "https://open.spotify.com/episode/1", publishedAt: "2022-03-02T00:00:00.000Z",
+        taughtBy: { name: " Sérgio de Avillez", avatar: "https://s3/forbidden.png" },
+        cycle: { number: 11, title: "Caminhando como família ", lessons: ["a", "b", "c"] },
+      },
+    ]);
+    assert.equal(l.description, "Nesta lição…");
+    assert.equal(l.thumbUrl, "https://cdn/x.png");
+    assert.equal(l.spotifyUrl, "https://open.spotify.com/episode/1");
+    assert.equal(l.cycleOrder, 2);
+    assert.equal(l.authorAvatarUrl, "/fundamentos/avatars/sergio-avilez.jpg");
+    assert.equal(teacherSlug("João Bium"), "joao-bium");
+    assert.equal(teacherAvatarPath("Hélio Azevedo"), "/fundamentos/avatars/helio-azevedo.jpg");
+    assert.equal(teacherAvatarPath("Desconhecido da Silva"), null);
+    assert.equal(teacherAvatarPath(null), null);
   });
 });

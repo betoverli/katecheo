@@ -190,6 +190,24 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
   }
 
   try {
+    // KA-27: public Fundamentos browse catalog (no bearer — the lessons are public content).
+    if (route.kind === "fundamentos-catalog") {
+      const fundApi = await import("./v1-fundamentos.server");
+      const result = await fundApi.fundamentosCatalog();
+      if (result.status !== 200 || !("version" in result.body)) {
+        return respond(result.body, result.status, { "Cache-Control": "no-store" });
+      }
+      const etag = '"fund-catalog-' + result.body.version + '"';
+      const headers = {
+        "Cache-Control": "public, max-age=300, stale-while-revalidate=86400",
+        ETag: etag,
+      };
+      if (request.headers.get("if-none-match") === etag) {
+        return new Response(null, { status: 304, headers });
+      }
+      return respond(result.body, 200, headers);
+    }
+
     // Public reading plans catalog (same data as /api/plans).
     if (route.kind === "plans") {
       const plansApi = await import("./v1-plans.server");

@@ -70,6 +70,7 @@ export type NativeV1Route =
   | { kind: "plans-join" }
   | { kind: "plans-group"; groupId: string }
   | { kind: "fundamentos-ask" }
+  | { kind: "fundamentos-catalog" }
   | { kind: "fundamentos-status" }
   | { kind: "fundamentos-conversations" }
   | { kind: "fundamentos-conversation"; conversationId: string }
@@ -218,6 +219,7 @@ export function matchNativeV1Route(splat: string): NativeV1Route {
   }
 
   if (a === "fundamentos" && b === "ask" && parts.length === 2) return { kind: "fundamentos-ask" };
+  if (a === "fundamentos" && b === "catalog" && parts.length === 2) return { kind: "fundamentos-catalog" };
   if (a === "fundamentos" && b === "status" && parts.length === 2) return { kind: "fundamentos-status" };
   if (a === "fundamentos" && b === "conversations" && parts.length === 2) return { kind: "fundamentos-conversations" };
   if (a === "fundamentos" && b === "conversations" && c && parts.length === 3) {
@@ -244,7 +246,8 @@ export function isPublicNativeAuthRoute(route: NativeV1Route): boolean {
     route.kind === "bible-apps" ||
     route.kind === "bible-link" ||
     route.kind === "bible-themes" ||
-    route.kind === "plans"
+    route.kind === "plans" ||
+    route.kind === "fundamentos-catalog"
   );
 }
 
@@ -372,6 +375,7 @@ export function methodAllowed(route: NativeV1Route, method: string): boolean {
       return m === "POST";
     case "fundamentos-status":
     case "fundamentos-conversations":
+    case "fundamentos-catalog":
       return m === "GET";
     case "fundamentos-conversation":
       return m === "GET" || m === "DELETE";
