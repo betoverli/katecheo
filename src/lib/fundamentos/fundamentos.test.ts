@@ -5,6 +5,7 @@ import { classifyVideo, lessonNumberFromTitle, mapVideoToLesson, normalizeApiLes
 import { chunkPdfPages, chunkTranscript, cleanPdfPage, parseJson3, pdfUrlAt, youtubeUrlAt } from "./chunk.ts";
 import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, looksLikeInstructionOverride, stripLessonNarration, hasLessonNarration, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
+import { applyLiveDedup, liveDedupApplies, liveDedupThreshold } from "./live-dedup.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
   lessonKey: `L${n}`, number: n, title: `Lição ${n}`, slug: `l-${n}`, cycleNumber: 1, cycleTitle: "Ciclo", author: null,
@@ -256,5 +257,56 @@ describe("fundamentos native routes", async () => {
     assert.equal(methodAllowed(one, "DELETE"), true);
     assert.equal(methodAllowed(one, "PATCH"), false);
     assert.equal(isPublicNativeAuthRoute(one), false);
+  });
+});
+
+describe("fundamentos live/edited dedup", () => {
+  const mk = (id: number, kind: "pdf" | "edited" | "live", score: number, lessonKey = "L62"): RetrievedChunk => ({
+    chunkId: id, sourceId: `${kind}:${lessonKey}`, lessonKey, kind, body: `trecho ${id}`, page: kind === "pdf" ? 2 : null, tStart: kind === "pdf" ? null : 60, ord: id, score, similarity: 0.8,
+  });
+  const edited = mk(200, "edited", 0);
+
+  it("drops a live chunk >= 0.92 and puts the matching edited chunk in its place with the same score", () => {
+    const chunks = [mk(1, "pdf", 0.05), mk(100, "live", 0.04)];
+    const out = applyLiveDedup(chunks, [{ liveId: 100, sim: 0.95, edited }], 0.92);
+    assert.deepEqual(out.map((c) => c.chunkId), [1, 200]);
+    assert.equal(out[1].kind, "edited");
+    assert.equal(out[1].score, 0.04);
+  });
+
+  it("does not duplicate the edited chunk when it is already retrieved", () => {
+    const chunks = [mk(200, "edited", 0.05), mk(100, "live", 0.04), mk(101, "live", 0.03)];
+    const out = applyLiveDedup(chunks, [{ liveId: 100, sim: 0.93, edited }, { liveId: 101, sim: 0.97, edited }], 0.92);
+    assert.deepEqual(out.map((c) => c.chunkId), [200]);
+  });
+
+  it("inserts the edited chunk only once when two dropped lives match the same edited chunk", () => {
+    const chunks = [mk(100, "live", 0.04), mk(101, "live", 0.03)];
+    const out = applyLiveDedup(chunks, [{ liveId: 100, sim: 0.93, edited }, { liveId: 101, sim: 0.94, edited }], 0.92);
+    assert.deepEqual(out.map((c) => c.chunkId), [200]);
+  });
+
+  it("keeps live chunks below 0.92 (e.g. Q&A at the end of a live) and lives without an edited match", () => {
+    const chunks = [mk(100, "live", 0.04), mk(101, "live", 0.03)];
+    const out = applyLiveDedup(chunks, [{ liveId: 100, sim: 0.87, edited }], 0.92);
+    assert.deepEqual(out, chunks);
+  });
+
+  it("only applies when edited and live are both active and a live chunk was retrieved", () => {
+    const live = [mk(100, "live", 0.04)];
+    assert.equal(liveDedupApplies(["pdf", "edited", "live"], live, 0.92), true);
+    assert.equal(liveDedupApplies(["pdf", "live"], live, 0.92), false);
+    assert.equal(liveDedupApplies(["pdf", "edited"], [mk(1, "pdf", 0.1)], 0.92), false);
+    assert.equal(liveDedupApplies(["pdf", "edited", "live"], [mk(200, "edited", 0.1)], 0.92), false);
+    assert.equal(liveDedupApplies(["pdf", "edited", "live"], live, null), false);
+  });
+
+  it("reads the threshold from env: default 0.92, disabled at <= 0 or >= 1", () => {
+    assert.equal(liveDedupThreshold(undefined), 0.92);
+    assert.equal(liveDedupThreshold(""), 0.92);
+    assert.equal(liveDedupThreshold("0.9"), 0.9);
+    assert.equal(liveDedupThreshold("0"), null);
+    assert.equal(liveDedupThreshold("1"), null);
+    assert.equal(liveDedupThreshold("abc"), null);
   });
 });

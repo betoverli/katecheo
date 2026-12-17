@@ -26,6 +26,7 @@ import { findAnswerBibleRefs, type AnswerBibleRef } from "./refs";
 import { rankSourceRefs } from "./refrank";
 import { formatPassageById } from "@/lib/bible/passage";
 import { expandPrompt, expandSystemPrompt, fallbackStandalone, historyBlock, MAX_VARIANTS, mergeMaxSimilarity, recentTurns, resolveAnswerLanguage, guessLanguage, sanitizeExpansion, type AnswerLang, type FundTurn } from "./conversation";
+import { applyLiveDedup, liveDedupApplies, liveDedupThreshold, type LiveEditedMatch } from "./live-dedup";
 import { hasVectorColumn, lessonsByKeys, sourcesByIds, toVectorLiteral, type LessonRow, type SourceRow } from "./store.server";
 
 export type FundSourceChip = {
@@ -153,6 +154,44 @@ async function retrieve(sql: Sql, queries: string[]): Promise<RetrievedChunk[]> 
  */
 const PDF_COMPANIONS_PER_LESSON = 2;
 const MAX_EXCERPTS_WITH_COMPANIONS = 18;
+/**
+ * Live/edited dedup: a live often repeats the edited video of the same lesson (same teaching, same
+ * words), which would give the answer two sources saying the same thing. Right after retrieval, each
+ * retrieved live chunk whose nearest edited chunk of the same lesson is >= the threshold is dropped;
+ * if that edited chunk was not retrieved, it takes the live chunk's place (same score). Live chunks
+ * below the threshold (e.g. the Q&A at the end of lives) are kept. Runs only when edited + live are
+ * both active. Never fails the answer: on a query error the retrieved list is kept as is.
+ */
+async function dedupeLiveChunks(sql: Sql, chunks: RetrievedChunk[]): Promise<RetrievedChunk[]> {
+  const threshold = liveDedupThreshold();
+  if (!liveDedupApplies(fundConfig.sourceKinds, chunks, threshold) || threshold === null) return chunks;
+  if (!(await hasVectorColumn(sql))) return chunks;
+  const liveIds = chunks.filter((c) => c.kind === "live").map((c) => c.chunkId);
+  try {
+    const rows = await sql<ChunkRow & { live_id: number; live_sim: number }>`
+      select l.id as live_id, 1 - (l.embedding <=> m.embedding) as live_sim,
+             m.id, m.source_id, m.lesson_key, 'edited' as kind, m.body, m.page, m.t_start, m.ord
+      from fund_chunks l
+      join lateral (
+        select e.id, e.source_id, e.lesson_key, e.body, e.page, e.t_start, e.ord, e.embedding
+        from fund_chunks e join fund_sources es on es.id = e.source_id
+        where es.kind = 'edited' and e.lesson_key = l.lesson_key and e.embedding is not null
+        order by l.embedding <=> e.embedding
+        limit 1
+      ) m on true
+      where l.id = any(${liveIds}::bigint[]) and l.embedding is not null`;
+    const matches: LiveEditedMatch[] = rows.map((r) => ({
+      liveId: Number(r.live_id),
+      sim: Number(r.live_sim),
+      edited: { chunkId: r.id, sourceId: r.source_id, lessonKey: r.lesson_key, kind: "edited", body: r.body, page: r.page, tStart: r.t_start, ord: r.ord, score: 0, similarity: null },
+    }));
+    return applyLiveDedup(chunks, matches, threshold);
+  } catch (error) {
+    console.warn("[fundamentos] live dedup skipped", (error as Error).message);
+    return chunks;
+  }
+}
+
 async function withPdfCompanions(sql: Sql, groups: LessonGroup[], retrieved: RetrievedChunk[]): Promise<LessonGroup[]> {
   if (!retrieved.some((c) => c.kind !== "pdf")) return groups;
   let total = groups.reduce((n, g) => n + g.chunks.length, 0);
@@ -441,7 +480,7 @@ export async function askFundamentos(
     inputTokens: u.inputTokens + rewriteUsage.inputTokens,
     outputTokens: u.outputTokens + rewriteUsage.outputTokens,
   });
-  const chunks = await retrieve(sql, queries);
+  const chunks = await dedupeLiveChunks(sql, await retrieve(sql, queries));
   const retrievedGroups = groupByLesson(chunks);
   let groups = retrievedGroups;
   const topSimilarity = chunks.reduce<number | null>((m, c) => (c.similarity === null ? m : Math.max(m ?? 0, c.similarity)), null);
