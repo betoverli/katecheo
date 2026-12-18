@@ -144,6 +144,7 @@ describe("matchNativeV1Route", () => {
 
   it("maps reading plans endpoints", () => {
     assert.deepEqual(matchNativeV1Route("plans"), { kind: "plans" });
+    assert.deepEqual(matchNativeV1Route("fundamentos/catalog"), { kind: "fundamentos-catalog" });
     assert.deepEqual(matchNativeV1Route("plans/mark"), { kind: "plans-mark" });
     assert.deepEqual(matchNativeV1Route("plans/reset"), { kind: "plans-reset" });
     assert.deepEqual(matchNativeV1Route("plans/start"), { kind: "plans-start" });
@@ -293,5 +294,9 @@ describe("isPublicNativeAuthRoute", () => {
     assert.equal(isPublicNativeAuthRoute({ kind: "bible-themes" }), true);
     assert.equal(isPublicNativeAuthRoute({ kind: "verses-append" }), false);
     assert.equal(isPublicNativeAuthRoute({ kind: "my-collections" }), false);
+    assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-catalog" }), true);
+    assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-ask" }), false);
+    assert.equal(methodAllowed({ kind: "fundamentos-catalog" }, "GET"), true);
+    assert.equal(methodAllowed({ kind: "fundamentos-catalog" }, "POST"), false);
   });
 });

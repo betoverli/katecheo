@@ -511,6 +511,148 @@ final class FundamentosScreenTests: XCTestCase {
         return (window, tabs, nav, home)
     }
 
+    // MARK: - KA-27 browse (cycles → lessons → lesson detail)
+
+    private static let catalogJSON = """
+    {"ok":true,"version":"abc123","lessonCount":5,
+     "cycles":[
+      {"number":1,"title":"O Evangelho do Reino","lessons":[
+        {"lessonKey":"L1","number":1,"title":"O Reino de Deus","author":"Marcos Moraes","authorAvatarUrl":"/fundamentos/avatars/marcos-moraes.jpg","description":"Jesus anunciou o Reino como a boa notícia central.","thumbUrl":null,"pdfUrl":"https://example.com/1.pdf","pageUrl":"https://www.fundamentos.me/licao/1","spotifyUrl":null,"cycleNumber":1,"cycleTitle":"O Evangelho do Reino","sources":[{"kind":"edited","url":"https://www.youtube.com/watch?v=a","durationS":1830},{"kind":"live","url":"https://www.youtube.com/watch?v=b","durationS":5400}]},
+        {"lessonKey":"L2","number":2,"title":"Arrependimento","author":"Vanjo Souza","authorAvatarUrl":null,"description":null,"thumbUrl":null,"pdfUrl":"https://example.com/2.pdf","pageUrl":null,"spotifyUrl":null,"cycleNumber":1,"cycleTitle":"O Evangelho do Reino","sources":[]}
+      ]},
+      {"number":11,"title":"Caminhando como família","lessons":[
+        {"lessonKey":"L105","number":105,"title":"Divórcio e Recasamento","author":"Sérgio de Avillez","authorAvatarUrl":null,"description":null,"thumbUrl":null,"pdfUrl":"https://example.com/105.pdf","pageUrl":null,"spotifyUrl":null,"cycleNumber":11,"cycleTitle":"Caminhando como família","sources":[]},
+        {"lessonKey":"L140","number":140,"title":"O dízimo é para hoje?","author":null,"authorAvatarUrl":null,"description":null,"thumbUrl":null,"pdfUrl":null,"pageUrl":null,"spotifyUrl":null,"cycleNumber":11,"cycleTitle":"Caminhando como família","sources":[]}
+      ]}
+     ],
+     "extras":[
+      {"lessonKey":"L1.1","number":null,"title":"1.1 · O conselho de Deus","author":null,"authorAvatarUrl":null,"description":null,"thumbUrl":null,"pdfUrl":"https://example.com/1-1.pdf","pageUrl":null,"spotifyUrl":null,"cycleNumber":null,"cycleTitle":null,"sources":[]}
+     ]}
+    """
+
+    private func decodeCatalog() throws -> FundamentosCatalog {
+        try NativeAPIClient.decodeFundamentosCatalog(data: Data(Self.catalogJSON.utf8))
+    }
+
+    func testBrowseCatalog_decodeSearchAndLabels() throws {
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        let catalog = try decodeCatalog()
+        XCTAssertEqual(catalog.cycles.map(\.number), [1, 11])
+        XCTAssertEqual(catalog.cycles[0].lessons[0].source("edited")?.durationS, 1830)
+        XCTAssertNil(catalog.cycles[1].lessons[1].pdfUrl, "L140 has no PDF")
+        XCTAssertThrowsError(try NativeAPIClient.decodeFundamentosCatalog(data: Data("{\"ok\":false}".utf8)))
+
+        func keys(_ q: String) -> [String] { FundamentosSearch.lessons(in: catalog, matching: q).map(\.lessonKey) }
+        XCTAssertEqual(keys("sergio"), ["L105"], "accent-insensitive teacher search")
+        XCTAssertEqual(keys("lição 105"), ["L105"])
+        XCTAssertEqual(keys("10"), [], "numbers match whole words only")
+        XCTAssertEqual(keys("familia"), ["L105", "L140"], "cycle title matches its lessons")
+        XCTAssertEqual(keys("ciclo 11"), ["L105", "L140"])
+        XCTAssertEqual(keys("conselho"), ["L1.1"])
+        XCTAssertEqual(keys("   "), [])
+
+        let extra = catalog.extras[0]
+        XCTAssertEqual(FundamentosFormat.displayTitle(extra), "O conselho de Deus")
+        XCTAssertEqual(FundamentosFormat.lessonLabel(extra), "Lição 1.1")
+        XCTAssertEqual(FundamentosFormat.lessonLabel(catalog.cycles[0].lessons[0]), "Lição 1")
+        XCTAssertTrue(FundamentosFormat.askPrefill(catalog.cycles[0].lessons[0]).contains("O Reino de Deus"))
+        XCTAssertTrue(FundamentosPDFCache.fileName(for: catalog.cycles[1].lessons[0]).hasSuffix(".pdf"))
+        XCTAssertFalse(FundamentosPDFCache.fileName(for: catalog.cycles[1].lessons[0]).contains("/"))
+        XCTAssertEqual(
+            NativeAPIClient.fundamentosAssetURL("/fundamentos/avatars/marcos-moraes.jpg")?.path,
+            "/fundamentos/avatars/marcos-moraes.jpg"
+        )
+        XCTAssertNil(NativeAPIClient.fundamentosAssetURL("http://insecure.example.com/x.jpg"))
+    }
+
+    func testBrowse_cycleAndLessonNavigation_andScreenshots() throws {
+        let size = CGSize(width: 390, height: 844)
+        let catalog = try decodeCatalog()
+        for language in ["pt-BR", "en", "es"] {
+            FundamentosL10n.bundle = Self.bundle(for: language)
+            let tag = language == "pt-BR" ? "pt" : language
+            let (window, tabs, nav, home) = makeShell(size: size)
+            home.apply(.idle)
+            home.testing_show(catalog: catalog)
+            tabs.view.layoutIfNeeded()
+            XCTAssertNotNil(Self.find("fundamentos.cycles", in: home.view))
+            XCTAssertNotNil(Self.find("fundamentos.credit", in: home.view))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let image = Self.render(tabs.view, size: size) { Self.write(image, name: "fund-\(tag)-browse-home.png", into: self) }
+
+            home.testing_show(catalog: catalog, query: "familia")
+            tabs.view.layoutIfNeeded()
+            XCTAssertNotNil(Self.find("fundamentos.results", in: home.view))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            if let image = Self.render(tabs.view, size: size) { Self.write(image, name: "fund-\(tag)-browse-search.png", into: self) }
+            home.testing_show(catalog: nil, catalogState: .failed)
+            tabs.view.layoutIfNeeded()
+            XCTAssertNotNil(Self.find("fundamentos.catalog.error", in: home.view))
+            if let image = Self.render(tabs.view, size: size) { Self.write(image, name: "fund-\(tag)-browse-error.png", into: self) }
+            home.testing_show(catalog: catalog)
+
+            let cycle = FundamentosCycleViewController(cycle: catalog.cycles[0])
+            cycle.testing_disableAutoState = true
+            nav.pushViewController(cycle, animated: false)
+            cycle.loadViewIfNeeded()
+            tabs.view.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let image = Self.render(tabs.view, size: size) { Self.write(image, name: "fund-\(tag)-cycle.png", into: self) }
+
+            let lesson = FundamentosLessonViewController(lesson: catalog.cycles[0].lessons[0])
+            lesson.testing_disableAutoState = true
+            nav.pushViewController(lesson, animated: false)
+            lesson.loadViewIfNeeded()
+            tabs.view.layoutIfNeeded()
+            for id in ["fundamentos.lesson.pdf", "fundamentos.lesson.share", "fundamentos.lesson.video", "fundamentos.lesson.live", "fundamentos.lesson.ask"] {
+                XCTAssertNotNil(Self.find(id, in: lesson.view), id)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            let image = try XCTUnwrap(Self.render(tabs.view, size: size))
+            XCTAssertTrue(Self.hasVisiblePixels(image))
+            Self.write(image, name: "fund-\(tag)-lesson.png", into: self)
+
+            if language == "pt-BR" {
+                let noPdf = FundamentosLessonViewController(lesson: catalog.cycles[1].lessons[1])
+                noPdf.loadViewIfNeeded()
+                XCTAssertNotNil(Self.find("fundamentos.lesson.noPdf", in: noPdf.view))
+                XCTAssertNil(Self.find("fundamentos.lesson.pdf", in: noPdf.view))
+
+                // "Ask about this lesson" opens a conversation with the question bar pre-filled.
+                let ask = try XCTUnwrap(Self.find("fundamentos.lesson.ask", in: lesson.view) as? UIButton)
+                ask.sendActions(for: .touchUpInside)
+                RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+                let conversation = try XCTUnwrap(nav.topViewController as? FundamentosConversationViewController)
+                XCTAssertTrue(conversation.inputField.text.contains("O Reino de Deus"))
+                XCTAssertTrue(conversation.turns.isEmpty)
+
+                // Dark mode, larger text.
+                nav.popToRootViewController(animated: false)
+                // Let the pop settle on the home (large title + search) before pushing again.
+                tabs.view.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                window.overrideUserInterfaceStyle = .dark
+                let dark = FundamentosLessonViewController(lesson: catalog.cycles[0].lessons[0])
+                dark.testing_disableAutoState = true
+                nav.pushViewController(dark, animated: false)
+                dark.loadViewIfNeeded()
+                tabs.view.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                let darkTitle = try XCTUnwrap(Self.find("fundamentos.lesson.title", in: dark.view))
+                XCTAssertFalse(darkTitle.isHidden)
+                XCTAssertGreaterThan(darkTitle.bounds.height, 0)
+                XCTAssertLessThan(nav.navigationBar.frame.maxY, darkTitle.convert(darkTitle.bounds, to: nav.view).minY + 1,
+                                  "inline nav bar must not cover the lesson header")
+                if let image = Self.render(tabs.view, size: size) { Self.write(image, name: "fund-pt-lesson-dark.png", into: self) }
+                nav.popToRootViewController(animated: false)
+                tabs.view.layoutIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                if let image = Self.render(tabs.view, size: size) { Self.write(image, name: "fund-pt-browse-home-dark.png", into: self) }
+            }
+            window.isHidden = true
+        }
+    }
+
     private static func find(_ identifier: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == identifier { return view }
         for sub in view.subviews {

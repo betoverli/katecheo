@@ -17,7 +17,19 @@ export async function hasVectorColumn(sql: Sql): Promise<boolean> {
 
 export async function upsertLessons(sql: Sql, lessons: FundLesson[]): Promise<number> {
   let n = 0;
+  let enriched = true;
   for (const l of lessons) {
+    if (enriched) {
+      try {
+        await upsertLessonEnriched(sql, l);
+        n += 1;
+        continue;
+      } catch (error) {
+        // Database without migration 0034 yet: keep syncing the original columns.
+        if (!isUndefinedColumn(error)) throw error;
+        enriched = false;
+      }
+    }
     await sql`
       insert into fund_lessons (lesson_key, number, title, slug, cycle_number, cycle_title, author, pdf_url, page_url, api_id, updated_at)
       values (${l.lessonKey}, ${l.number}, ${l.title}, ${l.slug}, ${l.cycleNumber}, ${l.cycleTitle}, ${l.author}, ${l.pdfUrl}, ${l.pageUrl}, ${l.apiId}, now())
@@ -28,6 +40,22 @@ export async function upsertLessons(sql: Sql, lessons: FundLesson[]): Promise<nu
     n += 1;
   }
   return n;
+}
+
+async function upsertLessonEnriched(sql: Sql, l: FundLesson): Promise<void> {
+  await sql`
+      insert into fund_lessons (lesson_key, number, title, slug, cycle_number, cycle_title, author, pdf_url, page_url, api_id,
+                                description, thumb_url, author_avatar_url, spotify_url, published_at, cycle_order, updated_at)
+      values (${l.lessonKey}, ${l.number}, ${l.title}, ${l.slug}, ${l.cycleNumber}, ${l.cycleTitle}, ${l.author}, ${l.pdfUrl}, ${l.pageUrl}, ${l.apiId},
+              ${l.description ?? null}, ${l.thumbUrl ?? null}, ${l.authorAvatarUrl ?? null}, ${l.spotifyUrl ?? null}, ${l.publishedAt ?? null},
+              ${l.cycleOrder ?? null}, now())
+      on conflict (lesson_key) do update set
+        number = excluded.number, title = excluded.title, slug = excluded.slug,
+        cycle_number = excluded.cycle_number, cycle_title = excluded.cycle_title, author = excluded.author,
+        pdf_url = excluded.pdf_url, page_url = excluded.page_url, api_id = excluded.api_id,
+        description = excluded.description, thumb_url = excluded.thumb_url, author_avatar_url = excluded.author_avatar_url,
+        spotify_url = excluded.spotify_url, published_at = excluded.published_at, cycle_order = excluded.cycle_order,
+        updated_at = now()`;
 }
 
 export async function upsertSource(
@@ -116,4 +144,66 @@ export async function coverageStats(sql: Sql) {
     from fund_sources group by kind, status order by kind, status`;
   const chunks = await sql<{ n: number }>`select count(*)::int as n from fund_chunks`;
   return { lessons: Number(lessons[0]?.n ?? 0), chunks: Number(chunks[0]?.n ?? 0), bySource };
+}
+
+/** KA-27 browse catalog rows (one per lesson + its edited/live video sources). */
+export type CatalogLessonRow = {
+  lesson_key: string;
+  number: number | null;
+  title: string;
+  cycle_number: number | null;
+  cycle_title: string | null;
+  author: string | null;
+  pdf_url: string | null;
+  page_url: string | null;
+  description: string | null;
+  thumb_url: string | null;
+  author_avatar_url: string | null;
+  spotify_url: string | null;
+  published_at: string | Date | null;
+  cycle_order: number | null;
+};
+
+export type CatalogSourceRow = {
+  lesson_key: string;
+  kind: SourceKind;
+  url: string;
+  duration_s: number | null;
+  status: string;
+};
+
+/**
+ * Lessons + video sources for the browse catalog. Falls back to the pre-0034 columns when the
+ * additive migration has not reached this database yet (new fields come back null).
+ */
+export async function catalogRows(sql: Sql): Promise<{ lessons: CatalogLessonRow[]; sources: CatalogSourceRow[] }> {
+  let lessons: CatalogLessonRow[];
+  try {
+    lessons = await sql<CatalogLessonRow>`
+      select lesson_key, number, title, cycle_number, cycle_title, author, pdf_url, page_url,
+             description, thumb_url, author_avatar_url, spotify_url, published_at, cycle_order
+      from fund_lessons`;
+  } catch (error) {
+    if (!isUndefinedColumn(error)) throw error;
+    type Legacy = Omit<CatalogLessonRow, "description" | "thumb_url" | "author_avatar_url" | "spotify_url" | "published_at" | "cycle_order">;
+    const legacy = await sql<Legacy>`
+      select lesson_key, number, title, cycle_number, cycle_title, author, pdf_url, page_url from fund_lessons`;
+    lessons = legacy.map((l) => ({
+      ...l,
+      description: null,
+      thumb_url: null,
+      author_avatar_url: null,
+      spotify_url: null,
+      published_at: null,
+      cycle_order: null,
+    }));
+  }
+  const sources = await sql<CatalogSourceRow>`
+    select lesson_key, kind, url, duration_s, status from fund_sources where kind in ('edited', 'live')`;
+  return { lessons, sources };
+}
+
+export function isUndefinedColumn(error: unknown): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  return e?.code === "42703" || /column .* does not exist/i.test(String(e?.message ?? ""));
 }

@@ -3,7 +3,9 @@
  * Run from the repo root with Bun (resolves "@/..." from tsconfig):
  *
  *   set -a && . <gitignored env file with DATABASE_URL + VERCEL_OIDC_TOKEN|AI_GATEWAY_API_KEY> && set +a
- *   bun scripts/fundamentos/ingest.ts --data <dir> [--migrate] [--pdfs] [--videos] [--innertube N] [--stats]
+ *   bun scripts/fundamentos/ingest.ts --data <dir> [--migrate] [--catalog-only] [--pdfs] [--videos] [--innertube N] [--stats]
+ *
+ * --catalog-only: just sync the lesson catalog (KA-27 browse fields) from listAll and stop.
  *
  * --data dir expects: catalog.json (lessons + mapped videos), pdf/<n>.pdf, transcripts/<id>.<lang>.json3
  * Uses Neon's serverless driver over WebSocket (443) so it works where TCP 5432 is blocked.
@@ -82,6 +84,15 @@ async function main() {
   const lessons: FundLesson[] = await fetchLessonCatalog();
   console.log(`lessons from listAll: ${lessons.length}`);
   await upsertLessons(sql, lessons);
+  // KA-27 browse metadata (description, cover, hosted teacher photo, Spotify, cycle order).
+  const withAvatar = lessons.filter((l) => l.authorAvatarUrl).length;
+  const unmatched = [...new Set(lessons.filter((l) => l.author && !l.authorAvatarUrl).map((l) => l.author))];
+  console.log(`catalog: ${lessons.filter((l) => l.description).length} descriptions, ${lessons.filter((l) => l.thumbUrl).length} covers, ${withAvatar} teacher photos`);
+  if (unmatched.length) console.log(`teachers without a hosted photo: ${unmatched.join(", ")}`);
+  if (flag("--catalog-only")) {
+    await pool.end();
+    return;
+  }
   const byNumber = new Map(lessons.filter((l) => l.number !== null).map((l) => [l.number!, l]));
   let tokens = 0;
 

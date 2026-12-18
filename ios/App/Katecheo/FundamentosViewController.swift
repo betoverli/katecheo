@@ -592,16 +592,29 @@ class FundamentosBaseViewController: UIViewController, UITextViewDelegate {
 }
 
 
-/// KA-25/26 — "Fundamentos" home: intro, example questions and the credit footer (only here).
-/// Asking opens the conversation full screen (back button, no tab bar); the clock opens history.
-final class FundamentosViewController: FundamentosBaseViewController {
+/// KA-25/26/27 — "Fundamentos" home: search ("lesson, cycle or pastor"), example questions,
+/// the 15 cycles and the credit footer (only here). Asking opens the conversation full screen;
+/// a cycle opens its lessons; the clock opens history. Browsing works signed out; asking needs a session.
+final class FundamentosViewController: FundamentosBaseViewController, UISearchResultsUpdating, UISearchControllerDelegate {
     enum State: Equatable {
         case idle
         case signedOut
     }
 
+    enum CatalogState: Equatable {
+        case idle
+        case loading
+        case loaded
+        case failed
+    }
+
     private(set) var state: State = .idle
-    private let empty = KCEmptyStateView()
+    private(set) var catalog: FundamentosCatalog?
+    private(set) var catalogState: CatalogState = .idle
+    private(set) var query = ""
+    private var catalogTask: Task<Void, Never>?
+    private let searchController = UISearchController(searchResultsController: nil)
+    private let refresh = UIRefreshControl()
 
     private let examples: [String.LocalizationValue] = [
         "O que é a graça de Deus?",
@@ -609,18 +622,27 @@ final class FundamentosViewController: FundamentosBaseViewController {
         "O que é o batismo?",
     ]
 
+    private var isSearching: Bool {
+        !FundamentosSearch.tokens(query).isEmpty
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         KCChrome.styleScreen(view)
         title = FundamentosL10n.s("Fundamentos")
         navigationItem.largeTitleDisplayMode = .always
         navigationItem.backButtonTitle = FundamentosL10n.s("Fundamentos")
+        // Back button on pushed screens is just "‹" so it never collides with their titles.
+        navigationItem.backButtonDisplayMode = .minimal
         navigationController?.navigationBar.prefersLargeTitles = true
         view.accessibilityIdentifier = "fundamentos.screen"
 
         buildScroll()
         buildInputBar()
-        buildEmpty()
+        buildSearch()
+
+        refresh.addAction(UIAction { [weak self] _ in self?.loadCatalog(userInitiated: true) }, for: .valueChanged)
+        scrollView.refreshControl = refresh
 
         NotificationCenter.default.addObserver(
             self,
@@ -630,49 +652,270 @@ final class FundamentosViewController: FundamentosBaseViewController {
         )
         if !testing_disableAutoState {
             apply(NativeAPIClient.hasBearer ? .idle : .signedOut)
+            if let cached = FundamentosCatalogStore.cached() {
+                catalog = cached
+                catalogState = .loaded
+                renderContent()
+            }
+            loadCatalog(userInitiated: false)
         } else {
             apply(state)
         }
     }
 
-    private func buildEmpty() {
-        empty.translatesAutoresizingMaskIntoConstraints = false
-        empty.isHidden = true
-        view.addSubview(empty)
-        NSLayoutConstraint.activate([
-            empty.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            empty.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            empty.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            empty.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-        ])
+    private func buildSearch() {
+        searchController.searchResultsUpdater = self
+        searchController.delegate = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = FundamentosL10n.s("Buscar lição, ciclo ou pastor")
+        searchController.searchBar.searchTextField.accessibilityIdentifier = "fundamentos.search"
+        searchController.searchBar.autocapitalizationType = .none
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
     }
 
     func apply(_ newState: State) {
         state = newState
         guard isViewLoaded else { return }
-        contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         switch newState {
         case .signedOut:
             navigationItem.rightBarButtonItem = nil
-            scrollView.isHidden = true
-            inputBar.isHidden = true
-            empty.show(
-                symbol: "lock",
-                title: FundamentosL10n.s("Entre para perguntar"),
-                message: FundamentosL10n.s("Entre na sua conta para fazer perguntas e guardar suas conversas."),
-                actionTitle: FundamentosL10n.s("Entrar"),
-                action: { [weak self] in self?.presentSignIn { self?.apply(.idle) } }
-            )
         case .idle:
             navigationItem.rightBarButtonItem = makeHistoryButton()
-            empty.hide()
-            scrollView.isHidden = false
-            inputBar.isHidden = false
-            contentStack.addArrangedSubview(makeIntroCard())
-            // Credit footer only on the empty screen; conversations don't repeat it.
+        }
+        renderContent()
+    }
+
+    /// Test seam: show a fixed catalog (and optional search text) without networking.
+    func testing_show(catalog: FundamentosCatalog?, catalogState: CatalogState = .loaded, query: String = "") {
+        loadViewIfNeeded()
+        self.catalog = catalog
+        self.catalogState = catalogState
+        self.query = query
+        renderContent()
+    }
+
+    // MARK: - Catalog
+
+    func loadCatalog(userInitiated: Bool) {
+        guard !testing_disableAutoState else {
+            refresh.endRefreshing()
+            return
+        }
+        catalogTask?.cancel()
+        if catalog == nil {
+            catalogState = .loading
+            renderContent()
+        }
+        catalogTask = Task { @MainActor [weak self] in
+            do {
+                let fresh = try await FundamentosCatalogStore.refresh()
+                guard let self, !Task.isCancelled else { return }
+                let changed = fresh != self.catalog
+                self.catalog = fresh
+                self.catalogState = .loaded
+                self.refresh.endRefreshing()
+                if changed || userInitiated { self.renderContent() }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.refresh.endRefreshing()
+                if self.catalog == nil {
+                    self.catalogState = .failed
+                    self.renderContent()
+                }
+            }
+        }
+    }
+
+    // MARK: - Search
+
+    func updateSearchResults(for searchController: UISearchController) {
+        let text = searchController.searchBar.text ?? ""
+        guard text != query else { return }
+        let wasSearching = isSearching
+        query = text
+        if wasSearching || isSearching { renderContent() }
+    }
+
+    func willPresentSearchController(_ searchController: UISearchController) {
+        inputBar.isHidden = true
+        view.setNeedsLayout()
+    }
+
+    func didDismissSearchController(_ searchController: UISearchController) {
+        query = ""
+        renderContent()
+    }
+
+    // MARK: - Render
+
+    func renderContent() {
+        guard isViewLoaded else { return }
+        contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let searching = isSearching
+        inputBar.isHidden = state == .signedOut || searchController.isActive
+
+        if searching {
+            renderSearchResults()
+        } else {
+            switch state {
+            case .signedOut:
+                contentStack.addArrangedSubview(makeNoticeCard(
+                    symbol: "lock",
+                    title: FundamentosL10n.s("Entre para perguntar"),
+                    message: FundamentosL10n.s("Entre na sua conta para fazer perguntas e guardar suas conversas."),
+                    actionTitle: FundamentosL10n.s("Entrar"),
+                    action: { [weak self] in self?.presentSignIn { self?.apply(.idle) } }
+                ))
+            case .idle:
+                contentStack.addArrangedSubview(makeIntroCard())
+            }
+            renderCatalog()
+            // Credit footer only on the home screen; conversations don't repeat it.
             contentStack.addArrangedSubview(makeCredit())
         }
         updateSendEnabled()
+        view.setNeedsLayout()
+    }
+
+    private func renderCatalog() {
+        guard let catalog, !catalog.cycles.isEmpty || !catalog.extras.isEmpty else {
+            switch catalogState {
+            case .loading: contentStack.addArrangedSubview(makeCatalogLoadingRow())
+            case .failed: contentStack.addArrangedSubview(makeCatalogErrorCard())
+            case .idle, .loaded: break
+            }
+            return
+        }
+        if !catalog.cycles.isEmpty {
+            contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Ciclos")))
+            let rows = catalog.cycles.map { cycle -> UIView in
+                let content = FundamentosCycleRowView(cycle: cycle)
+                let row = FundamentosTapRow(content: content, inset: rowInsets) { [weak self] in self?.openCycle(cycle) }
+                row.accessibilityLabel = content.accessibilitySummary
+                row.accessibilityIdentifier = "fundamentos.cycleRow.\(cycle.number)"
+                return row
+            }
+            contentStack.addArrangedSubview(makeListCard(rows, id: "fundamentos.cycles"))
+        }
+        if !catalog.extras.isEmpty {
+            contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Outras lições")))
+            contentStack.addArrangedSubview(makeListCard(catalog.extras.map { makeLessonRow($0, showCycle: false) }, id: "fundamentos.extras"))
+        }
+    }
+
+    private func renderSearchResults() {
+        guard let catalog else {
+            switch catalogState {
+            case .failed: contentStack.addArrangedSubview(makeCatalogErrorCard())
+            default: contentStack.addArrangedSubview(makeCatalogLoadingRow())
+            }
+            return
+        }
+        let results = FundamentosSearch.lessons(in: catalog, matching: query)
+        guard !results.isEmpty else {
+            contentStack.addArrangedSubview(makeNoticeCard(
+                symbol: "magnifyingglass",
+                title: FundamentosL10n.s("Nenhuma lição encontrada"),
+                message: FundamentosL10n.s("Tente outro nome, número ou tema.")
+            ))
+            return
+        }
+        contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Resultados")))
+        let shown = results.prefix(80).map { makeLessonRow($0, showCycle: true) }
+        contentStack.addArrangedSubview(makeListCard(Array(shown), id: "fundamentos.results"))
+    }
+
+    private var rowInsets: NSDirectionalEdgeInsets {
+        NSDirectionalEdgeInsets(top: KCDesign.Space.sm, leading: KCDesign.Space.md, bottom: KCDesign.Space.sm, trailing: KCDesign.Space.md)
+    }
+
+    private func makeLessonRow(_ lesson: FundamentosLesson, showCycle: Bool) -> UIView {
+        let content = FundamentosLessonRowView()
+        content.configure(lesson, showCycle: showCycle)
+        let row = FundamentosTapRow(content: content, inset: rowInsets) { [weak self] in self?.openLesson(lesson) }
+        row.accessibilityLabel = content.accessibilitySummary
+        row.accessibilityIdentifier = "fundamentos.browse.\(lesson.lessonKey)"
+        return row
+    }
+
+    /// Card holding tappable rows with hairline separators (highlight stays inside the corners).
+    private func makeListCard(_ rows: [UIView], id: String) -> UIView {
+        let card = makeCard()
+        let clip = UIView()
+        clip.layer.cornerRadius = KCDesign.Radius.lg
+        clip.layer.cornerCurve = .continuous
+        clip.clipsToBounds = true
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        clip.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: clip.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+        ])
+        for (i, row) in rows.enumerated() {
+            if i > 0 {
+                let line = UIView()
+                line.backgroundColor = KCDesign.separator
+                line.translatesAutoresizingMaskIntoConstraints = false
+                let wrap = UIView()
+                wrap.addSubview(line)
+                NSLayoutConstraint.activate([
+                    line.heightAnchor.constraint(equalToConstant: 0.5),
+                    line.topAnchor.constraint(equalTo: wrap.topAnchor),
+                    line.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+                    line.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: KCDesign.Space.md),
+                    line.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+                ])
+                stack.addArrangedSubview(wrap)
+            }
+            stack.addArrangedSubview(row)
+        }
+        pin(clip, in: card, inset: 0)
+        card.accessibilityIdentifier = id
+        return card
+    }
+
+    private func makeCatalogLoadingRow() -> UIView {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = KCDesign.Space.sm
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.startAnimating()
+        row.addArrangedSubview(spinner)
+        row.addArrangedSubview(label(FundamentosL10n.s("Carregando lições…"), font: KCDesign.body(), color: .secondaryLabel))
+        row.accessibilityIdentifier = "fundamentos.catalog.loading"
+        return row
+    }
+
+    private func makeCatalogErrorCard() -> UIView {
+        let card = makeNoticeCard(
+            symbol: "wifi.exclamationmark",
+            title: FundamentosL10n.s("Não foi possível carregar as lições"),
+            message: FundamentosL10n.s("Verifique sua conexão e tente novamente."),
+            actionTitle: FundamentosL10n.s("Tentar novamente"),
+            action: { [weak self] in self?.loadCatalog(userInitiated: true) }
+        )
+        card.accessibilityIdentifier = "fundamentos.catalog.error"
+        return card
+    }
+
+    // MARK: - Navigation
+
+    private func openCycle(_ cycle: FundamentosCycle) {
+        let screen = FundamentosCycleViewController(cycle: cycle)
+        screen.testing_disableAutoState = testing_disableAutoState
+        navigationController?.pushViewController(screen, animated: true)
+    }
+
+    private func openLesson(_ lesson: FundamentosLesson) {
+        let screen = FundamentosLessonViewController(lesson: lesson)
+        screen.testing_disableAutoState = testing_disableAutoState
+        navigationController?.pushViewController(screen, animated: true)
     }
 
     @objc private func sessionDidChange() {
@@ -682,7 +925,9 @@ final class FundamentosViewController: FundamentosBaseViewController {
             return
         }
         if !NativeAPIClient.hasBearer {
-            navigationController?.popToRootViewController(animated: false)
+            if navigationController?.topViewController is FundamentosConversationViewController {
+                navigationController?.popToRootViewController(animated: false)
+            }
             apply(.signedOut)
         } else if case .signedOut = state {
             apply(.idle)
@@ -707,11 +952,12 @@ final class FundamentosViewController: FundamentosBaseViewController {
         let card = makeCard()
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.spacing = KCDesign.Space.sm
-        stack.alignment = .leading
+        stack.spacing = KCDesign.Space.xs
+        stack.alignment = .fill
 
         let icon = UIImageView(image: UIImage(systemName: "text.book.closed"))
         icon.tintColor = KCDesign.accent
+        icon.contentMode = .left
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
         stack.addArrangedSubview(icon)
         stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte sobre a fé"), font: KCDesign.headline()))
@@ -720,15 +966,40 @@ final class FundamentosViewController: FundamentosBaseViewController {
             font: KCDesign.body(),
             color: .secondaryLabel
         ))
-        stack.setCustomSpacing(KCDesign.Space.md, after: stack.arrangedSubviews.last!)
+        let strip = makeExamplesStrip()
+        stack.setCustomSpacing(KCDesign.Space.sm, after: stack.arrangedSubviews.last!)
+        stack.addArrangedSubview(strip)
+        pin(stack, in: card)
+        return card
+    }
+
+    /// Horizontal strip with the example questions (glass capsules).
+    private func makeExamplesStrip() -> UIView {
+        let scroller = UIScrollView()
+        scroller.showsHorizontalScrollIndicator = false
+        scroller.alwaysBounceHorizontal = true
+        // Clip to the strip (inset by the card padding) so scrolled chips never spill past the card edge.
+        scroller.clipsToBounds = true
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = KCDesign.Space.xs
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        scroller.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: scroller.contentLayoutGuide.topAnchor),
+            row.leadingAnchor.constraint(equalTo: scroller.contentLayoutGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: scroller.contentLayoutGuide.trailingAnchor),
+            row.bottomAnchor.constraint(equalTo: scroller.contentLayoutGuide.bottomAnchor),
+            row.heightAnchor.constraint(equalTo: scroller.frameLayoutGuide.heightAnchor),
+        ])
         for (i, example) in examples.enumerated() {
             let text = FundamentosL10n.s(example)
             var config = KCButtonStyle.glassConfiguration()
             config.title = text
             config.image = UIImage(systemName: "sparkle.magnifyingglass")
-            config.imagePadding = KCDesign.Space.xs
+            config.imagePadding = 6
             config.cornerStyle = .capsule
-            config.titleLineBreakMode = .byWordWrapping
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
                 out.font = KCDesign.preferred(.subheadline, weight: .medium)
@@ -738,12 +1009,14 @@ final class FundamentosViewController: FundamentosBaseViewController {
                 self?.submit(text)
             })
             button.accessibilityIdentifier = "fundamentos.example.\(i)"
-            button.contentHorizontalAlignment = .leading
-            stack.addArrangedSubview(button)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            row.addArrangedSubview(button)
         }
-        pin(stack, in: card)
-        return card
+        // The strip is as tall as its capsules (row height == frame height), so it follows Dynamic Type.
+        scroller.accessibilityIdentifier = "fundamentos.examples"
+        return scroller
     }
+
 }
 
 /// KA-26 — one Fundamentos conversation, full screen (native back button, tab bar hidden).
@@ -772,6 +1045,7 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
     private(set) var conversationId: String?
     private(set) var loadState: LoadState = .ready
     private var initialQuestion: String?
+    private var prefill: String?
     private var task: Task<Void, Never>?
     private var questionViews: [UIView] = []
 
@@ -786,6 +1060,22 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
         self.initialQuestion = initialQuestion
         super.init(nibName: nil, bundle: nil)
         hidesBottomBarWhenPushed = true
+    }
+
+    /// New, empty conversation with the question bar pre-filled (e.g. "About lesson 12, …: ").
+    init(prefill: String) {
+        self.prefill = prefill
+        super.init(nibName: nil, bundle: nil)
+        hidesBottomBarWhenPushed = true
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard let text = prefill else { return }
+        prefill = nil
+        inputField.text = text
+        textViewDidChange(inputField)
+        if !testing_disableAutoState { inputField.becomeFirstResponder() }
     }
 
     /// Reopen a stored conversation from history.
