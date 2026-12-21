@@ -7,8 +7,11 @@ import { askFundamentos } from "@/lib/fundamentos/ask.server";
 import { fundConfig } from "@/lib/fundamentos/config";
 import { conversationTitle } from "@/lib/fundamentos/conversation";
 import { logUnanswered } from "@/lib/fundamentos/unanswered.server";
-import { buildFundCatalog, type FundCatalog } from "@/lib/fundamentos/browse";
-import { catalogRows } from "@/lib/fundamentos/store.server";
+import { buildFundCatalog, catalogVersion, type FundCatalog } from "@/lib/fundamentos/browse";
+import { catalogRows, isUndefinedColumn } from "@/lib/fundamentos/store.server";
+import { paragraphsFromChunks, type LessonParagraph } from "@/lib/fundamentos/lesson-content";
+import { sourceHash, type TranslationStatus } from "@/lib/fundamentos/translate";
+import { translateTexts } from "@/lib/fundamentos/translate.server";
 import {
   appendTurn,
   createConversation,
@@ -148,24 +151,197 @@ export async function deleteFundConversationForUser(userId: string, id: string):
 
 /** KA-27: public browse catalog (cycles → lessons). Same data for everyone, cached per instance. */
 const CATALOG_TTL_MS = 5 * 60 * 1000;
-let catalogCache: { at: number; value: FundCatalog } | null = null;
+
+export type FundCatalogResponse = FundCatalog & {
+  locale: Locale;
+  translationStatus: TranslationStatus;
+};
+
+const catalogCache = new Map<Locale, { at: number; value: FundCatalogResponse }>();
+
+/**
+ * Translate the catalog's human text (cycle titles, lesson titles, descriptions)
+ * in place on a deep copy. Author names stay as-is. The version fingerprint is
+ * recomputed over the translated content so ETag/disk-cache invalidation works
+ * per locale.
+ */
+async function localizeCatalog(sql: Sql, catalog: FundCatalog, locale: Locale): Promise<FundCatalogResponse> {
+  if (locale === "pt") return { ...catalog, locale, translationStatus: "original" };
+  const copy: FundCatalog = JSON.parse(JSON.stringify(catalog)) as FundCatalog;
+  const slots: Array<{ get: () => string; set: (v: string) => void }> = [];
+  for (const cycle of copy.cycles) {
+    slots.push({ get: () => cycle.title, set: (v) => (cycle.title = v) });
+  }
+  for (const lesson of [...copy.cycles.flatMap((c) => c.lessons), ...copy.extras]) {
+    slots.push({ get: () => lesson.title, set: (v) => (lesson.title = v) });
+    if (lesson.description) {
+      slots.push({ get: () => lesson.description ?? "", set: (v) => (lesson.description = v) });
+    }
+    if (lesson.cycleTitle) {
+      slots.push({ get: () => lesson.cycleTitle ?? "", set: (v) => (lesson.cycleTitle = v) });
+    }
+  }
+  const result = await translateTexts(sql, slots.map((slot) => slot.get()), locale);
+  result.texts.forEach((text, i) => slots[i].set(text));
+  return {
+    ...copy,
+    version: `${catalogVersion(copy.cycles, copy.extras)}-${locale}`,
+    locale,
+    translationStatus: result.status,
+  };
+}
 
 export async function fundamentosCatalog(
-  sql?: Sql,
-  now: number = Date.now(),
-): Promise<{ status: number; body: FundCatalog | { ok: false; error: string } }> {
-  if (!sql && catalogCache && now - catalogCache.at < CATALOG_TTL_MS) {
-    return { status: 200, body: catalogCache.value };
+  opts: { locale?: string | null; sql?: Sql; now?: number } = {},
+): Promise<{ status: number; body: FundCatalogResponse | { ok: false; error: string } }> {
+  const locale = normalizeFundLocale(opts.locale);
+  const now = opts.now ?? Date.now();
+  const cached = catalogCache.get(locale);
+  if (!opts.sql && cached && now - cached.at < CATALOG_TTL_MS) {
+    return { status: 200, body: cached.value };
   }
   try {
-    const { lessons, sources } = await catalogRows(sql ?? (await getSql()));
-    const value = buildFundCatalog(lessons, sources);
-    if (!sql) catalogCache = { at: now, value };
+    const sql = opts.sql ?? (await getSql());
+    const { lessons, sources } = await catalogRows(sql);
+    const value = await localizeCatalog(sql, buildFundCatalog(lessons, sources), locale);
+    // Never pin a partial/fallback catalog for the full TTL: the next request
+    // should retry translation once the AI/budget recovers.
+    if (!opts.sql && value.translationStatus !== "partial" && value.translationStatus !== "fallback") {
+      catalogCache.set(locale, { at: now, value });
+    }
     return { status: 200, body: value };
   } catch (error) {
     console.error("[fundamentos] catalog failed", error);
     // Serve the last good catalog when the database hiccups; otherwise a clean 503.
-    if (!sql && catalogCache) return { status: 200, body: catalogCache.value };
+    if (!opts.sql && cached) return { status: 200, body: cached.value };
     return { status: 503, body: { ok: false, error: "catalog_unavailable" } };
+  }
+}
+
+/** 'L147', 'L1.1', 'special-<slug>' (see catalog.ts lessonKeyFor). */
+export const fundLessonKeySchema = z
+  .string()
+  .trim()
+  .max(80)
+  .regex(/^(L\d+(\.\d+)?|special-[A-Za-z0-9][A-Za-z0-9_-]*)$/);
+
+export type FundLessonContent = {
+  ok: true;
+  lesson: {
+    lessonKey: string;
+    number: number | null;
+    title: string;
+    author: string | null;
+    description: string | null;
+    cycleNumber: number | null;
+    cycleTitle: string | null;
+    pdfUrl: string | null;
+    pageUrl: string | null;
+    thumbUrl: string | null;
+  };
+  locale: Locale;
+  translationStatus: TranslationStatus;
+  /** Fingerprint of the Portuguese source paragraphs; changes when the apostila is re-ingested. */
+  version: string;
+  /** False when the lesson has no ingested PDF text yet (client falls back to PDF/video). */
+  hasText: boolean;
+  paragraphs: LessonParagraph[];
+};
+
+type LessonContentRow = {
+  lesson_key: string;
+  number: number | null;
+  title: string;
+  cycle_number: number | null;
+  cycle_title: string | null;
+  author: string | null;
+  pdf_url: string | null;
+  page_url: string | null;
+  description: string | null;
+  thumb_url: string | null;
+};
+
+async function lessonContentRow(sql: Sql, lessonKey: string): Promise<LessonContentRow | null> {
+  try {
+    const rows = await sql<LessonContentRow>`
+      select lesson_key, number, title, cycle_number, cycle_title, author, pdf_url, page_url,
+             description, thumb_url
+      from fund_lessons where lesson_key = ${lessonKey}`;
+    return rows[0] ?? null;
+  } catch (error) {
+    if (!isUndefinedColumn(error)) throw error;
+    // Database without migration 0034 yet: original columns only.
+    type Legacy = Omit<LessonContentRow, "description" | "thumb_url">;
+    const rows = await sql<Legacy>`
+      select lesson_key, number, title, cycle_number, cycle_title, author, pdf_url, page_url
+      from fund_lessons where lesson_key = ${lessonKey}`;
+    return rows[0] ? { ...rows[0], description: null, thumb_url: null } : null;
+  }
+}
+
+/**
+ * Native lesson reading: the apostila text rebuilt from its PDF chunks,
+ * translated segment-by-segment when locale is en/es (cached in
+ * fund_translations; Portuguese fallback per segment on any failure).
+ * Public, like the catalog: the PDFs themselves are public content.
+ */
+export async function fundamentosLesson(
+  lessonKeyRaw: string,
+  localeRaw?: string | null,
+  sql?: Sql,
+): Promise<{ status: number; body: FundLessonContent | { ok: false; error: string } }> {
+  const parsed = fundLessonKeySchema.safeParse(lessonKeyRaw);
+  if (!parsed.success) return { status: 404, body: { ok: false, error: "lesson_not_found" } };
+  const lessonKey = parsed.data;
+  const locale = normalizeFundLocale(localeRaw);
+  try {
+    const db = sql ?? (await getSql());
+    const lesson = await lessonContentRow(db, lessonKey);
+    if (!lesson) return { status: 404, body: { ok: false, error: "lesson_not_found" } };
+    const chunks = await db<{ ord: number; body: string; page: number | null }>`
+      select c.ord, c.body, c.page
+      from fund_chunks c join fund_sources s on s.id = c.source_id
+      where c.lesson_key = ${lessonKey} and s.kind = 'pdf'
+      order by c.ord`;
+    const paragraphs = paragraphsFromChunks(chunks);
+    const version = sourceHash(paragraphs.map((p) => p.text).join("\n")).slice(0, 16);
+
+    // Title/description/cycle title travel with the paragraphs in one
+    // translation pass so the reader header matches the body language.
+    const header = [lesson.title, lesson.description ?? "", lesson.cycle_title ?? ""];
+    const result = await translateTexts(
+      db,
+      [...header, ...paragraphs.map((p) => p.text)],
+      locale,
+    );
+    const [title, description, cycleTitle] = result.texts;
+    const bodyTexts = result.texts.slice(header.length);
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        lesson: {
+          lessonKey: lesson.lesson_key,
+          number: lesson.number === null ? null : Number(lesson.number),
+          title: title?.trim() || lesson.title,
+          author: lesson.author,
+          description: description?.trim() ? description : null,
+          cycleNumber: lesson.cycle_number === null ? null : Number(lesson.cycle_number),
+          cycleTitle: cycleTitle?.trim() ? cycleTitle : null,
+          pdfUrl: lesson.pdf_url,
+          pageUrl: lesson.page_url,
+          thumbUrl: lesson.thumb_url,
+        },
+        locale,
+        translationStatus: result.status,
+        version,
+        hasText: paragraphs.length > 0,
+        paragraphs: paragraphs.map((p, i) => ({ ...p, text: bodyTexts[i] ?? p.text })),
+      },
+    };
+  } catch (error) {
+    console.error("[fundamentos] lesson failed", error);
+    return { status: 503, body: { ok: false, error: "lesson_unavailable" } };
   }
 }

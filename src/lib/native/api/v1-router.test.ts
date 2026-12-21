@@ -145,6 +145,14 @@ describe("matchNativeV1Route", () => {
   it("maps reading plans endpoints", () => {
     assert.deepEqual(matchNativeV1Route("plans"), { kind: "plans" });
     assert.deepEqual(matchNativeV1Route("fundamentos/catalog"), { kind: "fundamentos-catalog" });
+    assert.deepEqual(matchNativeV1Route("fundamentos/lessons/L147"), {
+      kind: "fundamentos-lesson",
+      lessonKey: "L147",
+    });
+    assert.deepEqual(matchNativeV1Route("fundamentos/lessons/special-o-curriculo"), {
+      kind: "fundamentos-lesson",
+      lessonKey: "special-o-curriculo",
+    });
     assert.deepEqual(matchNativeV1Route("plans/mark"), { kind: "plans-mark" });
     assert.deepEqual(matchNativeV1Route("plans/reset"), { kind: "plans-reset" });
     assert.deepEqual(matchNativeV1Route("plans/start"), { kind: "plans-start" });
@@ -298,5 +306,8 @@ describe("isPublicNativeAuthRoute", () => {
     assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-ask" }), false);
     assert.equal(methodAllowed({ kind: "fundamentos-catalog" }, "GET"), true);
     assert.equal(methodAllowed({ kind: "fundamentos-catalog" }, "POST"), false);
+    assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-lesson", lessonKey: "L147" }), true);
+    assert.equal(methodAllowed({ kind: "fundamentos-lesson", lessonKey: "L147" }, "GET"), true);
+    assert.equal(methodAllowed({ kind: "fundamentos-lesson", lessonKey: "L147" }, "POST"), false);
   });
 });

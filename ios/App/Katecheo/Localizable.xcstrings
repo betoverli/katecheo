@@ -21553,6 +21553,167 @@
           }
         }
       }
+    },
+    "Ler lição": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ler lição"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read lesson"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leer lección"
+          }
+        }
+      }
+    },
+    "Texto completo da apostila": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Texto completo da apostila"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full study-guide text"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Texto completo de los apuntes"
+          }
+        }
+      }
+    },
+    "Carregando a lição…": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carregando a lição…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading the lesson…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cargando la lección…"
+          }
+        }
+      }
+    },
+    "Não foi possível carregar o texto da lição": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível carregar o texto da lição"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load the lesson text"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo cargar el texto de la lección"
+          }
+        }
+      }
+    },
+    "O texto desta lição ainda não está disponível aqui.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O texto desta lição ainda não está disponível aqui."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This lesson’s text isn’t available here yet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El texto de esta lección aún no está disponible aquí."
+          }
+        }
+      }
+    },
+    "Tradução automática do português. Em caso de dúvida, confira a apostila em PDF.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tradução automática do português. Em caso de dúvida, confira a apostila em PDF."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Machine-translated from Portuguese. If in doubt, check the PDF study guide."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Traducción automática del portugués. En caso de duda, consulta los apuntes en PDF."
+          }
+        }
+      }
+    },
+    "Esta lição ainda não foi traduzida; o texto abaixo está em português.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta lição ainda não foi traduzida; o texto abaixo está em português."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This lesson hasn’t been translated yet; the text below is in Portuguese."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta lección aún no ha sido traducida; el texto siguiente está en portugués."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

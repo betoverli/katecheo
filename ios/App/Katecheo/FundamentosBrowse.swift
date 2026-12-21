@@ -2,7 +2,8 @@ import QuickLook
 import UIKit
 
 // KA-27 — Fundamentos browse: cycles → lessons → lesson detail (cover, teacher, description,
-// PDF via QuickLook, video / live / Spotify links, "ask about this lesson"). UIKit only.
+// native reading (KA-28, FundamentosLessonReader.swift), PDF via QuickLook, video / live /
+// Spotify links, "ask about this lesson"). UIKit only.
 
 typealias FundamentosLesson = NativeAPIClient.FundamentosCatalogLessonDTO
 typealias FundamentosCycle = NativeAPIClient.FundamentosCycleDTO
@@ -17,7 +18,7 @@ enum FundamentosCatalogStore {
 
     static var fileURL: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("fundamentos-catalog-v1.json")
+            .appendingPathComponent("fundamentos-catalog-v2-\(AppLocale.apiCode).json")
     }
 
     static func cached() -> FundamentosCatalog? {
@@ -1036,12 +1037,20 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
         stack.setCustomSpacing(KCDesign.Space.lg, after: stack.arrangedSubviews.last ?? titleLabel)
         stack.addArrangedSubview(section)
 
+        // Native reading is the primary action; the PDF stays as the secondary one.
+        stack.addArrangedSubview(makeAction(
+            title: FundamentosL10n.s("Ler lição"),
+            subtitle: FundamentosL10n.s("Texto completo da apostila"),
+            symbol: "text.book.closed",
+            prominent: true,
+            id: "fundamentos.lesson.read"
+        ) { [weak self] in self?.openReader() })
+
         if lesson.pdfUrl != nil {
             let pdf = makeAction(
                 title: FundamentosL10n.s("Ver apostila (PDF)"),
                 subtitle: FundamentosL10n.s("Abrir, salvar ou compartilhar"),
                 symbol: "doc.richtext",
-                prominent: true,
                 id: "fundamentos.lesson.pdf"
             ) { [weak self] in self?.openPDF() }
             pdfButton = pdf
@@ -1146,6 +1155,13 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
     private func open(_ url: URL) {
         KCHaptics.selection()
         UIApplication.shared.open(url)
+    }
+
+    private func openReader() {
+        KCHaptics.light()
+        let reader = FundamentosLessonReaderViewController(lesson: lesson)
+        reader.testing_disableAutoState = testing_disableAutoState
+        navigationController?.pushViewController(reader, animated: true)
     }
 
     private func ask() {

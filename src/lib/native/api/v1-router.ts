@@ -71,6 +71,7 @@ export type NativeV1Route =
   | { kind: "plans-group"; groupId: string }
   | { kind: "fundamentos-ask" }
   | { kind: "fundamentos-catalog" }
+  | { kind: "fundamentos-lesson"; lessonKey: string }
   | { kind: "fundamentos-status" }
   | { kind: "fundamentos-conversations" }
   | { kind: "fundamentos-conversation"; conversationId: string }
@@ -220,6 +221,9 @@ export function matchNativeV1Route(splat: string): NativeV1Route {
 
   if (a === "fundamentos" && b === "ask" && parts.length === 2) return { kind: "fundamentos-ask" };
   if (a === "fundamentos" && b === "catalog" && parts.length === 2) return { kind: "fundamentos-catalog" };
+  if (a === "fundamentos" && b === "lessons" && c && parts.length === 3) {
+    return { kind: "fundamentos-lesson", lessonKey: c };
+  }
   if (a === "fundamentos" && b === "status" && parts.length === 2) return { kind: "fundamentos-status" };
   if (a === "fundamentos" && b === "conversations" && parts.length === 2) return { kind: "fundamentos-conversations" };
   if (a === "fundamentos" && b === "conversations" && c && parts.length === 3) {
@@ -247,7 +251,10 @@ export function isPublicNativeAuthRoute(route: NativeV1Route): boolean {
     route.kind === "bible-link" ||
     route.kind === "bible-themes" ||
     route.kind === "plans" ||
-    route.kind === "fundamentos-catalog"
+    route.kind === "fundamentos-catalog" ||
+    // Same public content as the catalog (the apostila PDFs are public);
+    // translation cost is bounded server-side by the segment cache + daily budget.
+    route.kind === "fundamentos-lesson"
   );
 }
 
@@ -376,6 +383,7 @@ export function methodAllowed(route: NativeV1Route, method: string): boolean {
     case "fundamentos-status":
     case "fundamentos-conversations":
     case "fundamentos-catalog":
+    case "fundamentos-lesson":
       return m === "GET";
     case "fundamentos-conversation":
       return m === "GET" || m === "DELETE";
