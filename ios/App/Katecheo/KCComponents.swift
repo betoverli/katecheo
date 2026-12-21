@@ -314,6 +314,12 @@ final class KCNoteRowCell: UITableViewCell {
         tagsRow.spacing = 8
         // Insert speakerPill only when a name is present (configure) — keeps reuse correct.
         tagsRow.addArrangedSubview(tagsLabel)
+        // Flexible spacer absorbs leftover width so a lone speaker pill (no tags)
+        // keeps its intrinsic width instead of stretching across the row.
+        let tagsSpacer = UIView()
+        tagsSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tagsSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tagsRow.addArrangedSubview(tagsSpacer)
         tagsRow.isHidden = true
 
         stack.axis = .vertical

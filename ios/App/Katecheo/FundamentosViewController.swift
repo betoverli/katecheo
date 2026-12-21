@@ -271,7 +271,6 @@ class FundamentosBaseViewController: UIViewController, UITextViewDelegate {
         card.backgroundColor = KCDesign.surface
         card.layer.cornerRadius = KCDesign.Radius.lg
         card.layer.cornerCurve = .continuous
-        KCDesign.applyCardShadow(to: card.layer)
         return card
     }
 
@@ -799,10 +798,6 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
             }
             contentStack.addArrangedSubview(makeListCard(rows, id: "fundamentos.cycles"))
         }
-        if !catalog.extras.isEmpty {
-            contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Outras lições")))
-            contentStack.addArrangedSubview(makeListCard(catalog.extras.map { makeLessonRow($0, showCycle: false) }, id: "fundamentos.extras"))
-        }
     }
 
     private func renderSearchResults() {
@@ -949,28 +944,8 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
     // MARK: - Builders (home)
 
     func makeIntroCard() -> UIView {
-        let card = makeCard()
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = KCDesign.Space.xs
-        stack.alignment = .fill
-
-        let icon = UIImageView(image: UIImage(systemName: "text.book.closed"))
-        icon.tintColor = KCDesign.accent
-        icon.contentMode = .left
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
-        stack.addArrangedSubview(icon)
-        stack.addArrangedSubview(label(FundamentosL10n.s("Pergunte sobre a fé"), font: KCDesign.headline()))
-        stack.addArrangedSubview(label(
-            FundamentosL10n.s("Respostas com base bíblica, com as fontes de cada resposta."),
-            font: KCDesign.body(),
-            color: .secondaryLabel
-        ))
-        let strip = makeExamplesStrip()
-        stack.setCustomSpacing(KCDesign.Space.sm, after: stack.arrangedSubviews.last!)
-        stack.addArrangedSubview(strip)
-        pin(stack, in: card)
-        return card
+        // Example-question chips only; no intro card/frame around them.
+        return makeExamplesStrip()
     }
 
     /// Horizontal strip with the example questions (glass capsules).
