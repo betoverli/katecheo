@@ -96,6 +96,8 @@ O código dura 90 segundos e só serve uma vez. No banco fica a sessão cifrada 
 
 Em cada pull request, o fluxo **iOS** compila o app para o simulador **sem assinatura** (“Simulador sem assinatura”). Isso prova que o projeto abre. Não instala no iPhone e não envia avisos.
 
+Na `main`, o mesmo fluxo assina e envia ao TestFlight automaticamente. Se um run for cancelado ainda na fila do runner macOS (job “Simulador sem assinatura” cancelado sem nenhum passo executado e o job de TestFlight pulado — aconteceu nos runs 654, 657 e 662), não é falha do código: basta re-disparar o fluxo na `main` (workflow_dispatch com `upload_testflight=true`, ou um novo push) para gerar o build seguinte.
+
 ### Quando a conta Apple Developer estiver paga
 
 A conta custa cerca de 99 dólares por ano, em [developer.apple.com](https://developer.apple.com). Sem ela não há TestFlight nem App Store, e os avisos nativos não saem do aparelho.
