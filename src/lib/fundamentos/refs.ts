@@ -1,5 +1,5 @@
-import { BOOKS, type Locale } from "@/lib/bible/books";
-import { parseReference, scanReferences } from "@/lib/bible/parse";
+import { BOOKS, type Locale } from "../bible/books";
+import { parseReference, scanReferences } from "../bible/parse";
 import { dotRefsToColon } from "./refrank";
 
 /** A Bible reference found in an answer; offsets are UTF-16 code units (same as NSString). */
