@@ -11,6 +11,16 @@
  *
  * No DATABASE_URL (local / preview builds) -> skip; the PGLite fallback applies
  * the same files at startup instead (see src/lib/db.ts).
+ *
+ * Environment guard: on Vercel, only production builds migrate. Preview builds
+ * skip even when DATABASE_URL is set, so a pull request can never apply a
+ * migration to the production database before merge. Outside Vercel
+ * (VERCEL_ENV unset) the migrator runs as before, so manual runs still work;
+ * set MIGRATE_FORCE=1 to override the guard explicitly.
+ *
+ * Concurrency: a session-level advisory lock serializes migrators, so two
+ * deploys building at once cannot apply the same migration twice. The second
+ * one waits, then sees the updated _migrations table and applies nothing.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -18,6 +28,14 @@ import { dirname, join } from "node:path";
 import pg from "pg";
 import { pendingMigrations } from "./migration-plan.mjs";
 import { securePostgresUrl } from "./secure-postgres-url.mjs";
+
+const vercelEnv = process.env.VERCEL_ENV;
+if (vercelEnv && vercelEnv !== "production" && process.env.MIGRATE_FORCE !== "1") {
+  console.log(
+    `[migrate] VERCEL_ENV=${vercelEnv} — skipping (only production builds migrate; set MIGRATE_FORCE=1 to override).`,
+  );
+  process.exit(0);
+}
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -46,6 +64,9 @@ async function main() {
   const pool = new pg.Pool({ connectionString: securePostgresUrl(databaseUrl), max: 1 });
   const client = await pool.connect();
   try {
+    // Serialize concurrent migrators (parallel deploys). Session-level lock:
+    // held until explicitly unlocked or the connection ends.
+    await client.query("SELECT pg_advisory_lock(hashtext('katecheo_migrations'))");
     await client.query(
       "CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
     );
@@ -76,6 +97,11 @@ async function main() {
     }
     console.log(count ? `[migrate] done — ${count} migration(s) applied.` : "[migrate] up to date.");
   } finally {
+    try {
+      await client.query("SELECT pg_advisory_unlock(hashtext('katecheo_migrations'))");
+    } catch {
+      // Connection already gone; the lock dies with the session anyway.
+    }
     client.release();
     await pool.end();
   }
