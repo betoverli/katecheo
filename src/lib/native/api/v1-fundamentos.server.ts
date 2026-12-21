@@ -10,6 +10,7 @@ import { logUnanswered } from "@/lib/fundamentos/unanswered.server";
 import { buildFundCatalog, catalogVersion, type FundCatalog } from "@/lib/fundamentos/browse";
 import { catalogRows, isUndefinedColumn } from "@/lib/fundamentos/store.server";
 import { paragraphsFromChunks, type LessonParagraph } from "@/lib/fundamentos/lesson-content";
+import { blocksFromParagraphs, type LessonBlock } from "@/lib/fundamentos/lesson-blocks";
 import { sourceHash, type TranslationStatus } from "@/lib/fundamentos/translate";
 import { translateTexts } from "@/lib/fundamentos/translate.server";
 import {
@@ -251,6 +252,12 @@ export type FundLessonContent = {
   /** False when the lesson has no ingested PDF text yet (client falls back to PDF/video). */
   hasText: boolean;
   paragraphs: LessonParagraph[];
+  /**
+   * Formatted reader blocks (headings, quotes, highlights, readable
+   * paragraphs) derived from the final text, with Bible refs located for
+   * note-style pills. `paragraphs` stays for older app builds.
+   */
+  blocks: LessonBlock[];
 };
 
 type LessonContentRow = {
@@ -343,6 +350,13 @@ export async function fundamentosLesson(
         version,
         hasText: paragraphs.length > 0,
         paragraphs: paragraphs.map((p, i) => ({ ...p, text: bodyTexts[i] ?? p.text })),
+        // Blocks are derived after translation, so the translation cache
+        // (keyed by the paragraph segments above) is untouched.
+        blocks: blocksFromParagraphs(
+          paragraphs.map((p, i) => ({ text: bodyTexts[i] ?? p.text, heading: p.heading })),
+          locale,
+          { author: lesson.author },
+        ),
       },
     };
   } catch (error) {
