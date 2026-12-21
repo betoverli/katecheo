@@ -2588,7 +2588,7 @@ extension NativeAPIClient {
         var sources: [FundamentosSourceDTO]
     }
 
-    struct FundamentosBibleRefDTO: Decodable, Equatable {
+    struct FundamentosBibleRefDTO: Codable, Equatable {
         /// UTF-16 offsets into `answer` (same units as NSString).
         var start: Int
         var length: Int
@@ -2805,6 +2805,11 @@ extension NativeAPIClient {
         var ok: Bool?
         var lesson: Lesson
         var paragraphs: [Paragraph]
+        /// Formatted reader blocks (heading/subheading/quote/highlight/
+        /// paragraph) with Bible refs located for note-style pills. Absent
+        /// in payloads cached by older builds — the reader then falls back
+        /// to `paragraphs` until the refresh lands.
+        var blocks: [Block]? = nil
         var locale: String?
         var translationStatus: String?
         var hasText: Bool?
@@ -2833,6 +2838,13 @@ extension NativeAPIClient {
             var text: String
             var page: Int?
             var heading: Bool?
+        }
+
+        struct Block: Codable, Equatable {
+            /// heading | subheading | paragraph | quote | highlight
+            var kind: String
+            var text: String
+            var refs: [FundamentosBibleRefDTO]?
         }
     }
 
