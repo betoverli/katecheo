@@ -838,3 +838,5 @@ final class FundamentosScreenTests: XCTestCase {
         NSLog("fundamentos artifact written: %@", url.path)
     }
 }
+
+// CI re-run: iPad chrome UI test flake no run anterior.
