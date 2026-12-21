@@ -615,12 +615,6 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
     private let searchController = UISearchController(searchResultsController: nil)
     private let refresh = UIRefreshControl()
 
-    private let examples: [String.LocalizationValue] = [
-        "O que é a graça de Deus?",
-        "Como devo orar?",
-        "O que é o batismo?",
-    ]
-
     private var isSearching: Bool {
         !FundamentosSearch.tokens(query).isEmpty
     }
@@ -670,7 +664,7 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         searchController.searchBar.searchTextField.accessibilityIdentifier = "fundamentos.search"
         searchController.searchBar.autocapitalizationType = .none
         navigationItem.searchController = searchController
-        navigationItem.hidesSearchBarWhenScrolling = false
+        navigationItem.hidesSearchBarWhenScrolling = true
         definesPresentationContext = true
     }
 
@@ -768,7 +762,7 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
                     action: { [weak self] in self?.presentSignIn { self?.apply(.idle) } }
                 ))
             case .idle:
-                contentStack.addArrangedSubview(makeIntroCard())
+                break
             }
             renderCatalog()
             // Credit footer only on the home screen; conversations don't repeat it.
@@ -939,57 +933,6 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         let conversation = FundamentosConversationViewController(initialQuestion: question)
         conversation.testing_disableAutoState = testing_disableAutoState
         navigationController?.pushViewController(conversation, animated: true)
-    }
-
-    // MARK: - Builders (home)
-
-    func makeIntroCard() -> UIView {
-        // Example-question chips only; no intro card/frame around them.
-        return makeExamplesStrip()
-    }
-
-    /// Horizontal strip with the example questions (glass capsules).
-    private func makeExamplesStrip() -> UIView {
-        let scroller = UIScrollView()
-        scroller.showsHorizontalScrollIndicator = false
-        scroller.alwaysBounceHorizontal = true
-        // Clip to the strip (inset by the card padding) so scrolled chips never spill past the card edge.
-        scroller.clipsToBounds = true
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.spacing = KCDesign.Space.xs
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        scroller.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: scroller.contentLayoutGuide.topAnchor),
-            row.leadingAnchor.constraint(equalTo: scroller.contentLayoutGuide.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: scroller.contentLayoutGuide.trailingAnchor),
-            row.bottomAnchor.constraint(equalTo: scroller.contentLayoutGuide.bottomAnchor),
-            row.heightAnchor.constraint(equalTo: scroller.frameLayoutGuide.heightAnchor),
-        ])
-        for (i, example) in examples.enumerated() {
-            let text = FundamentosL10n.s(example)
-            var config = KCButtonStyle.glassConfiguration()
-            config.title = text
-            config.image = UIImage(systemName: "sparkle.magnifyingglass")
-            config.imagePadding = 6
-            config.cornerStyle = .capsule
-            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var out = incoming
-                out.font = KCDesign.preferred(.subheadline, weight: .medium)
-                return out
-            }
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-                self?.submit(text)
-            })
-            button.accessibilityIdentifier = "fundamentos.example.\(i)"
-            button.setContentCompressionResistancePriority(.required, for: .horizontal)
-            row.addArrangedSubview(button)
-        }
-        // The strip is as tall as its capsules (row height == frame height), so it follows Dynamic Type.
-        scroller.accessibilityIdentifier = "fundamentos.examples"
-        return scroller
     }
 
 }
