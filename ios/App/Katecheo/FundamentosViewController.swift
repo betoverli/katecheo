@@ -199,6 +199,10 @@ class FundamentosBaseViewController: UIViewController, UITextViewDelegate {
 
     /// Same path as a Bible pill in a note: the user's Bible app / translation preferences.
     func openBibleRef(_ ref: NoteDocumentCodec.BibleRefPayload) {
+        Self.openBibleRef(ref)
+    }
+
+    static func openBibleRef(_ ref: NoteDocumentCodec.BibleRefPayload) {
         KCHaptics.selection()
         let prefs = BibleDeepLink.loadLocalPrefs()
         let passage = BibleDeepLink.Passage(
@@ -1448,6 +1452,17 @@ final class FundamentosAnswerTextView: UITextView {
 
     init() {
         super.init(frame: .zero, textContainer: nil)
+        configure()
+    }
+
+    /// The lesson reader injects a container backed by the note editor's
+    /// quote-chrome layout manager; pill hit-testing is shared.
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        configure()
+    }
+
+    private func configure() {
         isEditable = false
         isSelectable = false
         isScrollEnabled = false
