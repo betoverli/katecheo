@@ -523,7 +523,7 @@ describe("fundamentos translation", () => {
   });
 
   it("AI failure leaves segments Portuguese (partial when some batches succeed)", async () => {
-    const long = "palavra ".repeat(900).trim(); // forces its own batch
+    const long = "palavra ".repeat(1200).trim(); // > batch char cap: forces its own batch
     const out = await translateSegments([long, "Fé"], "en", deps({
       generate: async (segments) => {
         if (segments[0].length > 1000) throw new Error("gateway down");
