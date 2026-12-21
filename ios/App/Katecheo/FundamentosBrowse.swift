@@ -517,11 +517,235 @@ final class FundamentosLessonCell: UITableViewCell {
     }
 }
 
+
+// MARK: - Reading-style cards (icon + name grid, like the Reading tab)
+
+/// Tappable surface card (Reading category-card language: surface, Radius.lg, no shadow).
+final class FundamentosCardControl: UIControl {
+    private let action: () -> Void
+
+    init(content: UIView, action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        backgroundColor = KCDesign.surface
+        layer.cornerRadius = KCDesign.Radius.lg
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        content.isUserInteractionEnabled = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? KCDesign.accentSoft : KCDesign.surface }
+    }
+
+    @objc private func tapped() {
+        KCHaptics.selection()
+        action()
+    }
+}
+
+/// Cycle card: icon well, "Ciclo N" overline, title, lesson count.
+final class FundamentosCycleCardView: UIView {
+    private(set) var accessibilitySummary = ""
+
+    init(cycle: FundamentosCycle) {
+        super.init(frame: .zero)
+        let well = UIView()
+        well.backgroundColor = KCDesign.groupedBackground
+        well.layer.cornerRadius = KCDesign.Radius.sm
+        well.layer.cornerCurve = .continuous
+        well.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: "books.vertical"))
+        icon.tintColor = KCDesign.accent
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(icon)
+
+        let overline = UILabel()
+        overline.text = FundamentosFormat.cycleLabel(cycle.number)
+        overline.font = KCDesign.preferred(.caption1, weight: .semibold)
+        overline.adjustsFontForContentSizeCategory = true
+        overline.textColor = KCDesign.accent
+
+        let title = UILabel()
+        title.text = cycle.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        title.font = KCDesign.preferred(.subheadline, weight: .semibold)
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = .label
+        title.numberOfLines = 3
+
+        let count = UILabel()
+        count.text = FundamentosFormat.lessonCount(cycle.lessons.count)
+        count.font = KCDesign.caption()
+        count.adjustsFontForContentSizeCategory = true
+        count.textColor = .secondaryLabel
+
+        let stack = UIStackView(arrangedSubviews: [well, overline, title, count])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.alignment = .leading
+        stack.setCustomSpacing(KCDesign.Space.sm, after: well)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            well.widthAnchor.constraint(equalToConstant: 40),
+            well.heightAnchor.constraint(equalToConstant: 40),
+            icon.centerXAnchor.constraint(equalTo: well.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 132),
+        ])
+        accessibilitySummary = [overline.text, title.text, count.text]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Lesson card: cover thumbnail, "Lição N" overline, title, teacher, availability badges.
+final class FundamentosLessonCardView: UIView {
+    private(set) var accessibilitySummary = ""
+
+    init(lesson: FundamentosLesson) {
+        super.init(frame: .zero)
+        let thumb = FundamentosRemoteImageView(frame: .zero)
+        thumb.maxPixel = 400
+        thumb.translatesAutoresizingMaskIntoConstraints = false
+        thumb.setURL(NativeAPIClient.fundamentosAssetURL(lesson.thumbUrl))
+
+        let overline = UILabel()
+        overline.text = FundamentosFormat.lessonLabel(lesson)
+        overline.font = KCDesign.preferred(.caption1, weight: .semibold)
+        overline.adjustsFontForContentSizeCategory = true
+        overline.textColor = KCDesign.accent
+        overline.isHidden = overline.text == nil
+
+        let title = UILabel()
+        title.text = FundamentosFormat.displayTitle(lesson)
+        title.font = KCDesign.preferred(.subheadline, weight: .semibold)
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = .label
+        title.numberOfLines = 3
+
+        let authorRow = UIStackView()
+        authorRow.axis = .horizontal
+        authorRow.spacing = 6
+        authorRow.alignment = .center
+        let avatar = FundamentosAvatarView(frame: .zero)
+        avatar.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            avatar.widthAnchor.constraint(equalToConstant: 20),
+            avatar.heightAnchor.constraint(equalToConstant: 20),
+        ])
+        let author = UILabel()
+        author.font = KCDesign.caption()
+        author.adjustsFontForContentSizeCategory = true
+        author.textColor = .secondaryLabel
+        author.numberOfLines = 1
+        if let name = lesson.author?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            author.text = name
+            avatar.setURL(NativeAPIClient.fundamentosAssetURL(lesson.authorAvatarUrl))
+            authorRow.addArrangedSubview(avatar)
+            authorRow.addArrangedSubview(author)
+        } else {
+            authorRow.isHidden = true
+        }
+
+        let badges = UIStackView()
+        badges.axis = .horizontal
+        badges.spacing = KCDesign.Space.xs
+        badges.alignment = .center
+        var available: [String] = []
+        func badge(_ symbol: String, _ name: String) {
+            let icon = UIImageView(image: UIImage(systemName: symbol))
+            icon.tintColor = .tertiaryLabel
+            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption1)
+            icon.isAccessibilityElement = false
+            badges.addArrangedSubview(icon)
+            available.append(name)
+        }
+        if lesson.pdfUrl != nil { badge("doc.text", FundamentosL10n.s("Apostila")) }
+        if lesson.source("edited") != nil { badge("play.rectangle", FundamentosL10n.s("Vídeo")) }
+        if lesson.source("live") != nil { badge("dot.radiowaves.left.and.right", FundamentosL10n.s("Live")) }
+        badges.isHidden = badges.arrangedSubviews.isEmpty
+
+        let texts = UIStackView(arrangedSubviews: [overline, title, authorRow, badges])
+        texts.axis = .vertical
+        texts.spacing = 4
+        texts.alignment = .leading
+        texts.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(thumb)
+        addSubview(texts)
+        NSLayoutConstraint.activate([
+            thumb.topAnchor.constraint(equalTo: topAnchor),
+            thumb.leadingAnchor.constraint(equalTo: leadingAnchor),
+            thumb.trailingAnchor.constraint(equalTo: trailingAnchor),
+            thumb.heightAnchor.constraint(equalTo: thumb.widthAnchor, multiplier: 9.0 / 16.0),
+            texts.topAnchor.constraint(equalTo: thumb.bottomAnchor, constant: KCDesign.Space.sm),
+            texts.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            texts.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+        ])
+        accessibilitySummary = ([overline.text ?? "", title.text ?? "", author.text ?? ""] + available)
+            .filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Equal-width card grid (2 columns, 3 on wide screens — same breakpoints as Reading).
+enum FundamentosCardGrid {
+    static func columns(for view: UIView) -> Int {
+        view.bounds.width > 700 ? 3 : 2
+    }
+
+    static func make(cards: [UIView], columns: Int, id: String) -> UIView {
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.spacing = KCDesign.Space.sm
+        grid.alignment = .fill
+        grid.accessibilityIdentifier = id
+        var index = 0
+        while index < cards.count {
+            let rowCards = Array(cards[index..<min(index + columns, cards.count)])
+            let row = UIStackView(arrangedSubviews: rowCards)
+            row.axis = .horizontal
+            row.spacing = KCDesign.Space.sm
+            row.alignment = .fill
+            row.distribution = .fillEqually
+            if rowCards.count < columns {
+                for _ in rowCards.count..<columns { row.addArrangedSubview(UIView()) }
+            }
+            grid.addArrangedSubview(row)
+            index += columns
+        }
+        return grid
+    }
+}
+
 // MARK: - Cycle screen
 
-final class FundamentosCycleViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+final class FundamentosCycleViewController: UIViewController {
     let cycle: FundamentosCycle
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     var testing_disableAutoState = false
 
     init(cycle: FundamentosCycle) {
@@ -539,74 +763,63 @@ final class FundamentosCycleViewController: UIViewController, UITableViewDataSou
         navigationItem.backButtonDisplayMode = .minimal
         view.accessibilityIdentifier = "fundamentos.cycle.\(cycle.number)"
 
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        KCChrome.styleGroupedTable(tableView)
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 96
-        tableView.sectionHeaderHeight = UITableView.automaticDimension
-        tableView.estimatedSectionHeaderHeight = 72
-        tableView.register(FundamentosLessonCell.self, forCellReuseIdentifier: FundamentosLessonCell.reuseID)
-        tableView.accessibilityIdentifier = "fundamentos.cycle.table"
-        view.addSubview(tableView)
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.accessibilityIdentifier = "fundamentos.cycle.table"
+        view.addSubview(scroll)
+
+        let headerTitle = UILabel()
+        headerTitle.text = cycle.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        headerTitle.font = KCDesign.preferred(.title2, weight: .bold)
+        headerTitle.adjustsFontForContentSizeCategory = true
+        headerTitle.numberOfLines = 0
+        headerTitle.textColor = .label
+        headerTitle.accessibilityTraits = .header
+        let count = UILabel()
+        count.text = FundamentosFormat.lessonCount(cycle.lessons.count)
+        count.font = KCDesign.rowSubtitle()
+        count.adjustsFontForContentSizeCategory = true
+        count.textColor = .secondaryLabel
+
+        let cards: [UIView] = cycle.lessons.map { lesson in
+            let content = FundamentosLessonCardView(lesson: lesson)
+            let card = FundamentosCardControl(content: content) { [weak self] in
+                guard let self else { return }
+                let detail = FundamentosLessonViewController(lesson: lesson)
+                detail.testing_disableAutoState = self.testing_disableAutoState
+                self.navigationController?.pushViewController(detail, animated: true)
+            }
+            card.accessibilityLabel = content.accessibilitySummary
+            card.accessibilityIdentifier = "fundamentos.browse.\(lesson.lessonKey)"
+            return card
+        }
+        let grid = FundamentosCardGrid.make(
+            cards: cards,
+            columns: FundamentosCardGrid.columns(for: view),
+            id: "fundamentos.cycle.lessons"
+        )
+
+        let stack = UIStackView(arrangedSubviews: [headerTitle, count, grid])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.setCustomSpacing(KCDesign.Space.md, after: count)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: KCDesign.Space.sm),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: KCDesign.Space.md),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -KCDesign.Space.md),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -KCDesign.Space.lg),
         ])
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         FundamentosNavBar.settleInlineBarAfterTransition(for: self)
-    }
-
-    func numberOfSections(in tableView: UITableView) -> Int { 1 }
-
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { cycle.lessons.count }
-
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: FundamentosLessonCell.reuseID, for: indexPath)
-        (cell as? FundamentosLessonCell)?.configure(cycle.lessons[indexPath.row])
-        return cell
-    }
-
-    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        let title = UILabel()
-        title.text = cycle.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        title.font = KCDesign.preferred(.title2, weight: .bold)
-        title.adjustsFontForContentSizeCategory = true
-        title.numberOfLines = 0
-        title.textColor = .label
-        title.accessibilityTraits = .header
-        let count = UILabel()
-        count.text = FundamentosFormat.lessonCount(cycle.lessons.count)
-        count.font = KCDesign.rowSubtitle()
-        count.adjustsFontForContentSizeCategory = true
-        count.textColor = .secondaryLabel
-        let stack = UIStackView(arrangedSubviews: [title, count])
-        stack.axis = .vertical
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let header = UIView()
-        header.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: header.topAnchor, constant: KCDesign.Space.xs),
-            stack.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -KCDesign.Space.sm),
-        ])
-        return header
-    }
-
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        KCHaptics.selection()
-        let detail = FundamentosLessonViewController(lesson: cycle.lessons[indexPath.row])
-        detail.testing_disableAutoState = testing_disableAutoState
-        navigationController?.pushViewController(detail, animated: true)
     }
 }
 
