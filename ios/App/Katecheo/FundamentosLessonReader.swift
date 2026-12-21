@@ -87,7 +87,16 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
     private let headerDivider = UIView()
     private var dividerHeight: NSLayoutConstraint?
 
-    private let bodyTextView = UITextView()
+    /// Note-editor quote chrome (fill + accent bar) behind quote blocks.
+    private let bodyLayoutManager = NoteSpeakerRailLayoutManager()
+    private lazy var bodyTextView: FundamentosAnswerTextView = {
+        let storage = NSTextStorage()
+        storage.addLayoutManager(bodyLayoutManager)
+        let container = NSTextContainer(size: .zero)
+        container.widthTracksTextView = true
+        bodyLayoutManager.addTextContainer(container)
+        return FundamentosAnswerTextView(frame: .zero, textContainer: container)
+    }()
     private let stateView = UIView()
     private let stateStack = UIStackView()
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -237,6 +246,10 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         bodyTextView.backgroundColor = KCDesign.canvas
         bodyTextView.isEditable = false
         bodyTextView.isSelectable = true
+        bodyTextView.isScrollEnabled = true
+        bodyTextView.onOpenRef = { payload in
+            FundamentosBaseViewController.openBibleRef(payload)
+        }
         bodyTextView.alwaysBounceVertical = true
         bodyTextView.adjustsFontForContentSizeCategory = true
         bodyTextView.textColor = KCDesign.editorInkDynamic
@@ -409,8 +422,18 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         content = newContent
         updateHeader()
         updatePDFBarButton()
-        let body = Self.attributedBody(paragraphs: newContent.paragraphs)
+        let body = Self.attributedBody(content: newContent)
         bodyTextView.attributedText = body
+        bodyLayoutManager.quoteBlocks = NoteDocumentCodec.quoteBlockSpecs(in: body)
+        bodyTextView.accessibilityCustomActions =
+            FundamentosBaseViewController.pillPayloads(in: body).map { payload in
+                UIAccessibilityCustomAction(
+                    name: FundamentosL10n.s("Abrir \(NoteDocumentCodec.displayText(for: payload))")
+                ) { _ in
+                    FundamentosBaseViewController.openBibleRef(payload)
+                    return true
+                }
+            }
         showState(body.length == 0 ? .empty : .content)
         if preservingOffset {
             bodyTextView.layoutIfNeeded()
@@ -460,74 +483,137 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
     }
 
     /// Note-editor paragraph language: body font, editor ink, lineSpacing 3,
-    /// paragraphSpacing 10 (NoteDocumentCodec.baseAttributes); headings in the
-    /// speaker-section voice (title3 semibold); discreet PDF page markers so the
-    /// text can be cross-checked against the apostila.
+    /// paragraphSpacing 10 (NoteDocumentCodec.baseAttributes). Headings in
+    /// the speaker-section voice (title3 semibold), subheadings accent
+    /// headline, scripture quotes italic inside the note quote chrome,
+    /// highlight lines semibold on the soft accent fill, Bible references as
+    /// the same tappable pills used in notes. No PDF page markers — the
+    /// apostila stays one tap away in the bar.
+    static func attributedBody(content: FundamentosLessonContent) -> NSAttributedString {
+        if let blocks = content.blocks, !blocks.isEmpty {
+            return attributedBody(blocks: blocks)
+        }
+        // Payload cached by an older build: paragraphs only, still no pages.
+        let blocks = content.paragraphs.map { paragraph in
+            FundamentosLessonContent.Block(
+                kind: paragraph.heading == true ? "heading" : "paragraph",
+                text: paragraph.text,
+                refs: nil
+            )
+        }
+        return attributedBody(blocks: blocks)
+    }
+
     static func attributedBody(
-        paragraphs: [FundamentosLessonContent.Paragraph]
+        blocks: [FundamentosLessonContent.Block]
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        var lastPage: Int?
         var isFirst = true
-        for paragraph in paragraphs {
-            let text = paragraph.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for block in blocks {
+            let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { continue }
-            if let page = paragraph.page, page != lastPage {
-                lastPage = page
-                append(
-                    FundamentosL10n.s("PDF · p. \(page)"),
-                    font: KCDesign.preferred(.caption1, weight: .semibold),
-                    color: KCDesign.spine,
-                    spacingBefore: isFirst ? 0 : 14,
-                    spacingAfter: 4,
-                    to: out
-                )
-                isFirst = false
+            let rendered = attributedBlock(block, text: text, isFirst: isFirst)
+            if out.length > 0 {
+                out.append(NSAttributedString(string: "\n"))
             }
-            if paragraph.heading == true {
-                append(
-                    text,
-                    font: KCDesign.preferred(.title3, weight: .semibold),
-                    color: KCDesign.editorInkDynamic,
-                    spacingBefore: isFirst ? 0 : 18,
-                    spacingAfter: 8,
-                    to: out
-                )
-            } else {
-                append(
-                    text,
-                    font: UIFont.preferredFont(forTextStyle: .body),
-                    color: KCDesign.editorInkDynamic,
-                    spacingBefore: 0,
-                    spacingAfter: 10,
-                    to: out
-                )
-            }
+            out.append(rendered)
             isFirst = false
         }
         return out
     }
 
-    private static func append(
-        _ text: String,
-        font: UIFont,
-        color: UIColor,
-        spacingBefore: CGFloat,
-        spacingAfter: CGFloat,
-        to out: NSMutableAttributedString
-    ) {
+    private static func attributedBlock(
+        _ block: FundamentosLessonContent.Block,
+        text: String,
+        isFirst: Bool
+    ) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
-        style.paragraphSpacingBefore = spacingBefore
-        style.paragraphSpacing = spacingAfter
-        if out.length > 0 {
-            out.append(NSAttributedString(string: "\n"))
+        var font = UIFont.preferredFont(forTextStyle: .body)
+        var color = KCDesign.editorInkDynamic
+        var extra: [NSAttributedString.Key: Any] = [:]
+
+        switch block.kind {
+        case "heading":
+            font = KCDesign.preferred(.title3, weight: .semibold)
+            style.paragraphSpacingBefore = isFirst ? 0 : 22
+            style.paragraphSpacing = 8
+        case "subheading":
+            font = KCDesign.preferred(.headline, weight: .semibold)
+            color = KCDesign.accent
+            style.paragraphSpacingBefore = isFirst ? 0 : 18
+            style.paragraphSpacing = 6
+        case "quote":
+            font = font.italic()
+            style.firstLineHeadIndent = NoteDocumentCodec.quoteContentInset
+            style.headIndent = NoteDocumentCodec.quoteContentInset
+            style.paragraphSpacingBefore = isFirst ? 0 : 14
+            style.paragraphSpacing = 14
+            extra[NoteDocumentCodec.blockTypeKey] = "quote"
+        case "highlight":
+            font = KCDesign.preferred(.body, weight: .semibold)
+            style.firstLineHeadIndent = 12
+            style.headIndent = 12
+            style.paragraphSpacingBefore = 2
+            style.paragraphSpacing = 2
+            extra[.backgroundColor] = KCDesign.accentSoft
+        default:
+            style.paragraphSpacing = 10
         }
-        out.append(NSAttributedString(string: text, attributes: [
+
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: color,
             .paragraphStyle: style,
-        ]))
+        ]
+        for (key, value) in extra { attrs[key] = value }
+        let out = NSMutableAttributedString(string: text, attributes: attrs)
+        let ns = text as NSString
+
+        if block.kind == "paragraph" {
+            // Emphasis the apostila set in italics survives as quoted spans;
+            // a short lead-in before a colon reads as the note bold lead-in.
+            if let regex = try? NSRegularExpression(pattern: "“[^”]{2,240}”") {
+                for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                    out.addAttributes([
+                        .font: font.italic(),
+                        .backgroundColor: KCDesign.accentSoft,
+                    ], range: match.range)
+                }
+            }
+            if let colon = text.firstIndex(of: ":"),
+               text.distance(from: text.startIndex, to: colon) <= 70,
+               !text[..<colon].contains(".") {
+                let range = NSRange(location: 0, length: ns.range(of: ":").location + 1)
+                out.addAttribute(
+                    .font,
+                    value: KCDesign.preferred(.body, weight: .semibold),
+                    range: range
+                )
+            }
+        }
+
+        // Bible references become note pills (tap opens the user's Bible
+        // app; Katecheo never shows Bible text). Replace from the end so
+        // earlier UTF-16 offsets stay valid; skip overlaps.
+        var nextStart = ns.length
+        for ref in (block.refs ?? []).sorted(by: { $0.start > $1.start }) {
+            let range = NSRange(location: ref.start, length: ref.length)
+            guard range.location >= 0, range.length > 0, NSMaxRange(range) <= nextStart else { continue }
+            let payload = NoteDocumentCodec.BibleRefPayload(
+                bookId: ref.bookId,
+                chapter: ref.chapter,
+                verseStart: ref.verseStart,
+                verseEnd: ref.verseEnd,
+                text: ref.text
+            )
+            out.replaceCharacters(
+                in: range,
+                with: NoteDocumentCodec.bibleRefPill(payload: payload, base: attrs)
+            )
+            nextStart = range.location
+        }
+        return out
     }
 
     // MARK: PDF (secondary)
