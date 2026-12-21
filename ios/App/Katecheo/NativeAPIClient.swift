@@ -2808,6 +2808,14 @@ extension NativeAPIClient {
             var teacher: String?
             var cycleNumber: Int?
             var pdfUrl: String?
+
+            enum CodingKeys: String, CodingKey {
+                case key = "lessonKey"
+                case title
+                case teacher = "author"
+                case cycleNumber
+                case pdfUrl
+            }
         }
 
         struct Paragraph: Codable, Equatable {

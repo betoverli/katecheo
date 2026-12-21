@@ -677,7 +677,7 @@ final class FundamentosScreenTests: XCTestCase {
 
     func testLessonContent_decodeContractAndCache() throws {
         let json = """
-        {"ok":true,"lesson":{"key":"L147","title":"Piedade","teacher":"Alguém","cycleNumber":15,"pdfUrl":"https://example.com/147.pdf"},
+        {"ok":true,"lesson":{"lessonKey":"L147","title":"Piedade","author":"Alguém","cycleNumber":15,"pdfUrl":"https://example.com/147.pdf"},
          "paragraphs":[{"text":"INTRODUÇÃO","page":1,"heading":true},{"text":"Texto.","page":1,"heading":false},{"text":"Sem página.","page":null,"heading":false}],
          "locale":"en","translationStatus":"translated","hasText":true}
         """
@@ -838,3 +838,6 @@ final class FundamentosScreenTests: XCTestCase {
         NSLog("fundamentos artifact written: %@", url.path)
     }
 }
+
+// CI re-run: iPad chrome UI test flake no run anterior.
+// CI re-run 2.
