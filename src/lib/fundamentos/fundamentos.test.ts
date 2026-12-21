@@ -8,6 +8,8 @@ import { chunkPdfPages, chunkTranscript, cleanPdfPage, parseJson3, pdfUrlAt, you
 import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, stripUnsupportedRefs, appendSourceRefs, looksLikeInstructionOverride, stripLessonNarration, hasLessonNarration, groupByLesson, labelChunks, retrievalIsStrong, rrfFuse, type RetrievedChunk } from "./grounding.ts";
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 import { applyLiveDedup, liveDedupApplies, liveDedupThreshold } from "./live-dedup.ts";
+import { isHeadingParagraph, paragraphsFromChunks } from "./lesson-content.ts";
+import { planBatches, sourceHash, translateSegments, validateTranslations, type TranslateDeps } from "./translate.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
   lessonKey: `L${n}`, number: n, title: `Lição ${n}`, slug: `l-${n}`, cycleNumber: 1, cycleTitle: "Ciclo", author: null,
@@ -413,5 +415,103 @@ describe("fundamentos browse catalog (KA-27)", () => {
     assert.equal(teacherAvatarPath("Hélio Azevedo"), "/fundamentos/avatars/helio-azevedo.jpg");
     assert.equal(teacherAvatarPath("Desconhecido da Silva"), null);
     assert.equal(teacherAvatarPath(null), null);
+  });
+});
+
+describe("fundamentos native lesson reading", () => {
+  it("rebuilds paragraphs from PDF chunks, stripping the ingest prefix", () => {
+    const out = paragraphsFromChunks([
+      { ord: 1, page: 2, body: "Lição 147 — Piedade · apostila (PDF)\nSegundo parágrafo da página dois." },
+      { ord: 0, page: 1, body: "Lição 147 — Piedade · apostila (PDF)\nINTRODUÇÃO\nPrimeiro   parágrafo.\n1. O que é piedade" },
+    ]);
+    assert.deepEqual(out.map((p) => p.text), [
+      "INTRODUÇÃO",
+      "Primeiro parágrafo.",
+      "1. O que é piedade",
+      "Segundo parágrafo da página dois.",
+    ]);
+    assert.deepEqual(out.map((p) => p.page), [1, 1, 1, 2]);
+    assert.deepEqual(out.map((p) => p.heading), [true, false, true, false]);
+  });
+
+  it("strips the unnumbered-special prefix and drops exact repeats", () => {
+    const out = paragraphsFromChunks([
+      { ord: 0, page: 1, body: "O currículo do Fundamentos · apostila (PDF)\nTexto um.\nTexto um." },
+    ]);
+    assert.deepEqual(out.map((p) => p.text), ["Texto um."]);
+    assert.equal(isHeadingParagraph("Uma frase comum terminada em ponto."), false);
+    assert.equal(isHeadingParagraph(""), false);
+  });
+});
+
+describe("fundamentos translation", () => {
+  const deps = (over: Partial<TranslateDeps> = {}): TranslateDeps => ({
+    readCache: async () => new Map(),
+    writeCache: async () => undefined,
+    generate: async (segments) => segments.map((s) => "EN: " + s),
+    budgetAllowed: async () => true,
+    ...over,
+  });
+
+  it("hashes are stable and batches respect char/count bounds", () => {
+    assert.equal(sourceHash("Graça"), sourceHash("Graça"));
+    assert.notEqual(sourceHash("Graça"), sourceHash("Graca"));
+    const batches = planBatches(["a".repeat(5000), "b".repeat(5000), "c"], 8000, 40);
+    assert.deepEqual(batches, [[0], [1, 2]]);
+  });
+
+  it("rejects malformed model replies instead of caching them", () => {
+    assert.equal(validateTranslations(["um", "dois"], ["one"]), null);
+    assert.equal(validateTranslations(["um"], ["  "]), null);
+    assert.equal(validateTranslations(["x".repeat(200)], ["short"]), null);
+    assert.deepEqual(validateTranslations(["um"], [" one "]), ["one"]);
+  });
+
+  it("pt is original and never touches cache or AI", async () => {
+    let touched = false;
+    const out = await translateSegments(["Graça"], "pt", deps({
+      readCache: async () => { touched = true; return new Map(); },
+    }));
+    assert.equal(out.status, "original");
+    assert.deepEqual(out.texts, ["Graça"]);
+    assert.equal(touched, false);
+  });
+
+  it("uses cache hits, translates misses once per unique segment, writes cache", async () => {
+    const written: string[] = [];
+    let generated = 0;
+    const out = await translateSegments(["Graça", "Fé", "Fé"], "en", deps({
+      readCache: async () => new Map([[sourceHash("Graça"), "Grace"]]),
+      writeCache: async (rows) => { written.push(...rows.map((r) => r.text)); },
+      generate: async (segments) => { generated += segments.length; return segments.map(() => "Faith"); },
+    }));
+    assert.deepEqual(out.texts, ["Grace", "Faith", "Faith"]);
+    assert.equal(out.status, "translated");
+    assert.equal(generated, 1);
+    assert.deepEqual(written, ["Faith"]);
+  });
+
+  it("falls back to Portuguese when the cache table is missing or budget is exhausted", async () => {
+    const noTable = await translateSegments(["Graça"], "es", deps({
+      readCache: async () => { throw Object.assign(new Error("relation does not exist"), { code: "42P01" }); },
+    }));
+    assert.equal(noTable.status, "fallback");
+    assert.deepEqual(noTable.texts, ["Graça"]);
+    const noBudget = await translateSegments(["Graça"], "es", deps({ budgetAllowed: async () => false }));
+    assert.equal(noBudget.status, "fallback");
+    assert.deepEqual(noBudget.texts, ["Graça"]);
+  });
+
+  it("AI failure leaves segments Portuguese (partial when some batches succeed)", async () => {
+    const long = "palavra ".repeat(900).trim(); // forces its own batch
+    const out = await translateSegments([long, "Fé"], "en", deps({
+      generate: async (segments) => {
+        if (segments[0].length > 1000) throw new Error("gateway down");
+        return segments.map(() => "Faith");
+      },
+    }));
+    assert.equal(out.status, "partial");
+    assert.equal(out.texts[0], long);
+    assert.equal(out.texts[1], "Faith");
   });
 });

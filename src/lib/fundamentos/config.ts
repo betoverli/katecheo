@@ -17,6 +17,14 @@ export const fundConfig = {
   get expandModel() {
     return str("FUNDAMENTOS_EXPAND_MODEL", "google/gemini-2.5-flash-lite");
   },
+  /** Lesson/catalog translation model: defaults to the chat model (doctrinal fidelity). */
+  get translateModel() {
+    return str("FUNDAMENTOS_TRANSLATE_MODEL", this.chatModel);
+  },
+  /** Daily cap on translation requests that miss the cache (public endpoint cost guard). */
+  get translateDailyLimit() {
+    return num("FUNDAMENTOS_TRANSLATE_DAILY_LIMIT", 600);
+  },
   get embedModel() {
     return str("FUNDAMENTOS_EMBED_MODEL", "google/text-multilingual-embedding-002");
   },

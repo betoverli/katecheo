@@ -97,6 +97,7 @@
 		E4F1A0162FED796500168550 /* ComingSoonTabViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A0172FED796500168550 /* ComingSoonTabViewController.swift */; };
 		KA25FUND2FED7965001685AA /* FundamentosViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = KA25FUND1FED7965001685AA /* FundamentosViewController.swift */; };
 		KA27BRWS2FED7965001685AA /* FundamentosBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = KA27BRWS1FED7965001685AA /* FundamentosBrowse.swift */; };
+		KA28READ2FED7965001685AA /* FundamentosLessonReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = KA28READ1FED7965001685AA /* FundamentosLessonReader.swift */; };
 		E4F1A0182FED796500168550 /* NotebookListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A0192FED796500168550 /* NotebookListViewController.swift */; };
 		E4F1A01A2FED796500168550 /* NoteDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A01B2FED796500168550 /* NoteDetailViewController.swift */; };
 		E4F1A01C2FED796500168550 /* NoteSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1A01D2FED796500168550 /* NoteSettingsViewController.swift */; };
@@ -205,6 +206,7 @@
 		E4F1A0172FED796500168550 /* ComingSoonTabViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComingSoonTabViewController.swift; sourceTree = "<group>"; };
 		KA25FUND1FED7965001685AA /* FundamentosViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosViewController.swift; sourceTree = "<group>"; };
 		KA27BRWS1FED7965001685AA /* FundamentosBrowse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosBrowse.swift; sourceTree = "<group>"; };
+		KA28READ1FED7965001685AA /* FundamentosLessonReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosLessonReader.swift; sourceTree = "<group>"; };
 		E4F1A0192FED796500168550 /* NotebookListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookListViewController.swift; sourceTree = "<group>"; };
 		NBFILS11FED7965001685NF /* NotebookFilterMultiSelectSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookFilterMultiSelectSheet.swift; sourceTree = "<group>"; };
 		NBFILT11FED7965001685NF /* NotebookNoteFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookNoteFilter.swift; sourceTree = "<group>"; };
@@ -386,6 +388,7 @@
 				E4F1A0172FED796500168550 /* ComingSoonTabViewController.swift */,
 				KA25FUND1FED7965001685AA /* FundamentosViewController.swift */,
 				KA27BRWS1FED7965001685AA /* FundamentosBrowse.swift */,
+				KA28READ1FED7965001685AA /* FundamentosLessonReader.swift */,
 				E4F1A0192FED796500168550 /* NotebookListViewController.swift */,
 				KCSPLIT11FED7965001685SP /* NotebookSplitViewController.swift */,
 				KCPAD11FED7965001685PD /* PadChrome.swift */,
@@ -713,6 +716,7 @@
 				E4F1A0162FED796500168550 /* ComingSoonTabViewController.swift in Sources */,
 				KA25FUND2FED7965001685AA /* FundamentosViewController.swift in Sources */,
 				KA27BRWS2FED7965001685AA /* FundamentosBrowse.swift in Sources */,
+				KA28READ2FED7965001685AA /* FundamentosLessonReader.swift in Sources */,
 				E4F1A0182FED796500168550 /* NotebookListViewController.swift in Sources */,
 				KCSPLIT12FED7965001685SP /* NotebookSplitViewController.swift in Sources */,
 				KCPAD12FED7965001685PD /* PadChrome.swift in Sources */,

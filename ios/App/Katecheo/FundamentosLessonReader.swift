@@ -1,0 +1,632 @@
+import QuickLook
+import UIKit
+
+// KA-28 — Native lesson reading: the apostila text in the note editor's language
+// (warm canvas, editor ink, title1 title, body paragraphs), with the PDF kept as
+// the secondary action. Content comes from
+// GET /api/native/v1/fundamentos/lessons/:lessonKey?locale=pt|en|es and is cached
+// memory + disk (same pattern as FundamentosCatalogStore) so a lesson already read
+// opens instantly and offline. UIKit only.
+
+typealias FundamentosLessonContent = NativeAPIClient.FundamentosLessonContentDTO
+
+// MARK: - Lesson content cache (memory + disk)
+
+/// One JSON file per lesson + locale in Caches; the network refresh replaces both.
+/// Keyed by locale because the same lesson reads differently in pt/en/es.
+@MainActor
+enum FundamentosLessonContentStore {
+    private static var memory: [String: FundamentosLessonContent] = [:]
+
+    /// Test seam: redirect the disk cache (tests must not touch the real Caches).
+    static var testing_directory: URL?
+
+    static var directory: URL {
+        if let testing_directory { return testing_directory }
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("fundamentos-lessons-v1", isDirectory: true)
+    }
+
+    private static func memoryKey(lessonKey: String, locale: String) -> String {
+        "\(lessonKey)|\(locale)"
+    }
+
+    static func fileURL(lessonKey: String, locale: String) -> URL {
+        // Lesson keys are "L147" / "L1.1" today; keep the file name safe regardless.
+        let safe = lessonKey.unicodeScalars.map { scalar -> String in
+            CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_")).contains(scalar)
+                ? String(scalar) : "-"
+        }.joined()
+        return directory.appendingPathComponent("\(safe)-\(locale).json")
+    }
+
+    static func cached(lessonKey: String, locale: String) -> FundamentosLessonContent? {
+        let key = memoryKey(lessonKey: lessonKey, locale: locale)
+        if let hit = memory[key] { return hit }
+        guard let data = try? Data(contentsOf: fileURL(lessonKey: lessonKey, locale: locale)),
+              let dto = try? NativeAPIClient.decodeFundamentosLessonContent(data: data),
+              dto.lesson.key == lessonKey
+        else { return nil }
+        memory[key] = dto
+        return dto
+    }
+
+    static func store(_ dto: FundamentosLessonContent, locale: String) {
+        memory[memoryKey(lessonKey: dto.lesson.key, locale: locale)] = dto
+        guard let data = try? JSONEncoder().encode(dto) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: fileURL(lessonKey: dto.lesson.key, locale: locale), options: .atomic)
+    }
+
+    static func refresh(lessonKey: String, locale: String) async throws -> FundamentosLessonContent {
+        let dto = try await NativeAPIClient.fetchFundamentosLessonContent(lessonKey: lessonKey, locale: locale)
+        store(dto, locale: locale)
+        return dto
+    }
+
+    /// Test seam: forget the in-memory copies (disk files are left alone).
+    static func testing_resetMemory() { memory = [:] }
+}
+
+// MARK: - Reader screen
+
+final class FundamentosLessonReaderViewController: UIViewController, QLPreviewControllerDataSource {
+    let lesson: FundamentosLesson
+    /// Language the text was asked in (`AppLocale.apiCode` at push time).
+    let requestedLocale: String
+    var testing_disableAutoState = false
+
+    private(set) var content: FundamentosLessonContent?
+
+    private let headerStack = UIStackView()
+    private let overlineLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let teacherLabel = UILabel()
+    private let noticeLabel = UILabel()
+    private let headerDivider = UIView()
+    private var dividerHeight: NSLayoutConstraint?
+
+    private let bodyTextView = UITextView()
+    private let stateView = UIView()
+    private let stateStack = UIStackView()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let stateLabel = UILabel()
+    private var retryButton: UIButton?
+    private var statePDFButton: UIButton?
+
+    private var pdfBarButton: UIBarButtonItem?
+    private var previewURL: URL?
+    private var loadTask: Task<Void, Never>?
+    private var pdfTask: Task<Void, Never>?
+    /// Leading/trailing constraints whose constant follows the reading inset.
+    private var insetConstraints: [(constraint: NSLayoutConstraint, sign: CGFloat)] = []
+    private var appliedInset: CGFloat = -1
+
+    init(lesson: FundamentosLesson, locale: String = AppLocale.apiCode) {
+        self.lesson = lesson
+        self.requestedLocale = locale
+        super.init(nibName: nil, bundle: nil)
+        hidesBottomBarWhenPushed = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        loadTask?.cancel()
+        pdfTask?.cancel()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // Note-editor paper, not tab chrome: canvas + editor ink, like a note.
+        KCChrome.styleCanvas(view)
+        title = FundamentosFormat.lessonLabel(lesson) ?? FundamentosL10n.s("Fundamentos")
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.backButtonDisplayMode = .minimal
+        let barAppearance = KCChrome.makeNavigationBarAppearance(background: KCDesign.canvas)
+        navigationItem.standardAppearance = barAppearance
+        navigationItem.compactAppearance = barAppearance
+        navigationItem.scrollEdgeAppearance = barAppearance
+        view.accessibilityIdentifier = "fundamentos.reader"
+
+        buildHeader()
+        buildBody()
+        buildStateView()
+        updateHeader()
+        updatePDFBarButton()
+
+        if !testing_disableAutoState {
+            load()
+        } else {
+            showState(.loading)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        FundamentosNavBar.settleInlineBarAfterTransition(for: self)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Phone: the note editor's 16pt. Regular-width iPad: its reading inset.
+        let inset = traitCollection.horizontalSizeClass == .regular
+            ? PadChrome.editorHorizontalInset(forWidth: view.bounds.width)
+            : PadChrome.phoneEditorHorizontalInset
+        if abs(inset - appliedInset) > 0.5 {
+            appliedInset = inset
+            for entry in insetConstraints {
+                entry.constraint.constant = entry.sign * inset
+            }
+        }
+        let thickness: CGFloat = traitCollection.userInterfaceStyle == .dark
+            ? 1 : 1 / max(view.window?.screen.scale ?? UIScreen.main.scale, 1)
+        if abs((dividerHeight?.constant ?? 0) - thickness) > 0.01 {
+            dividerHeight?.constant = thickness
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // Attributed fonts are baked at render time; re-bake for the new text size.
+        if traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory,
+           let content {
+            render(content, preservingOffset: true)
+        }
+    }
+
+    // MARK: Layout
+
+    private func pinHorizontally(_ subview: UIView) {
+        let leading = subview.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: KCDesign.Space.md)
+        let trailing = subview.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -KCDesign.Space.md)
+        NSLayoutConstraint.activate([leading, trailing])
+        insetConstraints.append((leading, 1))
+        insetConstraints.append((trailing, -1))
+    }
+
+    private func buildHeader() {
+        overlineLabel.font = KCDesign.preferred(.footnote, weight: .semibold)
+        overlineLabel.adjustsFontForContentSizeCategory = true
+        overlineLabel.textColor = KCDesign.accent
+        overlineLabel.numberOfLines = 0
+
+        // Same title treatment as a note's first line.
+        titleLabel.font = UIFont.preferredFont(forTextStyle: .title1)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = KCDesign.editorInkDynamic
+        titleLabel.numberOfLines = 0
+        titleLabel.accessibilityTraits = .header
+        titleLabel.accessibilityIdentifier = "fundamentos.reader.title"
+
+        teacherLabel.font = KCDesign.rowSubtitle()
+        teacherLabel.adjustsFontForContentSizeCategory = true
+        teacherLabel.textColor = .secondaryLabel
+        teacherLabel.numberOfLines = 0
+
+        noticeLabel.font = KCDesign.preferred(.footnote, weight: .regular).italic()
+        noticeLabel.adjustsFontForContentSizeCategory = true
+        noticeLabel.textColor = .secondaryLabel
+        noticeLabel.numberOfLines = 0
+        noticeLabel.isHidden = true
+        noticeLabel.accessibilityIdentifier = "fundamentos.reader.notice"
+
+        headerDivider.backgroundColor = KCDesign.headerDivider
+        headerDivider.isUserInteractionEnabled = false
+        dividerHeight = headerDivider.heightAnchor.constraint(equalToConstant: 1)
+        dividerHeight?.isActive = true
+
+        headerStack.axis = .vertical
+        headerStack.spacing = KCDesign.Space.xs
+        headerStack.alignment = .fill
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        for sub in [overlineLabel, titleLabel, teacherLabel, noticeLabel, headerDivider] {
+            headerStack.addArrangedSubview(sub)
+        }
+        headerStack.setCustomSpacing(KCDesign.Space.sm, after: noticeLabel)
+        view.addSubview(headerStack)
+        pinHorizontally(headerStack)
+        headerStack.topAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.md
+        ).isActive = true
+    }
+
+    private func buildBody() {
+        bodyTextView.translatesAutoresizingMaskIntoConstraints = false
+        bodyTextView.backgroundColor = KCDesign.canvas
+        bodyTextView.isEditable = false
+        bodyTextView.isSelectable = true
+        bodyTextView.alwaysBounceVertical = true
+        bodyTextView.adjustsFontForContentSizeCategory = true
+        bodyTextView.textColor = KCDesign.editorInkDynamic
+        bodyTextView.tintColor = KCDesign.accent
+        // Header and body share the reading inset; no extra fragment padding.
+        bodyTextView.textContainer.lineFragmentPadding = 0
+        bodyTextView.textContainerInset = UIEdgeInsets(
+            top: KCDesign.Space.sm, left: 0, bottom: KCDesign.Space.xl, right: 0
+        )
+        bodyTextView.accessibilityIdentifier = "fundamentos.reader.body"
+        bodyTextView.accessibilityLabel = FundamentosFormat.displayTitle(lesson)
+        view.addSubview(bodyTextView)
+        pinHorizontally(bodyTextView)
+        NSLayoutConstraint.activate([
+            bodyTextView.topAnchor.constraint(equalTo: headerStack.bottomAnchor),
+            bodyTextView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func buildStateView() {
+        stateView.translatesAutoresizingMaskIntoConstraints = false
+        stateView.backgroundColor = KCDesign.canvas
+        view.addSubview(stateView)
+        pinHorizontally(stateView)
+        NSLayoutConstraint.activate([
+            stateView.topAnchor.constraint(equalTo: headerStack.bottomAnchor),
+            stateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
+        spinner.hidesWhenStopped = true
+        spinner.color = KCDesign.accent
+        stateLabel.font = KCDesign.body()
+        stateLabel.adjustsFontForContentSizeCategory = true
+        stateLabel.textColor = .secondaryLabel
+        stateLabel.numberOfLines = 0
+        stateLabel.textAlignment = .center
+
+        let retry = makeStateButton(
+            title: FundamentosL10n.s("Tentar novamente"), prominent: true,
+            id: "fundamentos.reader.retry"
+        ) { [weak self] in self?.load() }
+        retryButton = retry
+        let pdf = makeStateButton(
+            title: FundamentosL10n.s("Ver apostila (PDF)"), prominent: false,
+            id: "fundamentos.reader.errorPdf"
+        ) { [weak self] in self?.openPDF() }
+        statePDFButton = pdf
+
+        stateStack.axis = .vertical
+        stateStack.spacing = KCDesign.Space.md
+        stateStack.alignment = .center
+        stateStack.translatesAutoresizingMaskIntoConstraints = false
+        for sub in [spinner, stateLabel, retry, pdf] {
+            stateStack.addArrangedSubview(sub)
+        }
+        stateView.addSubview(stateStack)
+        NSLayoutConstraint.activate([
+            stateStack.centerXAnchor.constraint(equalTo: stateView.centerXAnchor),
+            stateStack.centerYAnchor.constraint(equalTo: stateView.centerYAnchor, constant: -KCDesign.Space.xl),
+            stateStack.leadingAnchor.constraint(greaterThanOrEqualTo: stateView.leadingAnchor),
+            stateStack.trailingAnchor.constraint(lessThanOrEqualTo: stateView.trailingAnchor),
+            stateLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+        ])
+    }
+
+    private func makeStateButton(
+        title: String, prominent: Bool, id: String, action: @escaping () -> Void
+    ) -> UIButton {
+        var config = prominent ? KCButtonStyle.prominentConfiguration() : KCButtonStyle.glassConfiguration()
+        config.title = title
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = KCDesign.preferred(.body, weight: .semibold)
+            return out
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        button.accessibilityIdentifier = id
+        return button
+    }
+
+    // MARK: States
+
+    private enum ReaderState {
+        case loading
+        case content
+        case empty
+        case error
+    }
+
+    private func showState(_ state: ReaderState) {
+        let showsBody = state == .content
+        bodyTextView.isHidden = !showsBody
+        stateView.isHidden = showsBody
+        switch state {
+        case .loading:
+            stateView.accessibilityIdentifier = "fundamentos.reader.loading"
+            spinner.startAnimating()
+            stateLabel.text = FundamentosL10n.s("Carregando a lição…")
+            retryButton?.isHidden = true
+            statePDFButton?.isHidden = true
+        case .content:
+            spinner.stopAnimating()
+        case .empty:
+            stateView.accessibilityIdentifier = "fundamentos.reader.empty"
+            spinner.stopAnimating()
+            stateLabel.text = FundamentosL10n.s("O texto desta lição ainda não está disponível aqui.")
+            retryButton?.isHidden = true
+            statePDFButton?.isHidden = effectivePDFLesson.pdfUrl == nil
+        case .error:
+            stateView.accessibilityIdentifier = "fundamentos.reader.error"
+            spinner.stopAnimating()
+            stateLabel.text = FundamentosL10n.s("Não foi possível carregar o texto da lição")
+            retryButton?.isHidden = false
+            statePDFButton?.isHidden = effectivePDFLesson.pdfUrl == nil
+        }
+    }
+
+    // MARK: Loading
+
+    private func load() {
+        // Cached copy first (instant, offline); the refresh below replaces it.
+        if content == nil, let cached = FundamentosLessonContentStore.cached(
+            lessonKey: lesson.lessonKey, locale: requestedLocale
+        ) {
+            render(cached, preservingOffset: false)
+        }
+        if content == nil {
+            showState(.loading)
+        }
+        loadTask?.cancel()
+        let lessonKey = lesson.lessonKey
+        let locale = requestedLocale
+        loadTask = Task { @MainActor [weak self] in
+            do {
+                let fresh = try await FundamentosLessonContentStore.refresh(lessonKey: lessonKey, locale: locale)
+                guard let self, !Task.isCancelled else { return }
+                if fresh != self.content {
+                    self.render(fresh, preservingOffset: self.content != nil)
+                } else if self.content == nil {
+                    self.render(fresh, preservingOffset: false)
+                }
+            } catch {
+                guard let self, !Task.isCancelled, !(error is CancellationError) else { return }
+                // A cached copy on screen stays; only a cold failure is an error.
+                if self.content == nil {
+                    self.showState(.error)
+                }
+            }
+        }
+    }
+
+    /// Test seam: render a fixture without network (screenshots / unit tests).
+    func testing_show(content: FundamentosLessonContent) {
+        loadViewIfNeeded()
+        render(content, preservingOffset: false)
+    }
+
+    /// Test seam: the cold-failure state.
+    func testing_showError() {
+        loadViewIfNeeded()
+        content = nil
+        showState(.error)
+    }
+
+    // MARK: Rendering
+
+    private func render(_ newContent: FundamentosLessonContent, preservingOffset: Bool) {
+        let offset = preservingOffset ? bodyTextView.contentOffset : .zero
+        content = newContent
+        updateHeader()
+        updatePDFBarButton()
+        let body = Self.attributedBody(paragraphs: newContent.paragraphs)
+        bodyTextView.attributedText = body
+        showState(body.length == 0 ? .empty : .content)
+        if preservingOffset {
+            bodyTextView.layoutIfNeeded()
+            let maxY = max(bodyTextView.contentSize.height - bodyTextView.bounds.height, 0)
+            bodyTextView.contentOffset = CGPoint(x: 0, y: min(max(offset.y, 0), maxY))
+        } else {
+            bodyTextView.contentOffset = .zero
+        }
+    }
+
+    private func updateHeader() {
+        let cycle = FundamentosFormat.cycleLine(
+            number: lesson.cycleNumber ?? content?.lesson.cycleNumber,
+            title: lesson.cycleTitle
+        )
+        overlineLabel.text = cycle ?? FundamentosFormat.lessonLabel(lesson)
+        overlineLabel.isHidden = overlineLabel.text == nil
+
+        // The content title follows the reading language; the catalog title is the
+        // fallback while loading (and keeps the "1.1 · " prefix stripped).
+        let contentTitle = content?.lesson.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        titleLabel.text = (!contentTitle.isEmpty && contentTitle != lesson.title)
+            ? contentTitle
+            : FundamentosFormat.displayTitle(lesson)
+        bodyTextView.accessibilityLabel = titleLabel.text
+
+        let teacher = content?.lesson.teacher ?? lesson.author
+        teacherLabel.text = FundamentosFormat.author(teacher)
+        teacherLabel.isHidden = teacherLabel.text == nil
+
+        noticeLabel.text = content.flatMap {
+            Self.noticeText(content: $0, requestedLocale: requestedLocale)
+        }
+        noticeLabel.isHidden = noticeLabel.text == nil
+    }
+
+    /// Translation honesty line: machine translation, or Portuguese fallback.
+    static func noticeText(content: FundamentosLessonContent, requestedLocale: String) -> String? {
+        guard requestedLocale != "pt" else { return nil }
+        if content.translated == true {
+            return FundamentosL10n.s("Tradução automática do português. Em caso de dúvida, confira a apostila em PDF.")
+        }
+        if content.locale == "pt" || content.translated == false {
+            return FundamentosL10n.s("Esta lição ainda não foi traduzida; o texto abaixo está em português.")
+        }
+        return nil
+    }
+
+    /// Note-editor paragraph language: body font, editor ink, lineSpacing 3,
+    /// paragraphSpacing 10 (NoteDocumentCodec.baseAttributes); headings in the
+    /// speaker-section voice (title3 semibold); discreet PDF page markers so the
+    /// text can be cross-checked against the apostila.
+    static func attributedBody(
+        paragraphs: [FundamentosLessonContent.Paragraph]
+    ) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        var lastPage: Int?
+        var isFirst = true
+        for paragraph in paragraphs {
+            let text = paragraph.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { continue }
+            if let page = paragraph.page, page != lastPage {
+                lastPage = page
+                append(
+                    FundamentosL10n.s("PDF · p. \(page)"),
+                    font: KCDesign.preferred(.caption1, weight: .semibold),
+                    color: KCDesign.spine,
+                    spacingBefore: isFirst ? 0 : 14,
+                    spacingAfter: 4,
+                    to: out
+                )
+                isFirst = false
+            }
+            if paragraph.heading == true {
+                append(
+                    text,
+                    font: KCDesign.preferred(.title3, weight: .semibold),
+                    color: KCDesign.editorInkDynamic,
+                    spacingBefore: isFirst ? 0 : 18,
+                    spacingAfter: 8,
+                    to: out
+                )
+            } else {
+                append(
+                    text,
+                    font: UIFont.preferredFont(forTextStyle: .body),
+                    color: KCDesign.editorInkDynamic,
+                    spacingBefore: 0,
+                    spacingAfter: 10,
+                    to: out
+                )
+            }
+            isFirst = false
+        }
+        return out
+    }
+
+    private static func append(
+        _ text: String,
+        font: UIFont,
+        color: UIColor,
+        spacingBefore: CGFloat,
+        spacingAfter: CGFloat,
+        to out: NSMutableAttributedString
+    ) {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        style.paragraphSpacingBefore = spacingBefore
+        style.paragraphSpacing = spacingAfter
+        if out.length > 0 {
+            out.append(NSAttributedString(string: "\n"))
+        }
+        out.append(NSAttributedString(string: text, attributes: [
+            .font: font,
+            .foregroundColor: color,
+            .paragraphStyle: style,
+        ]))
+    }
+
+    // MARK: PDF (secondary)
+
+    /// Catalog lesson, with the content payload's PDF filled in when the catalog
+    /// row had none — FundamentosPDFCache keys its file name off the lesson.
+    private var effectivePDFLesson: FundamentosLesson {
+        var effective = lesson
+        if effective.pdfUrl == nil {
+            effective.pdfUrl = content?.lesson.pdfUrl
+        }
+        return effective
+    }
+
+    private func updatePDFBarButton() {
+        guard effectivePDFLesson.pdfUrl != nil else {
+            navigationItem.rightBarButtonItem = nil
+            pdfBarButton = nil
+            return
+        }
+        if pdfBarButton == nil {
+            let item = UIBarButtonItem(
+                image: UIImage(systemName: "doc.text"),
+                style: .plain,
+                target: self,
+                action: #selector(pdfBarButtonTapped)
+            )
+            item.accessibilityLabel = FundamentosL10n.s("Ver apostila (PDF)")
+            item.accessibilityIdentifier = "fundamentos.reader.pdf"
+            pdfBarButton = item
+        }
+        navigationItem.rightBarButtonItem = pdfBarButton
+    }
+
+    @objc private func pdfBarButtonTapped() {
+        openPDF()
+    }
+
+    private func openPDF() {
+        KCHaptics.selection()
+        guard pdfTask == nil else { return }
+        let pdfLesson = effectivePDFLesson
+        if let local = FundamentosPDFCache.localFile(for: pdfLesson) {
+            presentPreview(url: local)
+            return
+        }
+        pdfBarButton?.isEnabled = false
+        statePDFButton?.isEnabled = false
+        pdfTask = Task { @MainActor [weak self] in
+            do {
+                let url = try await FundamentosPDFCache.download(pdfLesson)
+                guard let self else { return }
+                self.pdfTask = nil
+                self.pdfBarButton?.isEnabled = true
+                self.statePDFButton?.isEnabled = true
+                self.presentPreview(url: url)
+            } catch {
+                guard let self else { return }
+                self.pdfTask = nil
+                self.pdfBarButton?.isEnabled = true
+                self.statePDFButton?.isEnabled = true
+                if !(error is CancellationError) { self.showPDFError() }
+            }
+        }
+    }
+
+    private func presentPreview(url: URL) {
+        previewURL = url
+        let preview = QLPreviewController()
+        preview.dataSource = self
+        present(preview, animated: true)
+    }
+
+    private func showPDFError() {
+        let alert = UIAlertController(
+            title: FundamentosL10n.s("Não foi possível abrir a apostila"),
+            message: FundamentosL10n.s("Verifique sua conexão e tente novamente."),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: FundamentosL10n.s("OK"), style: .default))
+        present(alert, animated: true)
+    }
+
+    // MARK: QLPreviewControllerDataSource
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
+        previewURL == nil ? 0 : 1
+    }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        (previewURL ?? FundamentosPDFCache.directory) as NSURL
+    }
+}
+
+private extension UIFont {
+    func italic() -> UIFont {
+        guard let descriptor = fontDescriptor.withSymbolicTraits(
+            fontDescriptor.symbolicTraits.union(.traitItalic)
+        ) else { return self }
+        return UIFont(descriptor: descriptor, size: pointSize)
+    }
+}

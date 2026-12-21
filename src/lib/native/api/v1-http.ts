@@ -191,18 +191,36 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
 
   try {
     // KA-27: public Fundamentos browse catalog (no bearer — the lessons are public content).
-    if (route.kind === "fundamentos-catalog") {
+    // ?locale=en|es returns translated titles/descriptions (segment-cached server-side).
+    if (route.kind === "fundamentos-catalog" || route.kind === "fundamentos-lesson") {
       const fundApi = await import("./v1-fundamentos.server");
-      const result = await fundApi.fundamentosCatalog();
+      const url = new URL(request.url);
+      const locale = url.searchParams.get("locale");
+      const result =
+        route.kind === "fundamentos-catalog"
+          ? await fundApi.fundamentosCatalog({ locale })
+          : await fundApi.fundamentosLesson(route.lessonKey, locale);
       if (result.status !== 200 || !("version" in result.body)) {
         return respond(result.body, result.status, { "Cache-Control": "no-store" });
       }
-      const etag = '"fund-catalog-' + result.body.version + '"';
+      // A partial/fallback translation must not be pinned by shared caches:
+      // the next request retries once translation recovers.
+      const degraded =
+        result.body.translationStatus === "partial" || result.body.translationStatus === "fallback";
+      const etag =
+        '"' +
+        (route.kind === "fundamentos-catalog" ? "fund-catalog-" : "fund-lesson-" + route.lessonKey + "-") +
+        result.body.version +
+        "-" +
+        result.body.locale +
+        '"';
       const headers = {
-        "Cache-Control": "public, max-age=300, stale-while-revalidate=86400",
+        "Cache-Control": degraded
+          ? "public, max-age=60"
+          : "public, max-age=300, stale-while-revalidate=86400",
         ETag: etag,
       };
-      if (request.headers.get("if-none-match") === etag) {
+      if (!degraded && request.headers.get("if-none-match") === etag) {
         return new Response(null, { status: 304, headers });
       }
       return respond(result.body, 200, headers);

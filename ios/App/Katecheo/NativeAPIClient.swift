@@ -2778,11 +2778,67 @@ extension NativeAPIClient {
 
     /// Public catalog (no sign-in needed): cycles → lessons with PDF, videos and teacher photo.
     static func fetchFundamentosCatalog() async throws -> FundamentosCatalogDTO {
-        var request = try publicRequest(path: "api/native/v1/fundamentos/catalog")
+        var request = try publicRequest(path: "api/native/v1/fundamentos/catalog?locale=\(AppLocale.apiCode)")
         request.timeoutInterval = 30
         let (status, data) = try await perform(request)
         guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
         return try decodeFundamentosCatalog(data: data)
+    }
+
+    /// Native lesson reading (KA-28): the apostila text as ordered paragraphs.
+    /// `heading` marks section headings; `page` is the apostila page the paragraph
+    /// came from. `translated` is true when the server machine-translated the
+    /// Portuguese original into `locale`; false (with `locale` "pt") means the
+    /// requested language is not available yet and the text is the original.
+    struct FundamentosLessonContentDTO: Codable, Equatable {
+        var ok: Bool?
+        var lesson: Lesson
+        var paragraphs: [Paragraph]
+        var locale: String?
+        var translationStatus: String?
+        var hasText: Bool?
+        var translated: Bool? {
+            get { translationStatus == "translated" || translationStatus == "partial" }
+            set { translationStatus = newValue == true ? "translated" : "original" }
+        }
+
+        struct Lesson: Codable, Equatable {
+            var key: String
+            var title: String
+            var teacher: String?
+            var cycleNumber: Int?
+            var pdfUrl: String?
+        }
+
+        struct Paragraph: Codable, Equatable {
+            var text: String
+            var page: Int?
+            var heading: Bool?
+        }
+    }
+
+    static func decodeFundamentosLessonContent(data: Data) throws -> FundamentosLessonContentDTO {
+        guard let decoded = try? JSONDecoder().decode(FundamentosLessonContentDTO.self, from: data),
+              decoded.ok != false
+        else { throw APIError.decoding }
+        return decoded
+    }
+
+    /// Lesson text for the native reader. Public like the catalog (the bearer is
+    /// attached when signed in); answers follow the iPhone language.
+    static func fetchFundamentosLessonContent(
+        lessonKey: String,
+        locale: String = AppLocale.apiCode
+    ) async throws -> FundamentosLessonContentDTO {
+        let encoded = lessonKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? lessonKey
+        var request = try publicRequest(
+            path: "api/native/v1/fundamentos/lessons/\(encoded)",
+            query: [URLQueryItem(name: "locale", value: locale)]
+        )
+        request.timeoutInterval = 30
+        let (status, data) = try await perform(request)
+        guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
+        return try decodeFundamentosLessonContent(data: data)
     }
 
     /// Absolute URL for catalog assets: https URLs as-is, site paths against the API host.

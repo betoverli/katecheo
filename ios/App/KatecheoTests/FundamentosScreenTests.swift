@@ -604,7 +604,7 @@ final class FundamentosScreenTests: XCTestCase {
             nav.pushViewController(lesson, animated: false)
             lesson.loadViewIfNeeded()
             tabs.view.layoutIfNeeded()
-            for id in ["fundamentos.lesson.pdf", "fundamentos.lesson.share", "fundamentos.lesson.video", "fundamentos.lesson.live", "fundamentos.lesson.ask"] {
+            for id in ["fundamentos.lesson.read", "fundamentos.lesson.pdf", "fundamentos.lesson.share", "fundamentos.lesson.video", "fundamentos.lesson.live", "fundamentos.lesson.ask"] {
                 XCTAssertNotNil(Self.find(id, in: lesson.view), id)
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
@@ -651,6 +651,131 @@ final class FundamentosScreenTests: XCTestCase {
             }
             window.isHidden = true
         }
+    }
+
+    // MARK: - KA-28 native lesson reading
+
+    private static func lessonContent(
+        locale: String = "pt", translated: Bool = false
+    ) -> FundamentosLessonContent {
+        FundamentosLessonContent(
+            ok: true,
+            lesson: .init(
+                key: "L1", title: "O Reino de Deus", teacher: "Marcos Moraes",
+                cycleNumber: 1, pdfUrl: "https://example.com/1.pdf"
+            ),
+            paragraphs: [
+                .init(text: "1. O Reino anunciado", page: 1, heading: true),
+                .init(text: "Jesus anunciou o Reino como a boa notícia central.", page: 1, heading: false),
+                .init(text: "O Reino se manifesta onde o Rei governa.", page: 2, heading: false),
+            ],
+            locale: locale,
+            translationStatus: translated ? "translated" : "original",
+            hasText: true
+        )
+    }
+
+    func testLessonContent_decodeContractAndCache() throws {
+        let json = """
+        {"ok":true,"lesson":{"key":"L147","title":"Piedade","teacher":"Alguém","cycleNumber":15,"pdfUrl":"https://example.com/147.pdf"},
+         "paragraphs":[{"text":"INTRODUÇÃO","page":1,"heading":true},{"text":"Texto.","page":1,"heading":false},{"text":"Sem página.","page":null,"heading":false}],
+         "locale":"en","translationStatus":"translated","hasText":true}
+        """
+        let dto = try NativeAPIClient.decodeFundamentosLessonContent(data: Data(json.utf8))
+        XCTAssertEqual(dto.lesson.key, "L147")
+        XCTAssertEqual(dto.paragraphs.count, 3)
+        XCTAssertEqual(dto.paragraphs[0].heading, true)
+        XCTAssertNil(dto.paragraphs[2].page)
+        XCTAssertEqual(dto.translated, true)
+        XCTAssertThrowsError(try NativeAPIClient.decodeFundamentosLessonContent(data: Data("{\"ok\":false}".utf8)))
+
+        // Disk round-trip in a temp directory (never the real Caches).
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("katecheo-reader-test-\(UUID().uuidString)", isDirectory: true)
+        FundamentosLessonContentStore.testing_directory = dir
+        defer {
+            FundamentosLessonContentStore.testing_directory = nil
+            FundamentosLessonContentStore.testing_resetMemory()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        FundamentosLessonContentStore.store(dto, locale: "en")
+        FundamentosLessonContentStore.testing_resetMemory()
+        XCTAssertEqual(FundamentosLessonContentStore.cached(lessonKey: "L147", locale: "en"), dto)
+        XCTAssertNil(FundamentosLessonContentStore.cached(lessonKey: "L147", locale: "es"),
+                     "cache is keyed by locale")
+    }
+
+    func testReader_rendersNoteStyleBodyNoticeAndStates() throws {
+        let size = CGSize(width: 390, height: 844)
+        let catalog = try decodeCatalog()
+        let lesson = catalog.cycles[0].lessons[0]
+
+        // English, machine-translated: notice shows, headings + page markers render.
+        FundamentosL10n.bundle = Self.bundle(for: "en")
+        let (window, tabs, nav, _) = makeShell(size: size)
+        let reader = FundamentosLessonReaderViewController(lesson: lesson, locale: "en")
+        reader.testing_disableAutoState = true
+        nav.pushViewController(reader, animated: false)
+        reader.testing_show(content: Self.lessonContent(locale: "en", translated: true))
+        tabs.view.layoutIfNeeded()
+        let body = try XCTUnwrap(Self.find("fundamentos.reader.body", in: reader.view) as? UITextView)
+        XCTAssertTrue(body.text.contains("1. O Reino anunciado"))
+        XCTAssertTrue(body.text.contains("PDF · p. 1"))
+        XCTAssertTrue(body.text.contains("PDF · p. 2"))
+        XCTAssertFalse(body.isEditable)
+        let notice = try XCTUnwrap(Self.find("fundamentos.reader.notice", in: reader.view))
+        XCTAssertFalse(notice.isHidden, "translated text carries the honesty line")
+        XCTAssertNotNil(Self.find("fundamentos.reader.title", in: reader.view))
+        XCTAssertEqual(reader.navigationItem.rightBarButtonItem?.accessibilityIdentifier,
+                       "fundamentos.reader.pdf", "PDF stays reachable, secondary, in the bar")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        if let image = Self.render(tabs.view, size: size) {
+            Self.write(image, name: "fund-en-reader.png", into: self)
+        }
+
+        // Portuguese original: no notice.
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        let ptReader = FundamentosLessonReaderViewController(lesson: lesson, locale: "pt")
+        ptReader.testing_disableAutoState = true
+        ptReader.testing_show(content: Self.lessonContent())
+        XCTAssertTrue(try XCTUnwrap(Self.find("fundamentos.reader.notice", in: ptReader.view)).isHidden)
+
+        // Not yet translated: Portuguese fallback notice.
+        XCTAssertNotNil(FundamentosLessonReaderViewController.noticeText(
+            content: Self.lessonContent(locale: "pt", translated: false), requestedLocale: "es"))
+
+        // Cold failure: retry + PDF fallback; empty text: empty state + PDF.
+        let failing = FundamentosLessonReaderViewController(lesson: lesson, locale: "pt")
+        failing.testing_disableAutoState = true
+        failing.testing_showError()
+        XCTAssertNotNil(Self.find("fundamentos.reader.error", in: failing.view))
+        XCTAssertNotNil(Self.find("fundamentos.reader.retry", in: failing.view))
+        XCTAssertNotNil(Self.find("fundamentos.reader.errorPdf", in: failing.view))
+
+        var empty = Self.lessonContent()
+        empty.paragraphs = []
+        let emptyReader = FundamentosLessonReaderViewController(lesson: lesson, locale: "pt")
+        emptyReader.testing_disableAutoState = true
+        emptyReader.testing_show(content: empty)
+        XCTAssertNotNil(Self.find("fundamentos.reader.empty", in: emptyReader.view))
+        window.isHidden = true
+    }
+
+    func testLessonDetail_readButtonPushesReader() throws {
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        let size = CGSize(width: 390, height: 844)
+        let catalog = try decodeCatalog()
+        let (window, tabs, nav, _) = makeShell(size: size)
+        let detail = FundamentosLessonViewController(lesson: catalog.cycles[0].lessons[0])
+        detail.testing_disableAutoState = true
+        nav.pushViewController(detail, animated: false)
+        detail.loadViewIfNeeded()
+        tabs.view.layoutIfNeeded()
+        let read = try XCTUnwrap(Self.find("fundamentos.lesson.read", in: detail.view) as? UIButton)
+        read.sendActions(for: .touchUpInside)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(nav.topViewController is FundamentosLessonReaderViewController)
+        window.isHidden = true
     }
 
     private static func find(_ identifier: String, in view: UIView) -> UIView? {
