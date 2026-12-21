@@ -542,6 +542,15 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertNil(catalog.cycles[1].lessons[1].pdfUrl, "L140 has no PDF")
         XCTAssertThrowsError(try NativeAPIClient.decodeFundamentosCatalog(data: Data("{\"ok\":false}".utf8)))
 
+        // Build 655 regression: "?locale=" inline in the path was percent-encoded
+        // to %3F by appendingPathComponent and the catalog 404'd in every language.
+        for locale in ["pt", "en", "es"] {
+            let url = try NativeAPIClient.fundamentosCatalogRequest(locale: locale).url
+            XCTAssertEqual(url?.path, "/api/native/v1/fundamentos/catalog")
+            XCTAssertEqual(url?.query, "locale=\(locale)")
+            XCTAssertFalse(url?.absoluteString.contains("%3F") ?? true)
+        }
+
         func keys(_ q: String) -> [String] { FundamentosSearch.lessons(in: catalog, matching: q).map(\.lessonKey) }
         XCTAssertEqual(keys("sergio"), ["L105"], "accent-insensitive teacher search")
         XCTAssertEqual(keys("lição 105"), ["L105"])

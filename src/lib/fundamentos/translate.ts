@@ -14,8 +14,11 @@ import type { Locale } from "@/lib/bible/books";
 
 export type TranslationStatus = "original" | "translated" | "partial" | "fallback";
 
-export const TRANSLATE_BATCH_MAX_CHARS = 8000;
-export const TRANSLATE_BATCH_MAX_SEGMENTS = 40;
+// Sized so one batch's output reliably lands inside the AI abort window:
+// 8000-char batches of lesson paragraphs regularly timed out and the whole
+// batch stayed Portuguese forever (retry hit the same wall).
+export const TRANSLATE_BATCH_MAX_CHARS = 4000;
+export const TRANSLATE_BATCH_MAX_SEGMENTS = 20;
 /** Hard bound per request so a pathological lesson cannot fan out unbounded AI calls. */
 export const TRANSLATE_MAX_SEGMENTS = 600;
 

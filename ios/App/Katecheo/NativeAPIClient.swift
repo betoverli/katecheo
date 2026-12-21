@@ -2777,9 +2777,20 @@ extension NativeAPIClient {
     }
 
     /// Public catalog (no sign-in needed): cycles → lessons with PDF, videos and teacher photo.
-    static func fetchFundamentosCatalog() async throws -> FundamentosCatalogDTO {
-        var request = try publicRequest(path: "api/native/v1/fundamentos/catalog?locale=\(AppLocale.apiCode)")
+    /// Locale goes through `query:`, never inline in the path: publicRequest
+    /// builds the URL with appendingPathComponent, which percent-encodes "?"
+    /// to %3F and the catalog route 404s (build 655: Fundamentos never loaded).
+    static func fundamentosCatalogRequest(locale: String = AppLocale.apiCode) throws -> URLRequest {
+        var request = try publicRequest(
+            path: "api/native/v1/fundamentos/catalog",
+            query: [URLQueryItem(name: "locale", value: locale)]
+        )
         request.timeoutInterval = 30
+        return request
+    }
+
+    static func fetchFundamentosCatalog() async throws -> FundamentosCatalogDTO {
+        let request = try fundamentosCatalogRequest()
         let (status, data) = try await perform(request)
         guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
         return try decodeFundamentosCatalog(data: data)

@@ -45,7 +45,7 @@ async function generateWithAi(segments: string[], locale: Exclude<Locale, "pt">)
     maxRetries: 1,
     // A slow gateway must not hold the catalog hostage; on abort the
     // segment stays Portuguese and a later request retries it.
-    abortSignal: AbortSignal.timeout(15_000),
+    abortSignal: AbortSignal.timeout(25_000),
     // Translation needs no reasoning budget; keep it cheap and fast.
     providerOptions: { google: { thinkingConfig: { thinkingBudget: 0 } } },
   });
