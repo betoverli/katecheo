@@ -28,6 +28,7 @@ async function getJson(path) {
 /** Repeat a request until fully translated; returns rounds used + final status. */
 async function warm(label, path) {
   let last = null;
+  let fastPartials = 0;
   for (let round = 1; round <= MAX_ROUNDS; round++) {
     const { status, body, ms } = await getJson(path);
     if (status !== 200 || !body) throw new Error(`${label}: HTTP ${status}`);
@@ -37,6 +38,13 @@ async function warm(label, path) {
       return { rounds: round, status: last };
     }
     // partial/fallback: another slice was cached (or budget/AI hiccup) — retry.
+    // Fast partials mean no generation happened (budget exhausted): stop
+    // instead of hammering, every request still consumes daily budget.
+    fastPartials = ms < 3000 ? fastPartials + 1 : 0;
+    if (fastPartials >= 3) {
+      console.warn(`${label}: ${last} with no generation happening (budget?) — stopping`);
+      return { rounds: round, status: last };
+    }
     if (round % 5 === 0) console.log(`${label}: still ${last} after ${round} requests (${ms}ms)`);
   }
   console.warn(`${label}: gave up after ${MAX_ROUNDS} requests, status ${last}`);
