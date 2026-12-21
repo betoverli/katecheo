@@ -23,10 +23,11 @@ import {
   translatePrompt,
   translateSegments,
   translateSystemPrompt,
+  type TranslateOptions,
   type TranslateResult,
 } from "./translate";
 
-export type { TranslateResult };
+export type { TranslateOptions, TranslateResult };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -42,6 +43,9 @@ async function generateWithAi(segments: string[], locale: Exclude<Locale, "pt">)
     }),
     temperature: 0,
     maxRetries: 1,
+    // A slow gateway must not hold the catalog hostage; on abort the
+    // segment stays Portuguese and a later request retries it.
+    abortSignal: AbortSignal.timeout(15_000),
     // Translation needs no reasoning budget; keep it cheap and fast.
     providerOptions: { google: { thinkingConfig: { thinkingBudget: 0 } } },
   });
@@ -51,9 +55,9 @@ async function generateWithAi(segments: string[], locale: Exclude<Locale, "pt">)
 /** Concurrent first requests for the same content share one translation run (per instance). */
 const inFlight = new Map<string, Promise<TranslateResult>>();
 
-export async function translateTexts(sql: Sql, texts: string[], locale: Locale): Promise<TranslateResult> {
+export async function translateTexts(sql: Sql, texts: string[], locale: Locale, opts: TranslateOptions = {}): Promise<TranslateResult> {
   if (locale === "pt") return translateSegments(texts, locale, unreachableDeps);
-  const key = `${locale}:${sourceHash(texts.join("\n"))}`;
+  const key = `${locale}:${opts.maxGenerateSegments ?? ""}:${sourceHash(texts.join("\n"))}`;
   const existing = inFlight.get(key);
   if (existing) return existing;
   const run = translateSegments(texts, locale, {
@@ -81,7 +85,7 @@ export async function translateTexts(sql: Sql, texts: string[], locale: Locale):
       if (!q.allowed) console.warn("[fundamentos] translation daily budget exhausted; serving cache/Portuguese");
       return q.allowed;
     },
-  });
+  }, opts);
   inFlight.set(key, run);
   try {
     return await run;

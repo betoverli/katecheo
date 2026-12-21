@@ -502,8 +502,28 @@ describe("fundamentos translation", () => {
     assert.deepEqual(noBudget.texts, ["Graça"]);
   });
 
+  it("cold catalog: generates only a bounded slice, rest stays Portuguese, cache warms progressively", async () => {
+    // Realistic catalog payload: hundreds of uncached titles/descriptions.
+    const catalog = Array.from({ length: 300 }, (_, i) => `Lição ${i}: título e descrição do ciclo`);
+    const cache = new Map<string, string>();
+    let generated = 0;
+    const coldDeps = deps({
+      readCache: async (hashes) => new Map(hashes.filter((h) => cache.has(h)).map((h) => [h, cache.get(h)!])),
+      writeCache: async (rows) => { for (const r of rows) cache.set(r.hash, r.text); },
+      generate: async (segments) => { generated += segments.length; return segments.map((x) => "EN: " + x); },
+    });
+    const first = await translateSegments(catalog, "en", coldDeps, { maxGenerateSegments: 40, generateDeadlineMs: 8_000 });
+    assert.equal(generated, 40);
+    assert.equal(first.status, "partial");
+    assert.equal(first.translatedCount, 40);
+    assert.equal(first.texts[0], "EN: " + catalog[0]);
+    assert.equal(first.texts[299], catalog[299]); // Portuguese fallback, never blocks
+    const second = await translateSegments(catalog, "en", coldDeps, { maxGenerateSegments: 40, generateDeadlineMs: 8_000 });
+    assert.equal(second.translatedCount, 80); // resumed from cache, next slice
+  });
+
   it("AI failure leaves segments Portuguese (partial when some batches succeed)", async () => {
-    const long = "palavra ".repeat(900).trim(); // forces its own batch
+    const long = "palavra ".repeat(1200).trim(); // > batch char cap: forces its own batch
     const out = await translateSegments([long, "Fé"], "en", deps({
       generate: async (segments) => {
         if (segments[0].length > 1000) throw new Error("gateway down");

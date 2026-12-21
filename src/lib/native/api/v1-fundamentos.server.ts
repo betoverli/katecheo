@@ -181,7 +181,12 @@ async function localizeCatalog(sql: Sql, catalog: FundCatalog, locale: Locale): 
       slots.push({ get: () => lesson.cycleTitle ?? "", set: (v) => (lesson.cycleTitle = v) });
     }
   }
-  const result = await translateTexts(sql, slots.map((slot) => slot.get()), locale);
+  // Never block the catalog on cold-cache translation: one small slice per
+  // request, Portuguese fallback for the rest, cache warms progressively.
+  const result = await translateTexts(sql, slots.map((slot) => slot.get()), locale, {
+    maxGenerateSegments: 40,
+    generateDeadlineMs: 8_000,
+  });
   result.texts.forEach((text, i) => slots[i].set(text));
   return {
     ...copy,

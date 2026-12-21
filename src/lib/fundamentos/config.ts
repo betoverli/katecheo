@@ -21,9 +21,14 @@ export const fundConfig = {
   get translateModel() {
     return str("FUNDAMENTOS_TRANSLATE_MODEL", this.chatModel);
   },
-  /** Daily cap on translation requests that miss the cache (public endpoint cost guard). */
+  /**
+   * Daily cap on translation requests that miss the cache (public endpoint
+   * cost guard). Sized to fit a full en+es pre-warm of catalog + lessons
+   * (scripts/fundamentos/prewarm-translations.mjs) in one day; steady-state
+   * traffic is cache hits, which are never budget-limited.
+   */
   get translateDailyLimit() {
-    return num("FUNDAMENTOS_TRANSLATE_DAILY_LIMIT", 600);
+    return num("FUNDAMENTOS_TRANSLATE_DAILY_LIMIT", 3000);
   },
   get embedModel() {
     return str("FUNDAMENTOS_EMBED_MODEL", "google/text-multilingual-embedding-002");
