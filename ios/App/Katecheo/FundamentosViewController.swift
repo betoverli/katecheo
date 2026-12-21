@@ -783,14 +783,18 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         }
         if !catalog.cycles.isEmpty {
             contentStack.addArrangedSubview(makeSectionLabel(FundamentosL10n.s("Ciclos")))
-            let rows = catalog.cycles.map { cycle -> UIView in
-                let content = FundamentosCycleRowView(cycle: cycle)
-                let row = FundamentosTapRow(content: content, inset: rowInsets) { [weak self] in self?.openCycle(cycle) }
-                row.accessibilityLabel = content.accessibilitySummary
-                row.accessibilityIdentifier = "fundamentos.cycleRow.\(cycle.number)"
-                return row
+            let cards: [UIView] = catalog.cycles.map { cycle in
+                let content = FundamentosCycleCardView(cycle: cycle)
+                let card = FundamentosCardControl(content: content) { [weak self] in self?.openCycle(cycle) }
+                card.accessibilityLabel = content.accessibilitySummary
+                card.accessibilityIdentifier = "fundamentos.cycleRow.\(cycle.number)"
+                return card
             }
-            contentStack.addArrangedSubview(makeListCard(rows, id: "fundamentos.cycles"))
+            contentStack.addArrangedSubview(FundamentosCardGrid.make(
+                cards: cards,
+                columns: FundamentosCardGrid.columns(for: view),
+                id: "fundamentos.cycles"
+            ))
         }
     }
 
