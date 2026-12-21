@@ -159,8 +159,13 @@ enum FundamentosFormat {
     }
 }
 
-// MARK: - Images (async + NSCache)
+// MARK: - Images (memory + disk cache)
 
+/// Cover/avatar loader with a real cache: NSCache in memory (costed, so a
+/// cycle full of covers does not evict itself) backed by files in Caches, so
+/// leaving a cycle and coming back — or relaunching the app — paints covers
+/// and teacher photos instantly instead of re-downloading ~1 MB PNG covers
+/// that carry no HTTP cache headers. The downscaled image is what is stored.
 @MainActor
 final class FundamentosImageLoader {
     static let shared = FundamentosImageLoader()
@@ -169,39 +174,105 @@ final class FundamentosImageLoader {
     private var inflight: [NSString: Task<UIImage?, Never>] = [:]
     var session: URLSession = .shared
 
+    /// Test seam: redirect the disk cache (tests must not touch real Caches).
+    static var testing_directory: URL?
+
+    static var directory: URL {
+        if let testing_directory { return testing_directory }
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("fundamentos-images-v1", isDirectory: true)
+    }
+
     init() {
         cache.countLimit = 400
+        cache.totalCostLimit = 64 * 1024 * 1024
     }
 
     private func key(_ url: URL, _ maxPixel: CGFloat) -> NSString {
         "\(Int(maxPixel))|\(url.absoluteString)" as NSString
     }
 
+    /// Stable file name for a cache key (FNV-1a; collisions just re-download).
+    static func diskFileName(forKey key: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(hash, radix: 16) + ".jpg"
+    }
+
+    private func diskURL(_ url: URL, _ maxPixel: CGFloat) -> URL {
+        Self.directory.appendingPathComponent(
+            Self.diskFileName(forKey: key(url, maxPixel) as String)
+        )
+    }
+
+    private func remember(_ image: UIImage, forKey k: NSString) {
+        let cost = Int(image.size.width * image.scale * image.size.height * image.scale) * 4
+        cache.setObject(image, forKey: k, cost: max(cost, 1))
+    }
+
     func cachedImage(_ url: URL, maxPixel: CGFloat) -> UIImage? {
-        cache.object(forKey: key(url, maxPixel))
+        let k = key(url, maxPixel)
+        if let hit = cache.object(forKey: k) { return hit }
+        // Disk hit paints synchronously on re-entry — no placeholder flash.
+        guard let data = try? Data(contentsOf: diskURL(url, maxPixel)),
+              let image = UIImage(data: data)
+        else { return nil }
+        remember(image, forKey: k)
+        return image
+    }
+
+    /// Test seam / write path: persist the downscaled image for later visits.
+    func storeOnDisk(_ image: UIImage, url: URL, maxPixel: CGFloat) {
+        guard let data = image.jpegData(compressionQuality: 0.85) else { return }
+        let file = diskURL(url, maxPixel)
+        Task.detached(priority: .utility) {
+            try? FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     func image(_ url: URL, maxPixel: CGFloat) async -> UIImage? {
         let k = key(url, maxPixel)
-        if let hit = cache.object(forKey: k) { return hit }
+        if let hit = cachedImage(url, maxPixel: maxPixel) { return hit }
         if let running = inflight[k] { return await running.value }
         let session = self.session
         let task = Task<UIImage?, Never> {
-            guard let result = try? await session.data(from: url),
+            var request = URLRequest(url: url)
+            // Covers/avatars are effectively immutable; our disk cache above
+            // is the authority, HTTP revalidation only adds latency.
+            request.cachePolicy = .returnCacheDataElseLoad
+            guard let result = try? await session.data(for: request),
                   let http = result.1 as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let image = UIImage(data: result.0)
             else { return nil }
             let pixelWidth = image.size.width * image.scale
             guard pixelWidth > maxPixel, image.size.width > 0 else { return image }
-            let target = CGSize(width: maxPixel, height: (maxPixel * image.size.height / image.size.width).rounded())
+            // maxPixel is pixels; byPreparingThumbnail takes points.
+            let scale = max(UIScreen.main.scale, 1)
+            let target = CGSize(
+                width: maxPixel / scale,
+                height: (maxPixel * image.size.height / image.size.width / scale).rounded()
+            )
             return await image.byPreparingThumbnail(ofSize: target) ?? image
         }
         inflight[k] = task
         let result = await task.value
         inflight[k] = nil
-        if let result { cache.setObject(result, forKey: k) }
+        if let result {
+            remember(result, forKey: k)
+            storeOnDisk(result, url: url, maxPixel: maxPixel)
+        }
         return result
     }
+
+    /// Test seam: forget in-memory copies (disk files are left alone).
+    func testing_resetMemory() { cache.removeAllObjects() }
 }
 
 /// Image view that loads a remote image once (cached), with a quiet symbol placeholder.
@@ -628,7 +699,7 @@ final class FundamentosLessonCardView: UIView {
     init(lesson: FundamentosLesson) {
         super.init(frame: .zero)
         let thumb = FundamentosRemoteImageView(frame: .zero)
-        thumb.maxPixel = 400
+        thumb.maxPixel = 560
         thumb.translatesAutoresizingMaskIntoConstraints = false
         thumb.setURL(NativeAPIClient.fundamentosAssetURL(lesson.thumbUrl))
 
