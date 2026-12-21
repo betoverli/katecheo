@@ -9,6 +9,7 @@ import { citationCoverage, dropUncitedSentences, groundAnswer, refSupportedBy, s
 import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 import { applyLiveDedup, liveDedupApplies, liveDedupThreshold } from "./live-dedup.ts";
 import { isHeadingParagraph, paragraphsFromChunks } from "./lesson-content.ts";
+import { blocksFromParagraphs } from "./lesson-blocks.ts";
 import { planBatches, sourceHash, translateSegments, validateTranslations, type TranslateDeps } from "./translate.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
@@ -441,6 +442,53 @@ describe("fundamentos native lesson reading", () => {
     assert.deepEqual(out.map((p) => p.text), ["Texto um."]);
     assert.equal(isHeadingParagraph("Uma frase comum terminada em ponto."), false);
     assert.equal(isHeadingParagraph(""), false);
+  });
+
+  it("formats real apostila text into headings, quotes, highlights and pills", () => {
+    // Excerpts shaped like production L1 (build-660 feedback).
+    const blocks = blocksFromParagraphs(
+      [
+        { text: "Introdução O conselho de Deus Por Edmar Ferreira Fundamentos é um programa de ensino da igreja." },
+        { text: "O Salmo 139 mostra a amplitude do pensamento de Deus. E quão preciosos me são, ó Deus, os teus pensamentos! Se as contasse, seriam em maior número do que a areia. Sl 139:17,18 1) O conselho de Deus O que você entende por conselho? Falar sobre o conselho de Deus é enxergar a amplitude dos pensamentos dele, como em Mateus 28:18-20." },
+        { text: "E, chegando-se Jesus, falou-lhes, dizendo: É-me dado todo o poder no céu e na terra. Portanto ide, fazei discípulos de todas as nações. Amém. Mt 28:18-20 O Senhor disse para irmos e fazermos discípulos. UMA ORDEM Essa ordem faz parte do conselho de Deus." },
+        { text: "Características da ação ministerial de Paulo: 1 TRÊS ANOS CONTINUIDADE 2 NOITE E DIA INTENSIDADE 3 COM LÁGRIMAS SACRIFÍCIO A ação ministerial de Paulo foi contínua." },
+        { text: "CONCLUSÃO Nesta lição, falamos sobre o conselho de Deus, revelado nas Escrituras." },
+        { text: "Edificados sobre o fundamento dos apóstolos Efésios 2:20 fundamentos.me contato@fundamentos.me" },
+      ],
+      "pt",
+      { author: "Edmar Ferreira" },
+    );
+    const kinds = blocks.map((b) => b.kind);
+    assert.ok(!blocks.some((b) => b.text.includes("Introdução O conselho")), "intro header stripped");
+    assert.ok(!blocks.some((b) => b.text.includes("fundamentos.me")), "footer dropped");
+    assert.ok(blocks.some((b) => b.kind === "subheading" && b.text === "1) O conselho de Deus"));
+    assert.ok(blocks.some((b) => b.kind === "heading" && b.text === "UMA ORDEM"));
+    assert.ok(blocks.some((b) => b.kind === "heading" && b.text === "CONCLUSÃO"));
+    const quotes = blocks.filter((b) => b.kind === "quote");
+    assert.equal(quotes.length, 2);
+    assert.ok(quotes[0].text.startsWith("E quão preciosos"));
+    assert.ok(quotes[1].text.startsWith("E, chegando-se Jesus"));
+    assert.deepEqual(blocks.filter((b) => b.kind === "highlight").map((b) => b.text), [
+      "1. TRÊS ANOS CONTINUIDADE",
+      "2. NOITE E DIA INTENSIDADE",
+      "3. COM LÁGRIMAS SACRIFÍCIO",
+    ]);
+    // References are located inside their block for note-style pills.
+    const withRef = blocks.find((b) => b.text.includes("Mateus 28:18-20"));
+    assert.ok(withRef && withRef.refs.some((r) => r.bookId === "MAT" && r.chapter === 28 && r.verseStart === 18 && r.verseEnd === 20));
+    for (const b of blocks) {
+      for (const r of b.refs) assert.equal(b.text.slice(r.start, r.start + r.length), r.text);
+    }
+    assert.ok(kinds.includes("paragraph"));
+  });
+
+  it("keeps superscript-verse scripture as a quote block", () => {
+    const blocks = blocksFromParagraphs(
+      [{ text: "¹ Ele vos deu vida, estando vós mortos nos vossos delitos e pecados, ² nos quais andastes outrora, segundo o curso deste mundo. Efésios 2:1-2 A vida nova é dom de Deus para todo o que crê." }],
+      "pt",
+    );
+    assert.equal(blocks[0].kind, "quote");
+    assert.ok(blocks[0].refs.some((r) => r.bookId === "EPH"));
   });
 });
 
