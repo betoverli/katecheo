@@ -719,7 +719,7 @@ final class FundamentosScreenTests: XCTestCase {
         let catalog = try decodeCatalog()
         let lesson = catalog.cycles[0].lessons[0]
 
-        // English, machine-translated: notice shows, headings + page markers render.
+        // English, machine-translated: notice shows, headings render, no page markers.
         FundamentosL10n.bundle = Self.bundle(for: "en")
         let (window, tabs, nav, _) = makeShell(size: size)
         let reader = FundamentosLessonReaderViewController(lesson: lesson, locale: "en")
@@ -729,8 +729,7 @@ final class FundamentosScreenTests: XCTestCase {
         tabs.view.layoutIfNeeded()
         let body = try XCTUnwrap(Self.find("fundamentos.reader.body", in: reader.view) as? UITextView)
         XCTAssertTrue(body.text.contains("1. O Reino anunciado"))
-        XCTAssertTrue(body.text.contains("PDF · p. 1"))
-        XCTAssertTrue(body.text.contains("PDF · p. 2"))
+        XCTAssertFalse(body.text.contains("PDF · p."), "no pagination markers in the reader")
         XCTAssertFalse(body.isEditable)
         let notice = try XCTUnwrap(Self.find("fundamentos.reader.notice", in: reader.view))
         XCTAssertFalse(notice.isHidden, "translated text carries the honesty line")
@@ -768,6 +767,75 @@ final class FundamentosScreenTests: XCTestCase {
         emptyReader.testing_show(content: empty)
         XCTAssertNotNil(Self.find("fundamentos.reader.empty", in: emptyReader.view))
         window.isHidden = true
+    }
+
+
+    func testReader_formattedBlocksRenderPillsQuoteAndHighlights() throws {
+        var content = Self.lessonContent()
+        content.blocks = [
+            .init(kind: "subheading", text: "1) O conselho de Deus", refs: nil),
+            .init(
+                kind: "quote",
+                text: "E quão preciosos me são, ó Deus, os teus pensamentos! Sl 139:17",
+                refs: [.init(start: 54, length: 9, text: "Sl 139:17", bookId: "PSA",
+                             chapter: 139, verseStart: 17, verseEnd: 17)]
+            ),
+            .init(kind: "highlight", text: "1. TRÊS ANOS CONTINUIDADE", refs: nil),
+            .init(
+                kind: "paragraph",
+                text: "Características de Paulo: ele ensinou “todas as coisas” como em Mateus 28:18-20.",
+                refs: [.init(start: 64, length: 15, text: "Mateus 28:18-20", bookId: "MAT",
+                             chapter: 28, verseStart: 18, verseEnd: 20)]
+            ),
+        ]
+        let body = FundamentosLessonReaderViewController.attributedBody(content: content)
+        XCTAssertFalse(body.string.contains("PDF · p."))
+        // Both references became note pills carrying their passage payload.
+        let payloads = FundamentosBaseViewController.pillPayloads(in: body)
+        XCTAssertEqual(payloads.map(\.bookId), ["PSA", "MAT"])
+        XCTAssertEqual(payloads.last?.verseEnd, 20)
+        // The quote block carries the note quote chrome metadata.
+        let quoteSpecs = NoteDocumentCodec.quoteBlockSpecs(in: body)
+        XCTAssertEqual(quoteSpecs.count, 1)
+        XCTAssertTrue((body.string as NSString).substring(with: quoteSpecs[0]).contains("preciosos"))
+        // Subheading is accent semibold, distinct from body text.
+        let subRange = (body.string as NSString).range(of: "1) O conselho de Deus")
+        let subFont = body.attribute(.font, at: subRange.location, effectiveRange: nil) as? UIFont
+        XCTAssertTrue(subFont?.fontDescriptor.symbolicTraits.contains(.traitBold) == true)
+    }
+
+    func testImageLoader_diskCacheSurvivesMemoryReset() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("katecheo-images-test-\(UUID().uuidString)", isDirectory: true)
+        FundamentosImageLoader.testing_directory = dir
+        defer {
+            FundamentosImageLoader.testing_directory = nil
+            FundamentosImageLoader.shared.testing_resetMemory()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let url = try XCTUnwrap(URL(string: "https://example.com/capa.png"))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 24)).image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 24))
+        }
+        // Write path is async on disk; wait for the file, then a cold memory
+        // (leaving and re-entering the cycle / relaunch) must hit disk.
+        FundamentosImageLoader.shared.storeOnDisk(image, url: url, maxPixel: 560)
+        let file = dir.appendingPathComponent(
+            FundamentosImageLoader.diskFileName(forKey: "560|\(url.absoluteString)")
+        )
+        let deadline = Date().addingTimeInterval(5)
+        while !FileManager.default.fileExists(atPath: file.path), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "image persisted to disk")
+        FundamentosImageLoader.shared.testing_resetMemory()
+        XCTAssertNotNil(
+            FundamentosImageLoader.shared.cachedImage(url, maxPixel: 560),
+            "re-entering paints from disk without network"
+        )
+        XCTAssertNil(FundamentosImageLoader.shared.cachedImage(url, maxPixel: 300),
+                     "cache is keyed by size")
     }
 
     func testLessonDetail_readButtonPushesReader() throws {
