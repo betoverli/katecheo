@@ -121,6 +121,25 @@ function isUndefinedTable(error: unknown): boolean {
 const BATCH_CONCURRENCY = 3;
 
 /**
+ * Per-request generation bounds. A cold catalog has hundreds of uncached
+ * segments; translating them all inline blew past the client timeout and
+ * the lessons never loaded. Each request now generates only a bounded
+ * slice (the rest stays Portuguese, status "partial") and caches it, so
+ * the next request resumes where this one stopped — progressive warming
+ * instead of one blocking mega-translation.
+ */
+export type TranslateOptions = {
+  /** Max uncached segments to send to the AI in this request. */
+  maxGenerateSegments?: number;
+  /** Stop starting new AI batches after this long; in-flight batches finish. */
+  generateDeadlineMs?: number;
+  now?: () => number;
+};
+
+export const TRANSLATE_DEFAULT_MAX_GENERATE = 80;
+export const TRANSLATE_DEFAULT_DEADLINE_MS = 12_000;
+
+/**
  * Core orchestration: dedupe → cache lookup → batched AI for misses → validate → cache.
  * Never throws for translation failures; untranslated segments stay Portuguese.
  */
@@ -128,6 +147,7 @@ export async function translateSegments(
   texts: string[],
   locale: Locale,
   deps: TranslateDeps,
+  opts: TranslateOptions = {},
 ): Promise<TranslateResult> {
   const out = [...texts];
   const translatable = texts
@@ -165,13 +185,16 @@ export async function translateSegments(
     .filter(([hash]) => !resolved.has(hash))
     .map(([hash, entry]) => ({ hash, text: entry.text }));
 
-  if (missing.length && (await deps.budgetAllowed().catch(() => false))) {
-    const batches = planBatches(missing.map((m) => m.text));
+  const generateSlice = missing.slice(0, opts.maxGenerateSegments ?? TRANSLATE_DEFAULT_MAX_GENERATE);
+  if (generateSlice.length && (await deps.budgetAllowed().catch(() => false))) {
+    const batches = planBatches(generateSlice.map((m) => m.text));
+    const deadline = (opts.now ?? Date.now)() + (opts.generateDeadlineMs ?? TRANSLATE_DEFAULT_DEADLINE_MS);
     let next = 0;
     const worker = async () => {
       while (next < batches.length) {
+        if ((opts.now ?? Date.now)() > deadline) break;
         const batch = batches[next++];
-        const source = batch.map((i) => missing[i].text);
+        const source = batch.map((i) => generateSlice[i].text);
         let translated: string[] | null = null;
         for (let attempt = 0; attempt < 2 && !translated; attempt++) {
           try {
@@ -181,7 +204,7 @@ export async function translateSegments(
           }
         }
         if (!translated) continue;
-        const rows = batch.map((segIdx, j) => ({ hash: missing[segIdx].hash, text: translated![j] }));
+        const rows = batch.map((segIdx, j) => ({ hash: generateSlice[segIdx].hash, text: translated![j] }));
         for (const row of rows) resolved.set(row.hash, row.text);
         await deps.writeCache(rows, target).catch(() => undefined);
       }
