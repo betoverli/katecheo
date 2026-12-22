@@ -22,7 +22,7 @@
 import type { Locale } from "../bible/books";
 import { findAnswerBibleRefs, type AnswerBibleRef } from "./refs";
 
-export type LessonBlockKind = "heading" | "subheading" | "paragraph" | "quote" | "highlight" | "table";
+export type LessonBlockKind = "heading" | "subheading" | "paragraph" | "quote" | "highlight" | "table" | "image";
 
 /** One cell of a vector table from the source PDF (filled-rectangle grid). */
 export type LessonTableCell = {
@@ -50,6 +50,34 @@ export type LessonTable = {
  * know kind "table") degrade to readable lines instead of crashing or
  * dropping the content.
  */
+/**
+ * A content image from the apostila PDF (diagram, rasterised table or
+ * illustration), re-encoded to WebP and hosted on Vercel Blob. `width`/
+ * `height` are the encoded pixel dimensions, so the reader can reserve
+ * the exact aspect ratio before the bytes arrive. The PDF has no formal
+ * captions: `caption` is derived from the anchor sentence/title next to
+ * the image in the source, and `alt` carries the same text for
+ * accessibility. Diagram-internal text stays Portuguese in every locale;
+ * translated captions say so (translate-blocks.ts).
+ */
+export type LessonImage = {
+  url: string;
+  width: number;
+  height: number;
+  caption?: string;
+  alt: string;
+};
+
+/**
+ * Plain-text form of an image block: its caption/alt. Always stored as
+ * the block's `text` so older app builds (which do not know kind
+ * "image") degrade to that line instead of crashing or leaving a hole
+ * where the teaching pointed at a picture.
+ */
+export function imageBlockText(image: LessonImage): string {
+  return (image.caption ?? image.alt).trim();
+}
+
 export function tableBlockText(rows: LessonTableCell[][]): string {
   return rows
     .map((row) => row.map((cell) => cell.text.trim()).filter(Boolean).join(" — "))
@@ -74,6 +102,8 @@ export type LessonBlock = {
   marker?: string;
   /** Table structure when kind is "table"; refs then live in the cells. */
   table?: LessonTable;
+  /** Hosted image when kind is "image"; `text` is its caption/alt. */
+  image?: LessonImage;
 };
 
 export type LessonBlockInput = { text: string; heading?: boolean };
