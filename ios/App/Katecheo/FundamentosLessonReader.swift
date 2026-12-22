@@ -13,6 +13,8 @@ typealias FundamentosLessonContent = NativeAPIClient.FundamentosLessonContentDTO
 // MARK: - Lesson content cache (memory + disk)
 
 /// One JSON file per lesson + locale in Caches; the network refresh replaces both.
+/// v3: blocks carry vector tables from the source PDF (kind "table");
+/// v2 payloads flattened them into highlight lines or lost cell words.
 /// v2: blocks now come from the source PDF's typography (spans/markers);
 /// v1 payloads carried the rejected heuristic formatting.
 /// Keyed by locale because the same lesson reads differently in pt/en/es.
@@ -27,7 +29,7 @@ enum FundamentosLessonContentStore {
         if let testing_directory { return testing_directory }
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("fundamentos-lessons-v2", isDirectory: true)
+        return base.appendingPathComponent("fundamentos-lessons-v3", isDirectory: true)
     }
 
     private static func memoryKey(lessonKey: String, locale: String) -> String {
@@ -113,6 +115,11 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
     /// Leading/trailing constraints whose constant follows the reading inset.
     private var insetConstraints: [(constraint: NSLayoutConstraint, sign: CGFloat)] = []
     private var appliedInset: CGFloat = -1
+    /// Table views overlaid on the table attachments in the body text
+    /// (the reader is TextKit 1 — custom quote-rail layout manager — so
+    /// attachment view providers, a TextKit 2 feature, cannot host them).
+    private var tableViews: [UIView] = []
+    private var lastBodyWidth: CGFloat = 0
 
     init(lesson: FundamentosLesson, locale: String = AppLocale.apiCode) {
         self.lesson = lesson
@@ -175,6 +182,14 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
             ? 1 : 1 / max(view.window?.screen.scale ?? UIScreen.main.scale, 1)
         if abs((dividerHeight?.constant ?? 0) - thickness) > 0.01 {
             dividerHeight?.constant = thickness
+        }
+        // Table attachments are measured for a fixed width; a rotation or
+        // split-view resize re-measures them for the new reading width.
+        if let content, bodyTextView.bounds.width > 0,
+           abs(bodyTextView.bounds.width - lastBodyWidth) > 8 {
+            render(content, preservingOffset: true)
+        } else {
+            positionTableViews()
         }
     }
 
@@ -424,11 +439,17 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         content = newContent
         updateHeader()
         updatePDFBarButton()
-        let body = Self.attributedBody(content: newContent)
+        let width = bodyTextView.bounds.width > 0
+            ? bodyTextView.bounds.width
+            : UIScreen.main.bounds.width - 32
+        lastBodyWidth = width
+        let body = Self.attributedBody(content: newContent, availableWidth: width)
         bodyTextView.attributedText = body
         bodyLayoutManager.quoteBlocks = NoteDocumentCodec.quoteBlockSpecs(in: body)
+        rebuildTableViews(in: body)
+        let tablePayloads = Self.tableAttachments(in: body).flatMap(\.cellPayloads)
         bodyTextView.accessibilityCustomActions =
-            FundamentosBaseViewController.pillPayloads(in: body).map { payload in
+            (FundamentosBaseViewController.pillPayloads(in: body) + tablePayloads).map { payload in
                 UIAccessibilityCustomAction(
                     name: FundamentosL10n.s("Abrir \(NoteDocumentCodec.displayText(for: payload))")
                 ) { _ in
@@ -491,9 +512,12 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
     /// highlight lines semibold on the soft accent fill, Bible references as
     /// the same tappable pills used in notes. No PDF page markers — the
     /// apostila stays one tap away in the bar.
-    static func attributedBody(content: FundamentosLessonContent) -> NSAttributedString {
+    static func attributedBody(
+        content: FundamentosLessonContent,
+        availableWidth: CGFloat = UIScreen.main.bounds.width - 32
+    ) -> NSAttributedString {
         if let blocks = content.blocks, !blocks.isEmpty {
-            return attributedBody(blocks: blocks)
+            return attributedBody(blocks: blocks, availableWidth: availableWidth)
         }
         // Payload cached by an older build: paragraphs only, still no pages.
         let blocks = content.paragraphs.map { paragraph in
@@ -503,18 +527,21 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
                 refs: nil
             )
         }
-        return attributedBody(blocks: blocks)
+        return attributedBody(blocks: blocks, availableWidth: availableWidth)
     }
 
     static func attributedBody(
-        blocks: [FundamentosLessonContent.Block]
+        blocks: [FundamentosLessonContent.Block],
+        availableWidth: CGFloat = UIScreen.main.bounds.width - 32
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         var isFirst = true
         for block in blocks {
             let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { continue }
-            let rendered = attributedBlock(block, text: text, isFirst: isFirst)
+            let rendered = block.kind == "table" && block.table != nil
+                ? attributedTable(block, availableWidth: availableWidth, isFirst: isFirst)
+                : attributedBlock(block, text: text, isFirst: isFirst)
             if out.length > 0 {
                 out.append(NSAttributedString(string: "\n"))
             }
@@ -650,6 +677,73 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         return out
     }
 
+    /// A vector table as a measured attachment; the overlay view that
+    /// hosts the horizontally scrolling grid is positioned over it.
+    private static func attributedTable(
+        _ block: FundamentosLessonContent.Block,
+        availableWidth: CGFloat,
+        isFirst: Bool
+    ) -> NSAttributedString {
+        guard let table = block.table else {
+            return attributedBlock(block, text: block.text, isFirst: isFirst)
+        }
+        let attachment = FundamentosTableAttachment(
+            table: table,
+            fallbackText: block.text,
+            availableWidth: availableWidth
+        ) { payload in
+            FundamentosBaseViewController.openBibleRef(payload)
+        }
+        let out = NSMutableAttributedString(attachment: attachment)
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacingBefore = isFirst ? 0 : 10
+        style.paragraphSpacing = 12
+        out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    static func tableAttachments(in body: NSAttributedString) -> [FundamentosTableAttachment] {
+        var out: [FundamentosTableAttachment] = []
+        body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { value, _, _ in
+            if let table = value as? FundamentosTableAttachment { out.append(table) }
+        }
+        return out
+    }
+
+    private func rebuildTableViews(in body: NSAttributedString) {
+        for view in tableViews { view.removeFromSuperview() }
+        tableViews = Self.tableAttachments(in: body).map { attachment in
+            let view = attachment.makeView()
+            bodyTextView.addSubview(view)
+            return view
+        }
+        positionTableViews()
+    }
+
+    /// Overlay frames follow the attachment glyph rects in text-container
+    /// coordinates; as subviews of the text view they scroll with it.
+    private func positionTableViews() {
+        guard !tableViews.isEmpty, let body = bodyTextView.attributedText, body.length > 0 else { return }
+        bodyTextView.layoutManager.ensureLayout(for: bodyTextView.textContainer)
+        var index = 0
+        body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { value, range, _ in
+            guard let attachment = value as? FundamentosTableAttachment, index < tableViews.count else { return }
+            let glyphRange = bodyTextView.layoutManager.glyphRange(
+                forCharacterRange: range, actualCharacterRange: nil
+            )
+            let rect = bodyTextView.layoutManager.boundingRect(
+                forGlyphRange: glyphRange, in: bodyTextView.textContainer
+            )
+            tableViews[index].frame = CGRect(
+                x: rect.minX + bodyTextView.textContainerInset.left,
+                y: rect.minY + bodyTextView.textContainerInset.top,
+                width: attachment.bounds.width,
+                height: attachment.bounds.height
+            )
+            index += 1
+        }
+    }
+
     // MARK: PDF (secondary)
 
     /// Catalog lesson, with the content payload's PDF filled in when the catalog
@@ -740,6 +834,247 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
         (previewURL ?? FundamentosPDFCache.directory) as NSURL
     }
+}
+
+// MARK: - Vector table (attachment + horizontally scrolling grid)
+
+/// Measured layout for one table block: column widths from cell content
+/// (capped, so wide tables scroll horizontally instead of crushing),
+/// deterministic row heights so the attachment reserves exactly the
+/// height the grid needs. Beto chose horizontal scroll over stacking.
+struct FundamentosTableLayout {
+    let columnWidths: [CGFloat]
+    let rowHeights: [CGFloat]
+    let contentWidth: CGFloat
+    let totalHeight: CGFloat
+    /// Attributed cell text, aligned with the table rows (a merged title
+    /// row has a single entry spanning `contentWidth`).
+    let cellTexts: [[NSAttributedString]]
+    let cellPayloads: [NoteDocumentCodec.BibleRefPayload]
+
+    static let paddingH: CGFloat = 10
+    static let paddingV: CGFloat = 8
+    static let gap: CGFloat = 1
+    static let minColumnWidth: CGFloat = 88
+    static let maxColumnWidth: CGFloat = 230
+
+    init(table: FundamentosLessonContent.Block.Table, availableWidth: CGFloat) {
+        let columns = max(table.rows.map(\.count).max() ?? 0, 1)
+        var payloads: [NoteDocumentCodec.BibleRefPayload] = []
+        cellTexts = table.rows.enumerated().map { rowIndex, row in
+            row.enumerated().map { colIndex, cell in
+                Self.attributedCell(
+                    cell,
+                    header: table.header && rowIndex == 0,
+                    rowHeader: colIndex == 0 && !(table.header && rowIndex == 0),
+                    payloads: &payloads
+                )
+            }
+        }
+        cellPayloads = payloads
+
+        // Natural column widths from the widest cell, capped; a merged
+        // title row does not widen any column.
+        var widths: [CGFloat] = []
+        for col in 0..<columns {
+            var natural = Self.minColumnWidth
+            for (rowIndex, row) in table.rows.enumerated() where row.count == columns {
+                let text = cellTexts[rowIndex][col]
+                let singleLine = text.boundingRect(
+                    with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    context: nil
+                ).width
+                natural = max(natural, min(ceil(singleLine) + 2 * Self.paddingH, Self.maxColumnWidth))
+            }
+            widths.append(natural)
+        }
+        let gaps = Self.gap * CGFloat(max(columns - 1, 0))
+        let naturalTotal = widths.reduce(0, +) + gaps
+        if naturalTotal < availableWidth, naturalTotal > gaps {
+            // Fits: stretch proportionally to the reading width (2-column
+            // tables fill the page and never scroll).
+            let extra = availableWidth - naturalTotal
+            let sum = widths.reduce(0, +)
+            widths = widths.map { $0 + extra * $0 / sum }
+        }
+        columnWidths = widths
+        contentWidth = widths.reduce(0, +) + gaps
+
+        rowHeights = table.rows.enumerated().map { rowIndex, row in
+            let heights: [CGFloat]
+            if row.count == 1, columns > 1 {
+                heights = [Self.textHeight(cellTexts[rowIndex][0], width: contentWidth - 2 * Self.paddingH)]
+            } else {
+                heights = row.indices.map { col in
+                    Self.textHeight(cellTexts[rowIndex][col], width: widths[col] - 2 * Self.paddingH)
+                }
+            }
+            return max((heights.max() ?? 0) + 2 * Self.paddingV, 38)
+        }
+        totalHeight = rowHeights.reduce(0, +) + Self.gap * CGFloat(max(table.rows.count - 1, 0))
+    }
+
+    private static func textHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
+        guard text.length > 0 else { return 0 }
+        return ceil(text.boundingRect(
+            with: CGSize(width: max(width, 1), height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).height)
+    }
+
+    /// Cell text with the PDF's spans and tappable Bible pills, in the
+    /// reader's language: subheadline, green header with white text.
+    private static func attributedCell(
+        _ cell: FundamentosLessonContent.Block.Table.Cell,
+        header: Bool,
+        rowHeader: Bool,
+        payloads: inout [NoteDocumentCodec.BibleRefPayload]
+    ) -> NSAttributedString {
+        let baseFont = KCDesign.preferred(.subheadline, weight: header || rowHeader ? .semibold : .regular)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: header ? UIColor.white : KCDesign.editorInkDynamic,
+        ]
+        let out = NSMutableAttributedString(string: cell.text, attributes: attrs)
+        let ns = cell.text as NSString
+        if let spans = cell.spans, !spans.isEmpty {
+            var offset = 0
+            for span in spans {
+                let length = (span.text as NSString).length
+                defer { offset += length }
+                guard length > 0, offset + length <= ns.length else { continue }
+                let range = NSRange(location: offset, length: length)
+                let marks = Set(span.marks ?? [])
+                if marks.contains("strong") && marks.contains("emphasis") {
+                    out.addAttribute(
+                        .font,
+                        value: KCDesign.preferred(.subheadline, weight: .semibold).italic(),
+                        range: range
+                    )
+                } else if marks.contains("strong") {
+                    out.addAttribute(
+                        .font,
+                        value: KCDesign.preferred(.subheadline, weight: .semibold),
+                        range: range
+                    )
+                } else if marks.contains("emphasis") {
+                    out.addAttribute(.font, value: baseFont.italic(), range: range)
+                }
+            }
+        }
+        var nextStart = ns.length
+        for ref in (cell.refs ?? []).sorted(by: { $0.start > $1.start }) {
+            let range = NSRange(location: ref.start, length: ref.length)
+            guard range.location >= 0, range.length > 0, NSMaxRange(range) <= nextStart else { continue }
+            let payload = NoteDocumentCodec.BibleRefPayload(
+                bookId: ref.bookId,
+                chapter: ref.chapter,
+                verseStart: ref.verseStart,
+                verseEnd: ref.verseEnd,
+                text: ref.text
+            )
+            payloads.append(payload)
+            out.replaceCharacters(
+                in: range,
+                with: NoteDocumentCodec.bibleRefPill(payload: payload, base: attrs)
+            )
+            nextStart = range.location
+        }
+        return out
+    }
+}
+
+/// Attachment reserving the measured table height in the body text; the
+/// reader overlays `makeView()` on its glyph rect.
+final class FundamentosTableAttachment: NSTextAttachment {
+    let table: FundamentosLessonContent.Block.Table
+    let fallbackText: String
+    let layout: FundamentosTableLayout
+    let onOpenRef: (NoteDocumentCodec.BibleRefPayload) -> Void
+
+    init(
+        table: FundamentosLessonContent.Block.Table,
+        fallbackText: String,
+        availableWidth: CGFloat,
+        onOpenRef: @escaping (NoteDocumentCodec.BibleRefPayload) -> Void
+    ) {
+        self.table = table
+        self.fallbackText = fallbackText
+        self.layout = FundamentosTableLayout(table: table, availableWidth: availableWidth)
+        self.onOpenRef = onOpenRef
+        super.init(data: nil, ofType: nil)
+        bounds = CGRect(x: 0, y: 0, width: availableWidth, height: layout.totalHeight)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    var cellPayloads: [NoteDocumentCodec.BibleRefPayload] { layout.cellPayloads }
+
+    func makeView() -> UIView {
+        FundamentosTableView(attachment: self)
+    }
+}
+
+/// The grid itself: a horizontally scrolling view of cell views — green
+/// header row, light zebra body, 1pt separators, tappable pills.
+final class FundamentosTableView: UIView {
+    init(attachment: FundamentosTableAttachment) {
+        super.init(frame: .zero)
+        accessibilityIdentifier = "fundamentos.reader.table"
+        accessibilityLabel = attachment.fallbackText
+        let layout = attachment.layout
+        let table = attachment.table
+        let columns = layout.columnWidths.count
+
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = true
+        scroll.alwaysBounceHorizontal = false
+        scroll.alwaysBounceVertical = false
+        scroll.frame = bounds
+        scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(scroll)
+
+        let content = UIView(
+            frame: CGRect(x: 0, y: 0, width: layout.contentWidth, height: layout.totalHeight)
+        )
+        content.backgroundColor = UIColor.separator
+        scroll.addSubview(content)
+        scroll.contentSize = content.frame.size
+
+        var y: CGFloat = 0
+        for (rowIndex, row) in table.rows.enumerated() {
+            let rowHeight = layout.rowHeights[rowIndex]
+            let isHeader = table.header && rowIndex == 0
+            var x: CGFloat = 0
+            for (colIndex, _) in row.enumerated() {
+                let width = row.count == 1 && columns > 1
+                    ? layout.contentWidth
+                    : layout.columnWidths[colIndex]
+                let cellView = UIView(frame: CGRect(x: x, y: y, width: width, height: rowHeight))
+                cellView.backgroundColor = isHeader
+                    ? UIColor(red: 0.35, green: 0.44, blue: 0.16, alpha: 1)
+                    : (rowIndex % 2 == 0 ? UIColor.secondarySystemBackground : UIColor.tertiarySystemBackground)
+                let textView = FundamentosAnswerTextView()
+                textView.attributedText = layout.cellTexts[rowIndex][colIndex]
+                textView.onOpenRef = attachment.onOpenRef
+                textView.backgroundColor = .clear
+                textView.frame = CGRect(
+                    x: FundamentosTableLayout.paddingH,
+                    y: FundamentosTableLayout.paddingV,
+                    width: width - 2 * FundamentosTableLayout.paddingH,
+                    height: rowHeight - 2 * FundamentosTableLayout.paddingV
+                )
+                cellView.addSubview(textView)
+                content.addSubview(cellView)
+                x += width + FundamentosTableLayout.gap
+            }
+            y += rowHeight + FundamentosTableLayout.gap
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 }
 
 private extension UIFont {
