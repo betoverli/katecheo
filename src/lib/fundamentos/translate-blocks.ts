@@ -13,11 +13,16 @@
  * Segments are cache-keyed with a version prefix (see translate.ts
  * `cacheKeyPrefix`) so translations cached by the old paragraph pipeline
  * — which lost/mangled formatting — are never served for blocks.
+ * blocks-v3: table cells became segments of their own (a table block's
+ * fallback text must never be translated as one segment and served as
+ * the table).
  */
 
-import type { LessonSpan } from "./lesson-blocks";
+import type { Locale } from "../bible/books";
+import { tableBlockText, type LessonBlock, type LessonSpan, type LessonTableCell } from "./lesson-blocks";
+import { findAnswerBibleRefs } from "./refs";
 
-export const BLOCK_TRANSLATE_CACHE_PREFIX = "blocks-v2:";
+export const BLOCK_TRANSLATE_CACHE_PREFIX = "blocks-v3:";
 
 const MARKER_RE = /\[\[(\/?)(strong|emphasis)\]\]/g;
 
@@ -71,4 +76,83 @@ export function decodeTranslatedSpans(translated: string): { text: string; spans
     .map((s) => ({ ...s, text: s.text.replace(/\s+/g, " ") }))
     .filter((s) => s.text);
   return { text: clean.map((s) => s.text).join(""), spans: clean };
+}
+
+/** Where a translation segment came from: a block, or one table cell. */
+export type BlockSegmentRef = { block: number; row?: number; col?: number };
+
+/**
+ * Segments for a whole lesson: one per block, except tables, where each
+ * non-empty cell is its own segment so the grid structure and the cell
+ * pills survive translation identically in every locale.
+ */
+export function blockTranslationSegments(blocks: LessonBlock[]): { segments: string[]; refs: BlockSegmentRef[] } {
+  const segments: string[] = [];
+  const refs: BlockSegmentRef[] = [];
+  blocks.forEach((block, blockIndex) => {
+    if (block.kind === "table" && block.table) {
+      block.table.rows.forEach((row, rowIndex) => {
+        row.forEach((cell, colIndex) => {
+          if (!cell.text.trim()) return;
+          segments.push(encodeSpansForTranslation(cell.spans, cell.text));
+          refs.push({ block: blockIndex, row: rowIndex, col: colIndex });
+        });
+      });
+    } else {
+      segments.push(encodeSpansForTranslation(block.spans, block.text));
+      refs.push({ block: blockIndex });
+    }
+  });
+  return { segments, refs };
+}
+
+/**
+ * Rebuild blocks from translated segments. A segment that came back
+ * untranslated (budget slice, cache miss) keeps its Portuguese block or
+ * cell; references are re-scanned in the target locale so pills carry
+ * localised book names. Table fallback text is regenerated from the
+ * translated cells.
+ */
+export function applyBlockTranslations(
+  blocks: LessonBlock[],
+  segments: string[],
+  refs: BlockSegmentRef[],
+  translated: Array<string | undefined>,
+  locale: Locale,
+): LessonBlock[] {
+  const out: LessonBlock[] = blocks.map((block) =>
+    block.kind === "table" && block.table
+      ? { ...block, table: { header: block.table.header, rows: block.table.rows.map((row) => row.map((cell) => ({ ...cell }))) } }
+      : block,
+  );
+  refs.forEach((ref, i) => {
+    const text = translated[i];
+    if (!text || text === segments[i]) return;
+    const decoded = decodeTranslatedSpans(text);
+    if (!decoded.text) return;
+    const block = out[ref.block];
+    if (ref.row !== undefined && ref.col !== undefined && block.table) {
+      const cell: LessonTableCell = {
+        text: decoded.text,
+        spans: decoded.spans,
+        refs: findAnswerBibleRefs(decoded.text, locale),
+      };
+      block.table.rows[ref.row][ref.col] = cell;
+    } else {
+      out[ref.block] = {
+        ...block,
+        text: decoded.text,
+        spans: decoded.spans,
+        refs: findAnswerBibleRefs(decoded.text, locale),
+      };
+    }
+  });
+  for (const block of out) {
+    if (block.kind === "table" && block.table) {
+      block.text = tableBlockText(block.table.rows);
+      block.spans = [{ text: block.text }];
+      block.refs = [];
+    }
+  }
+  return out;
 }
