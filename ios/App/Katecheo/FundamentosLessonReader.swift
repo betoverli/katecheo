@@ -447,7 +447,7 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         bodyTextView.attributedText = body
         bodyLayoutManager.quoteBlocks = NoteDocumentCodec.quoteBlockSpecs(in: body)
         rebuildTableViews(in: body)
-        let tablePayloads = Self.tableAttachments(in: body).flatMap(\.cellPayloads)
+        let tablePayloads = Self.tableAttachments(in: body).flatMap { $0.cellPayloads }
         bodyTextView.accessibilityCustomActions =
             (FundamentosBaseViewController.pillPayloads(in: body) + tablePayloads).map { payload in
                 UIAccessibilityCustomAction(
@@ -861,16 +861,20 @@ struct FundamentosTableLayout {
     init(table: FundamentosLessonContent.Block.Table, availableWidth: CGFloat) {
         let columns = max(table.rows.map(\.count).max() ?? 0, 1)
         var payloads: [NoteDocumentCodec.BibleRefPayload] = []
-        cellTexts = table.rows.enumerated().map { rowIndex, row in
-            row.enumerated().map { colIndex, cell in
-                Self.attributedCell(
+        var texts: [[NSAttributedString]] = []
+        for (rowIndex, row) in table.rows.enumerated() {
+            var rowTexts: [NSAttributedString] = []
+            for (colIndex, cell) in row.enumerated() {
+                rowTexts.append(Self.attributedCell(
                     cell,
                     header: table.header && rowIndex == 0,
                     rowHeader: colIndex == 0 && !(table.header && rowIndex == 0),
                     payloads: &payloads
-                )
+                ))
             }
+            texts.append(rowTexts)
         }
+        cellTexts = texts
         cellPayloads = payloads
 
         // Natural column widths from the widest cell, capped; a merged
@@ -879,7 +883,7 @@ struct FundamentosTableLayout {
         for col in 0..<columns {
             var natural = Self.minColumnWidth
             for (rowIndex, row) in table.rows.enumerated() where row.count == columns {
-                let text = cellTexts[rowIndex][col]
+                let text = texts[rowIndex][col]
                 let singleLine = text.boundingRect(
                     with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -899,20 +903,23 @@ struct FundamentosTableLayout {
             widths = widths.map { $0 + extra * $0 / sum }
         }
         columnWidths = widths
-        contentWidth = widths.reduce(0, +) + gaps
+        let totalContentWidth = widths.reduce(0, +) + gaps
+        contentWidth = totalContentWidth
 
-        rowHeights = table.rows.enumerated().map { rowIndex, row in
-            let heights: [CGFloat]
+        var heights: [CGFloat] = []
+        for (rowIndex, row) in table.rows.enumerated() {
+            let cellHeights: [CGFloat]
             if row.count == 1, columns > 1 {
-                heights = [Self.textHeight(cellTexts[rowIndex][0], width: contentWidth - 2 * Self.paddingH)]
+                cellHeights = [Self.textHeight(texts[rowIndex][0], width: totalContentWidth - 2 * Self.paddingH)]
             } else {
-                heights = row.indices.map { col in
-                    Self.textHeight(cellTexts[rowIndex][col], width: widths[col] - 2 * Self.paddingH)
+                cellHeights = row.indices.map { col in
+                    Self.textHeight(texts[rowIndex][col], width: widths[col] - 2 * Self.paddingH)
                 }
             }
-            return max((heights.max() ?? 0) + 2 * Self.paddingV, 38)
+            heights.append(max((cellHeights.max() ?? 0) + 2 * Self.paddingV, 38))
         }
-        totalHeight = rowHeights.reduce(0, +) + Self.gap * CGFloat(max(table.rows.count - 1, 0))
+        rowHeights = heights
+        totalHeight = heights.reduce(0, +) + Self.gap * CGFloat(max(table.rows.count - 1, 0))
     }
 
     private static func textHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
