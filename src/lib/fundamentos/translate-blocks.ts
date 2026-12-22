@@ -16,13 +16,16 @@
  * blocks-v3: table cells became segments of their own (a table block's
  * fallback text must never be translated as one segment and served as
  * the table).
+ * blocks-v4: image captions became segments. The picture itself is
+ * shared across locales — diagram-internal text stays Portuguese, so
+ * the translated caption carries a note saying so.
  */
 
 import type { Locale } from "../bible/books";
-import { tableBlockText, type LessonBlock, type LessonSpan, type LessonTableCell } from "./lesson-blocks";
+import { imageBlockText, tableBlockText, type LessonBlock, type LessonSpan, type LessonTableCell } from "./lesson-blocks";
 import { findAnswerBibleRefs } from "./refs";
 
-export const BLOCK_TRANSLATE_CACHE_PREFIX = "blocks-v3:";
+export const BLOCK_TRANSLATE_CACHE_PREFIX = "blocks-v4:";
 
 const MARKER_RE = /\[\[(\/?)(strong|emphasis)\]\]/g;
 
@@ -78,13 +81,20 @@ export function decodeTranslatedSpans(translated: string): { text: string; spans
   return { text: clean.map((s) => s.text).join(""), spans: clean };
 }
 
-/** Where a translation segment came from: a block, or one table cell. */
-export type BlockSegmentRef = { block: number; row?: number; col?: number };
+/** Where a translation segment came from: a block, a table cell, or an image caption. */
+export type BlockSegmentRef = { block: number; row?: number; col?: number; image?: boolean };
+
+/** Note appended to translated image captions: the picture's own text is pt. */
+export const IMAGE_TEXT_NOTE: Partial<Record<Locale, string>> = {
+  en: " (image text in Portuguese)",
+  es: " (texto de la imagen en portugués)",
+};
 
 /**
  * Segments for a whole lesson: one per block, except tables, where each
  * non-empty cell is its own segment so the grid structure and the cell
- * pills survive translation identically in every locale.
+ * pills survive translation identically in every locale, and images,
+ * where the segment is the caption (the hosted picture is shared).
  */
 export function blockTranslationSegments(blocks: LessonBlock[]): { segments: string[]; refs: BlockSegmentRef[] } {
   const segments: string[] = [];
@@ -98,6 +108,9 @@ export function blockTranslationSegments(blocks: LessonBlock[]): { segments: str
           refs.push({ block: blockIndex, row: rowIndex, col: colIndex });
         });
       });
+    } else if (block.kind === "image" && block.image) {
+      segments.push(block.image.caption ?? block.image.alt);
+      refs.push({ block: blockIndex, image: true });
     } else {
       segments.push(encodeSpansForTranslation(block.spans, block.text));
       refs.push({ block: blockIndex });
@@ -123,14 +136,31 @@ export function applyBlockTranslations(
   const out: LessonBlock[] = blocks.map((block) =>
     block.kind === "table" && block.table
       ? { ...block, table: { header: block.table.header, rows: block.table.rows.map((row) => row.map((cell) => ({ ...cell }))) } }
-      : block,
+      : block.kind === "image" && block.image
+        ? { ...block, image: { ...block.image } }
+        : block,
   );
   refs.forEach((ref, i) => {
     const text = translated[i];
-    if (!text || text === segments[i]) return;
+    if (!text) return;
+    const block = out[ref.block];
+    if (ref.image && block.image) {
+      // Caption translated (or returned unchanged — a proper name, say);
+      // either way the reader is told the picture's text is Portuguese.
+      // An untranslated segment (undefined, partial warm-up) keeps the
+      // Portuguese caption untouched until its turn comes.
+      const caption = decodeTranslatedSpans(text).text || segments[i];
+      const note = IMAGE_TEXT_NOTE[locale] ?? "";
+      block.image.caption = caption.endsWith(note.trim()) ? caption : caption + note;
+      block.image.alt = block.image.caption;
+      block.text = imageBlockText(block.image);
+      block.spans = [{ text: block.text }];
+      block.refs = [];
+      return;
+    }
+    if (text === segments[i]) return;
     const decoded = decodeTranslatedSpans(text);
     if (!decoded.text) return;
-    const block = out[ref.block];
     if (ref.row !== undefined && ref.col !== undefined && block.table) {
       const cell: LessonTableCell = {
         text: decoded.text,

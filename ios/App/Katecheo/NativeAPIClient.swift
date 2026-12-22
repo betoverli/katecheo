@@ -2844,10 +2844,11 @@ extension NativeAPIClient {
         }
 
         struct Block: Codable, Equatable {
-            /// heading | subheading | paragraph | quote | highlight | table
+            /// heading | subheading | paragraph | quote | highlight | table | image
             var kind: String
             /// For a table this is the paired-lines fallback ("cell — cell"
-            /// per row); the grid itself travels in `table`.
+            /// per row); the grid itself travels in `table`. For an image
+            /// it is the caption/alt; the picture travels in `image`.
             var text: String
             var refs: [FundamentosBibleRefDTO]?
             /// Inline typography from the source PDF, in reading order;
@@ -2858,6 +2859,23 @@ extension NativeAPIClient {
             /// Vector table from the apostila PDF (filled-rectangle cells).
             /// Absent in payloads cached by older builds.
             var table: Table? = nil
+            /// Content image from the apostila PDF (diagram, rasterised
+            /// table, illustration), hosted as WebP. Absent in payloads
+            /// cached by older builds.
+            var image: Image? = nil
+
+            struct Image: Codable, Equatable {
+                var url: String
+                /// Encoded pixel dimensions; the reader reserves this
+                /// aspect ratio before the bytes arrive.
+                var width: Int
+                var height: Int
+                /// Derived from the anchor sentence/title in the PDF
+                /// (no formal captions there); translated in en/es with
+                /// a note that the picture's own text is Portuguese.
+                var caption: String? = nil
+                var alt: String
+            }
 
             struct Span: Codable, Equatable {
                 var text: String

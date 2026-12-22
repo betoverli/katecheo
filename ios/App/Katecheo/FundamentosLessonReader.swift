@@ -13,6 +13,8 @@ typealias FundamentosLessonContent = NativeAPIClient.FundamentosLessonContentDTO
 // MARK: - Lesson content cache (memory + disk)
 
 /// One JSON file per lesson + locale in Caches; the network refresh replaces both.
+/// v4: blocks carry content images from the source PDF (kind "image");
+/// v3 payloads dropped the diagrams/raster tables the text points at.
 /// v3: blocks carry vector tables from the source PDF (kind "table");
 /// v2 payloads flattened them into highlight lines or lost cell words.
 /// v2: blocks now come from the source PDF's typography (spans/markers);
@@ -29,7 +31,7 @@ enum FundamentosLessonContentStore {
         if let testing_directory { return testing_directory }
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("fundamentos-lessons-v3", isDirectory: true)
+        return base.appendingPathComponent("fundamentos-lessons-v4", isDirectory: true)
     }
 
     private static func memoryKey(lessonKey: String, locale: String) -> String {
@@ -115,10 +117,10 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
     /// Leading/trailing constraints whose constant follows the reading inset.
     private var insetConstraints: [(constraint: NSLayoutConstraint, sign: CGFloat)] = []
     private var appliedInset: CGFloat = -1
-    /// Table views overlaid on the table attachments in the body text
+    /// Table/image views overlaid on their attachments in the body text
     /// (the reader is TextKit 1 — custom quote-rail layout manager — so
     /// attachment view providers, a TextKit 2 feature, cannot host them).
-    private var tableViews: [UIView] = []
+    private var overlayViews: [UIView] = []
     private var lastBodyWidth: CGFloat = 0
 
     init(lesson: FundamentosLesson, locale: String = AppLocale.apiCode) {
@@ -183,13 +185,14 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         if abs((dividerHeight?.constant ?? 0) - thickness) > 0.01 {
             dividerHeight?.constant = thickness
         }
-        // Table attachments are measured for a fixed width; a rotation or
-        // split-view resize re-measures them for the new reading width.
+        // Table/image attachments are measured for a fixed width; a
+        // rotation or split-view resize re-measures them for the new
+        // reading width.
         if let content, bodyTextView.bounds.width > 0,
            abs(bodyTextView.bounds.width - lastBodyWidth) > 8 {
             render(content, preservingOffset: true)
         } else {
-            positionTableViews()
+            positionOverlayViews()
         }
     }
 
@@ -443,10 +446,16 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
             ? bodyTextView.bounds.width
             : UIScreen.main.bounds.width - 32
         lastBodyWidth = width
-        let body = Self.attributedBody(content: newContent, availableWidth: width)
+        let body = Self.attributedBody(
+            content: newContent,
+            availableWidth: width,
+            onOpenImage: { [weak self] attachment in
+                self?.presentImageViewer(attachment)
+            }
+        )
         bodyTextView.attributedText = body
         bodyLayoutManager.quoteBlocks = NoteDocumentCodec.quoteBlockSpecs(in: body)
-        rebuildTableViews(in: body)
+        rebuildOverlayViews(in: body)
         let tablePayloads = Self.tableAttachments(in: body).flatMap { $0.cellPayloads }
         bodyTextView.accessibilityCustomActions =
             (FundamentosBaseViewController.pillPayloads(in: body) + tablePayloads).map { payload in
@@ -514,10 +523,11 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
     /// apostila stays one tap away in the bar.
     static func attributedBody(
         content: FundamentosLessonContent,
-        availableWidth: CGFloat = UIScreen.main.bounds.width - 32
+        availableWidth: CGFloat = UIScreen.main.bounds.width - 32,
+        onOpenImage: ((FundamentosImageAttachment) -> Void)? = nil
     ) -> NSAttributedString {
         if let blocks = content.blocks, !blocks.isEmpty {
-            return attributedBody(blocks: blocks, availableWidth: availableWidth)
+            return attributedBody(blocks: blocks, availableWidth: availableWidth, onOpenImage: onOpenImage)
         }
         // Payload cached by an older build: paragraphs only, still no pages.
         let blocks = content.paragraphs.map { paragraph in
@@ -527,21 +537,29 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
                 refs: nil
             )
         }
-        return attributedBody(blocks: blocks, availableWidth: availableWidth)
+        return attributedBody(blocks: blocks, availableWidth: availableWidth, onOpenImage: onOpenImage)
     }
 
     static func attributedBody(
         blocks: [FundamentosLessonContent.Block],
-        availableWidth: CGFloat = UIScreen.main.bounds.width - 32
+        availableWidth: CGFloat = UIScreen.main.bounds.width - 32,
+        onOpenImage: ((FundamentosImageAttachment) -> Void)? = nil
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         var isFirst = true
         for block in blocks {
             let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { continue }
-            let rendered = block.kind == "table" && block.table != nil
-                ? attributedTable(block, availableWidth: availableWidth, isFirst: isFirst)
-                : attributedBlock(block, text: text, isFirst: isFirst)
+            let rendered: NSAttributedString
+            if block.kind == "table", block.table != nil {
+                rendered = attributedTable(block, availableWidth: availableWidth, isFirst: isFirst)
+            } else if block.kind == "image", block.image != nil {
+                rendered = attributedImage(
+                    block, availableWidth: availableWidth, isFirst: isFirst, onOpenImage: onOpenImage
+                )
+            } else {
+                rendered = attributedBlock(block, text: text, isFirst: isFirst)
+            }
             if out.length > 0 {
                 out.append(NSAttributedString(string: "\n"))
             }
@@ -702,6 +720,31 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         return out
     }
 
+    /// A content image as a measured attachment; the overlay view that
+    /// hosts the picture (and its caption) is positioned over it.
+    private static func attributedImage(
+        _ block: FundamentosLessonContent.Block,
+        availableWidth: CGFloat,
+        isFirst: Bool,
+        onOpenImage: ((FundamentosImageAttachment) -> Void)?
+    ) -> NSAttributedString {
+        guard let image = block.image else {
+            return attributedBlock(block, text: block.text, isFirst: isFirst)
+        }
+        let attachment = FundamentosImageAttachment(
+            image: image,
+            fallbackText: block.text,
+            availableWidth: availableWidth,
+            onOpen: onOpenImage
+        )
+        let out = NSMutableAttributedString(attachment: attachment)
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacingBefore = isFirst ? 0 : 10
+        style.paragraphSpacing = 12
+        out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
     static func tableAttachments(in body: NSAttributedString) -> [FundamentosTableAttachment] {
         var out: [FundamentosTableAttachment] = []
         body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { value, _, _ in
@@ -710,31 +753,51 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         return out
     }
 
-    private func rebuildTableViews(in body: NSAttributedString) {
-        for view in tableViews { view.removeFromSuperview() }
-        tableViews = Self.tableAttachments(in: body).map { attachment in
-            let view = attachment.makeView()
-            bodyTextView.addSubview(view)
-            return view
+    static func imageAttachments(in body: NSAttributedString) -> [FundamentosImageAttachment] {
+        var out: [FundamentosImageAttachment] = []
+        body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { value, _, _ in
+            if let image = value as? FundamentosImageAttachment { out.append(image) }
         }
-        positionTableViews()
+        return out
+    }
+
+    private func rebuildOverlayViews(in body: NSAttributedString) {
+        for view in overlayViews { view.removeFromSuperview() }
+        overlayViews = []
+        body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { value, _, _ in
+            let view: UIView?
+            if let table = value as? FundamentosTableAttachment {
+                view = table.makeView()
+            } else if let image = value as? FundamentosImageAttachment {
+                view = image.makeView()
+            } else {
+                view = nil
+            }
+            if let view {
+                bodyTextView.addSubview(view)
+                overlayViews.append(view)
+            }
+        }
+        positionOverlayViews()
     }
 
     /// Overlay frames follow the attachment glyph rects in text-container
     /// coordinates; as subviews of the text view they scroll with it.
-    private func positionTableViews() {
-        guard !tableViews.isEmpty, let body = bodyTextView.attributedText, body.length > 0 else { return }
+    private func positionOverlayViews() {
+        guard !overlayViews.isEmpty, let body = bodyTextView.attributedText, body.length > 0 else { return }
         bodyTextView.layoutManager.ensureLayout(for: bodyTextView.textContainer)
         var index = 0
         body.enumerateAttribute(.attachment, in: NSRange(location: 0, length: body.length)) { value, range, _ in
-            guard let attachment = value as? FundamentosTableAttachment, index < tableViews.count else { return }
+            guard let attachment = value as? NSTextAttachment,
+                  attachment is FundamentosTableAttachment || attachment is FundamentosImageAttachment,
+                  index < overlayViews.count else { return }
             let glyphRange = bodyTextView.layoutManager.glyphRange(
                 forCharacterRange: range, actualCharacterRange: nil
             )
             let rect = bodyTextView.layoutManager.boundingRect(
                 forGlyphRange: glyphRange, in: bodyTextView.textContainer
             )
-            tableViews[index].frame = CGRect(
+            overlayViews[index].frame = CGRect(
                 x: rect.minX + bodyTextView.textContainerInset.left,
                 y: rect.minY + bodyTextView.textContainerInset.top,
                 width: attachment.bounds.width,
@@ -742,6 +805,13 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
             )
             index += 1
         }
+    }
+
+    /// Tap on a lesson image: fullscreen viewer with pinch-zoom and pan.
+    private func presentImageViewer(_ attachment: FundamentosImageAttachment) {
+        let viewer = FundamentosImageViewerViewController(attachment: attachment)
+        viewer.modalPresentationStyle = .fullScreen
+        present(viewer, animated: true)
     }
 
     // MARK: PDF (secondary)
@@ -1082,6 +1152,324 @@ final class FundamentosTableView: UIView {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+}
+
+// MARK: - Content image (attachment + overlay + fullscreen viewer)
+
+/// Measured layout for one image block: the picture at the reading
+/// width (capped in height, centred when capped) with its caption
+/// below, so the attachment reserves exactly the height the overlay
+/// needs before any bytes arrive.
+struct FundamentosImageLayout {
+    let imageWidth: CGFloat
+    let imageHeight: CGFloat
+    let captionHeight: CGFloat
+    let totalHeight: CGFloat
+    let caption: String
+
+    static let captionSpacing: CGFloat = 6
+    static let maxImageHeight: CGFloat = 600
+
+    init(image: FundamentosLessonContent.Block.Image, availableWidth: CGFloat) {
+        caption = (image.caption ?? image.alt).trimmingCharacters(in: .whitespacesAndNewlines)
+        let aspect = image.width > 0 ? CGFloat(image.height) / CGFloat(image.width) : 0.75
+        var width = availableWidth
+        var height = width * aspect
+        if height > Self.maxImageHeight {
+            height = Self.maxImageHeight
+            width = aspect > 0 ? height / aspect : availableWidth
+        }
+        imageWidth = width
+        imageHeight = height
+        if caption.isEmpty {
+            captionHeight = 0
+        } else {
+            let font = UIFont.preferredFont(forTextStyle: .footnote)
+            captionHeight = ceil((caption as NSString).boundingRect(
+                with: CGSize(width: availableWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font],
+                context: nil
+            ).height)
+        }
+        totalHeight = imageHeight + (captionHeight > 0 ? Self.captionSpacing + captionHeight : 0)
+    }
+}
+
+/// Attachment reserving the measured image height in the body text; the
+/// reader overlays `makeView()` on its glyph rect.
+final class FundamentosImageAttachment: NSTextAttachment {
+    /// Not `image`: NSTextAttachment already owns `image: UIImage?`.
+    let payload: FundamentosLessonContent.Block.Image
+    let fallbackText: String
+    let layout: FundamentosImageLayout
+    let onOpen: ((FundamentosImageAttachment) -> Void)?
+
+    init(
+        image: FundamentosLessonContent.Block.Image,
+        fallbackText: String,
+        availableWidth: CGFloat,
+        onOpen: ((FundamentosImageAttachment) -> Void)?
+    ) {
+        self.payload = image
+        self.fallbackText = fallbackText
+        self.layout = FundamentosImageLayout(image: image, availableWidth: availableWidth)
+        self.onOpen = onOpen
+        super.init(data: nil, ofType: nil)
+        bounds = CGRect(x: 0, y: 0, width: availableWidth, height: layout.totalHeight)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    var url: URL? { NativeAPIClient.fundamentosAssetURL(payload.url) }
+
+    func makeView() -> UIView {
+        FundamentosImageView(attachment: self)
+    }
+}
+
+/// The picture itself, loaded through the shared image cache (memory +
+/// disk, so a lesson read once shows its diagrams offline), with the
+/// caption below it. Before the bytes arrive — or if they never do —
+/// the placeholder and caption stay: never a silent hole where the
+/// teaching pointed at a picture. Tap opens the fullscreen viewer.
+final class FundamentosImageView: UIView {
+    private let attachment: FundamentosImageAttachment
+    private let imageView = UIImageView()
+    private var captionLabel: UILabel?
+    private var loadTask: Task<Void, Never>?
+
+    init(attachment: FundamentosImageAttachment) {
+        self.attachment = attachment
+        super.init(frame: .zero)
+        accessibilityIdentifier = "fundamentos.reader.image"
+        isAccessibilityElement = true
+        accessibilityLabel = attachment.payload.alt
+        accessibilityTraits = [.image, .button]
+
+        let layout = attachment.layout
+        // Diagrams are flattened onto the apostila's white page on the
+        // server; keep that paper behind them in dark mode too.
+        imageView.backgroundColor = .white
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.layer.cornerRadius = 8
+        imageView.isAccessibilityElement = false
+        addSubview(imageView)
+
+        if layout.captionHeight > 0 {
+            let captionLabel = UILabel()
+            captionLabel.text = layout.caption
+            captionLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
+            captionLabel.adjustsFontForContentSizeCategory = true
+            captionLabel.textColor = .secondaryLabel
+            captionLabel.numberOfLines = 0
+            captionLabel.isAccessibilityElement = false
+            self.captionLabel = captionLabel
+            addSubview(captionLabel)
+        }
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        addGestureRecognizer(tap)
+
+        guard let url = attachment.url else {
+            showPlaceholder(in: imageView)
+            return
+        }
+        if let hit = FundamentosImageLoader.shared.cachedImage(url, maxPixel: 1200) {
+            imageView.image = hit
+            return
+        }
+        showPlaceholder(in: imageView)
+        let targetImageView = imageView
+        loadTask = Task { @MainActor [weak self, weak targetImageView] in
+            let loaded = await FundamentosImageLoader.shared.image(url, maxPixel: 1200)
+            guard let self, !Task.isCancelled, let targetImageView, let loaded else { return }
+            UIView.transition(with: targetImageView, duration: 0.18, options: .transitionCrossDissolve) {
+                targetImageView.image = loaded
+                targetImageView.contentMode = .scaleAspectFit
+                targetImageView.backgroundColor = .white
+                targetImageView.tintColor = nil
+            }
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    deinit { loadTask?.cancel() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let layout = attachment.layout
+        imageView.frame = CGRect(
+            x: (bounds.width - layout.imageWidth) / 2,
+            y: 0,
+            width: layout.imageWidth,
+            height: layout.imageHeight
+        )
+        captionLabel?.frame = CGRect(
+            x: 0,
+            y: layout.imageHeight + FundamentosImageLayout.captionSpacing,
+            width: bounds.width,
+            height: layout.captionHeight
+        )
+    }
+
+    private func showPlaceholder(in imageView: UIImageView) {
+        imageView.backgroundColor = .secondarySystemFill
+        imageView.tintColor = .tertiaryLabel
+        imageView.contentMode = .center
+        imageView.image = UIImage(
+            systemName: "photo",
+            withConfiguration: UIImage.SymbolConfiguration(textStyle: .title2)
+        )
+    }
+
+    @objc private func handleTap() {
+        attachment.onOpen?(attachment)
+    }
+}
+
+/// Fullscreen image viewer: pinch-zoom, pan, double-tap to zoom,
+/// close button to dismiss. Loads through the same cache as the
+/// inline view, so it paints instantly after the first open.
+final class FundamentosImageViewerViewController: UIViewController, UIScrollViewDelegate {
+    private let attachment: FundamentosImageAttachment
+    private let scrollView = UIScrollView()
+    private let imageView = UIImageView()
+    private var loadTask: Task<Void, Never>?
+
+    init(attachment: FundamentosImageAttachment) {
+        self.attachment = attachment
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    deinit { loadTask?.cancel() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        view.accessibilityIdentifier = "fundamentos.reader.imageViewer"
+
+        scrollView.frame = view.bounds
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scrollView.delegate = self
+        scrollView.minimumZoomScale = 1
+        scrollView.maximumZoomScale = 4
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        view.addSubview(scrollView)
+
+        imageView.backgroundColor = .white
+        imageView.contentMode = .scaleAspectFit
+        imageView.isAccessibilityElement = true
+        imageView.accessibilityLabel = attachment.payload.alt
+        imageView.accessibilityTraits = .image
+        scrollView.addSubview(imageView)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(doubleTap)
+
+        let caption = attachment.layout.caption
+        if !caption.isEmpty {
+            let captionLabel = UILabel()
+            captionLabel.text = caption
+            captionLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
+            captionLabel.adjustsFontForContentSizeCategory = true
+            captionLabel.textColor = .white
+            captionLabel.numberOfLines = 0
+            captionLabel.textAlignment = .center
+            captionLabel.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(captionLabel)
+            NSLayoutConstraint.activate([
+                captionLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+                captionLabel.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+                captionLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            ])
+        }
+
+        let close = UIButton(type: .system)
+        close.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+        close.tintColor = .white
+        close.accessibilityLabel = String(localized: "Fechar")
+        close.accessibilityIdentifier = "fundamentos.reader.imageViewer.close"
+        close.translatesAutoresizingMaskIntoConstraints = false
+        close.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
+        view.addSubview(close)
+        NSLayoutConstraint.activate([
+            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            close.widthAnchor.constraint(equalToConstant: 36),
+            close.heightAnchor.constraint(equalToConstant: 36),
+        ])
+
+        guard let url = attachment.url else { return }
+        if let hit = FundamentosImageLoader.shared.cachedImage(url, maxPixel: 1200) {
+            imageView.image = hit
+            return
+        }
+        loadTask = Task { @MainActor [weak self] in
+            let loaded = await FundamentosImageLoader.shared.image(url, maxPixel: 1200)
+            guard let self, !Task.isCancelled, let loaded else { return }
+            self.imageView.image = loaded
+            self.view.setNeedsLayout()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard scrollView.zoomScale == 1 else { return }
+        // Fit the picture (by its known aspect ratio) inside the screen;
+        // zooming then scales this fitted rect, panning via the scroll view.
+        let aspect = attachment.payload.width > 0
+            ? CGFloat(attachment.payload.height) / CGFloat(attachment.payload.width)
+            : 0.75
+        let available = scrollView.bounds.size
+        var size = CGSize(width: available.width, height: available.width * aspect)
+        if size.height > available.height {
+            size = CGSize(width: available.height / max(aspect, 0.01), height: available.height)
+        }
+        imageView.frame = CGRect(
+            x: (available.width - size.width) / 2,
+            y: (available.height - size.height) / 2,
+            width: size.width,
+            height: size.height
+        )
+        scrollView.contentSize = available
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        imageView
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        if scrollView.zoomScale > 1 {
+            scrollView.setZoomScale(1, animated: true)
+        } else {
+            // Zoom rect is in scroll-content coordinates; the fitted
+            // image view is centred, so add its origin back.
+            let inImage = gesture.location(in: imageView)
+            let point = CGPoint(
+                x: inImage.x + imageView.frame.minX,
+                y: inImage.y + imageView.frame.minY
+            )
+            let size = CGSize(
+                width: scrollView.bounds.width / 2.5,
+                height: scrollView.bounds.height / 2.5
+            )
+            scrollView.zoom(
+                to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height),
+                animated: true
+            )
+        }
+    }
+
+    @objc private func handleClose() {
+        dismiss(animated: true)
+    }
 }
 
 private extension UIFont {

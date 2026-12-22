@@ -57,7 +57,9 @@ export async function ingestPdf(
     if (!opts.pages && result.status !== "failed") {
       try {
         const extracted = await fetchPdfBlocks(lesson.pdfUrl);
-        if (extracted.blocks.length) {
+        // Not persisted when incomplete (an image could not be hosted
+        // yet) — the endpoint re-extracts until the pictures land.
+        if (extracted.blocks.length && extracted.complete) {
           await writeLessonBlocks(sql, lesson.lessonKey, lesson.pdfUrl, extracted.pdfHash, extracted.blocks);
         }
       } catch (e) {

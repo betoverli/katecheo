@@ -342,7 +342,10 @@ export async function fundamentosLesson(
         try {
           const extracted = await fetchPdfBlocks(lesson.pdf_url);
           sourceBlocks = extracted.blocks;
-          if (sourceBlocks.length) {
+          // Incomplete = a content image could not be hosted yet
+          // (Blob unconfigured/upload failure). Serve the blocks, but
+          // do not persist them or the missing pictures are cached away.
+          if (sourceBlocks.length && extracted.complete) {
             await writeLessonBlocks(db, lessonKey, lesson.pdf_url, extracted.pdfHash, sourceBlocks).catch((error: unknown) =>
               console.error("[fundamentos] lesson blocks store failed", error),
             );
@@ -366,7 +369,9 @@ export async function fundamentosLesson(
       paragraphs = paragraphsFromChunks(chunks);
     }
     const version = sourceHash(
-      sourceBlocks.length ? sourceBlocks.map((b) => `${b.kind}:${b.text}`).join("\n") : paragraphs.map((p) => p.text).join("\n"),
+      sourceBlocks.length
+        ? sourceBlocks.map((b) => `${b.kind}:${b.text}:${b.image?.url ?? ""}`).join("\n")
+        : paragraphs.map((p) => p.text).join("\n"),
     ).slice(0, 16);
 
     // Header (title/description/cycle) keeps the existing translation

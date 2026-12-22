@@ -10,7 +10,7 @@ import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 import { applyLiveDedup, liveDedupApplies, liveDedupThreshold } from "./live-dedup.ts";
 import { isHeadingParagraph, paragraphsFromChunks } from "./lesson-content.ts";
 import { blocksFromParagraphs } from "./lesson-blocks.ts";
-import { blocksFromPdfPages, cellRectsFromOperatorList, PDF_BLOCKS_VERSION, type PdfCellRect, type PdfPageItems, type PdfTextItem } from "./pdf-blocks.ts";
+import { blocksFromPdfPages, cellRectsFromOperatorList, imagePlacementsFromOperatorList, isContentImagePage, PDF_BLOCKS_VERSION, type PdfCellRect, type PdfPageItems, type PdfTextItem } from "./pdf-blocks.ts";
 import { findAnswerBibleRefs } from "./refs.ts";
 import { applyBlockTranslations, BLOCK_TRANSLATE_CACHE_PREFIX, blockTranslationSegments, decodeTranslatedSpans, encodeSpansForTranslation } from "./translate-blocks.ts";
 import { planBatches, sourceHash, translateSegments, validateTranslations, type TranslateDeps } from "./translate.ts";
@@ -959,9 +959,9 @@ describe("fundamentos PDF vector tables", () => {
     assert.equal(rects[2].fill[1], 0x71 / 255);
   });
 
-  it("bumps extractor and translation cache versions for tables", () => {
-    assert.equal(PDF_BLOCKS_VERSION, 2);
-    assert.equal(BLOCK_TRANSLATE_CACHE_PREFIX, "blocks-v3:");
+  it("bumps extractor and translation cache versions for tables and images", () => {
+    assert.equal(PDF_BLOCKS_VERSION, 3);
+    assert.equal(BLOCK_TRANSLATE_CACHE_PREFIX, "blocks-v4:");
   });
 });
 
@@ -1024,5 +1024,179 @@ describe("fundamentos table translation", () => {
     const partial = applyBlockTranslations(blocks, segments, refs, [undefined, "Genesis 1", undefined, undefined], "en");
     assert.equal(partial[1].table?.rows[0][1].text, "Deus inicia o propósito");
     assert.equal(partial[1].table?.rows[0][0].text, "Genesis 1");
+  });
+});
+
+describe("fundamentos PDF content images", () => {
+  const item = (str: string, x: number, y: number, h = 9, font = "body"): PdfTextItem => ({
+    str,
+    font,
+    family: "sans-serif",
+    ascent: font === "bold" ? 1.076 : 0.968,
+    x,
+    y,
+    w: str.length * 4.4 * (h / 9),
+    h,
+  });
+
+  it("excludes template pages and keeps interior pages (audit classification)", () => {
+    // Cover, p2 header/avatar and back cover are template in every
+    // apostila; content images live only on interior pages.
+    assert.equal(isContentImagePage(1, 11), false);
+    assert.equal(isContentImagePage(2, 11), false);
+    assert.equal(isContentImagePage(3, 11), true);
+    assert.equal(isContentImagePage(10, 11), true);
+    assert.equal(isContentImagePage(11, 11), false);
+  });
+
+  it("reads painted-image placements from the operator list (transform, form, inline, mask, dedupe)", () => {
+    const ops = {
+      save: 10, restore: 11, transform: 12,
+      paintFormXObjectBegin: 74, paintFormXObjectEnd: 75,
+      paintImageMaskXObject: 83, paintImageXObject: 85, paintInlineImageXObject: 86,
+    };
+    const inline = { width: 4, height: 2, data: new Uint8ClampedArray(4 * 2 * 3), kind: 2 };
+    const placements = imagePlacementsFromOperatorList(
+      {
+        fnArray: [12, 85, 85, 10, 12, 86, 11, 74, 85, 75, 83],
+        argsArray: [
+          [200, 0, 0, 100, 60, 300],
+          ["img_p4_1", 1709, 1034],
+          ["img_p4_1", 1709, 1034], // overpainted at the same spot: one picture
+          [],
+          [0.5, 0, 0, 0.5, 10, 20],
+          [inline],
+          [],
+          [[1, 0, 0, 1, 5, 5], null],
+          ["img_form", 800, 600],
+          [],
+          [{ data: "mask_1" }],
+        ],
+      },
+      ops,
+    );
+    assert.equal(placements.length, 3);
+    assert.deepEqual(
+      placements.map((p) => [p.id, p.x0, p.y0, p.x1, p.y1, p.pixelWidth, p.pixelHeight]),
+      [
+        ["img_p4_1", 60, 300, 260, 400, 1709, 1034],
+        [null, 2060, 2300, 2160, 2350, 4, 2],
+        ["img_form", 1060, 800, 1260, 900, 800, 600],
+      ],
+    );
+    assert.equal(placements[1].inline, inline);
+  });
+
+  it("inserts a wrapped diagram after its paragraph, with the anchor sentence as caption (L54 shape)", () => {
+    const blocks = blocksFromPdfPages(
+      [
+        {
+          page: 3,
+          width: 420,
+          height: 595,
+          items: [
+            item("Cremos que os três são um Deus e três pessoas diferentes.", 62, 204),
+            item("O gráfico a seguir ilustra o nosso entendimento.", 62, 193),
+            item("Depois do gráfico, o ensino continua neste parágrafo.", 62, 40),
+          ],
+          images: [
+            // Diagram right of the paragraph: top (209) is above the
+            // paragraph's first line (204); it must still read after it.
+            { x0: 217, y0: 61, x1: 356, y1: 209, url: "https://blob.example/trindade.webp", width: 579, height: 618 },
+          ],
+        },
+      ],
+      "pt",
+    );
+    assert.deepEqual(blocks.map((b) => b.kind), ["paragraph", "image", "paragraph"]);
+    const image = blocks[1];
+    assert.equal(image.image?.url, "https://blob.example/trindade.webp");
+    assert.deepEqual([image.image?.width, image.image?.height], [579, 618]);
+    assert.equal(image.image?.caption, "O gráfico a seguir ilustra o nosso entendimento.");
+    assert.equal(image.image?.alt, image.image?.caption);
+    // Old builds degrade to the caption line; no pills on an image.
+    assert.equal(image.text, image.image?.caption);
+    assert.deepEqual(image.refs, []);
+  });
+
+  it("falls back to the nearest heading for the caption (L25 diagram shape)", () => {
+    const blocks = blocksFromPdfPages(
+      [
+        {
+          page: 8,
+          width: 420,
+          height: 595,
+          items: [
+            item("05 O que ocorrerá após a 69ª semana?", 62, 500, 9, "bold"),
+            item("Um parágrafo de ensino sobre a profecia de Daniel aqui.", 62, 470),
+            item("Outro parágrafo depois do diagrama da profecia.", 62, 200),
+          ],
+          images: [
+            { x0: 99, y0: 300, x1: 320, y1: 420, url: "https://blob.example/daniel.webp", width: 922, height: 493 },
+          ],
+        },
+      ],
+      "pt",
+    );
+    const image = blocks.find((b) => b.kind === "image");
+    assert.equal(image?.image?.caption, "O que ocorrerá após a 69ª semana?");
+    assert.ok(blocks.indexOf(image!) > 0 && blocks.indexOf(image!) < blocks.length - 1);
+  });
+});
+
+describe("fundamentos image translation", () => {
+  const imageBlock = (url: string, caption: string) => ({
+    kind: "image" as const,
+    text: caption,
+    spans: [{ text: caption }],
+    refs: [],
+    image: { url, width: 1200, height: 675, caption, alt: caption },
+  });
+
+  it("translates captions only, keeps picture/order, notes the Portuguese image text", () => {
+    const blocks = [
+      { kind: "paragraph" as const, text: "Antes.", spans: [{ text: "Antes." }], refs: [] },
+      imageBlock("https://blob.example/a.webp", "Observe o quadro abaixo."),
+      imageBlock("https://blob.example/b.webp", "O gráfico a seguir ilustra o nosso entendimento."),
+      { kind: "paragraph" as const, text: "Depois.", spans: [{ text: "Depois." }], refs: [] },
+    ];
+    const { segments, refs } = blockTranslationSegments(blocks);
+    assert.deepEqual(segments, [
+      "Antes.",
+      "Observe o quadro abaixo.",
+      "O gráfico a seguir ilustra o nosso entendimento.",
+      "Depois.",
+    ]);
+    const en = applyBlockTranslations(
+      blocks,
+      segments,
+      refs,
+      ["Before.", "See the chart below.", "The following chart illustrates our understanding.", "After."],
+      "en",
+    );
+    assert.deepEqual(en.map((b) => b.kind), ["paragraph", "image", "image", "paragraph"]);
+    assert.equal(en[1].image?.url, "https://blob.example/a.webp");
+    assert.deepEqual([en[1].image?.width, en[1].image?.height], [1200, 675]);
+    assert.equal(en[1].image?.caption, "See the chart below. (image text in Portuguese)");
+    assert.equal(en[1].image?.alt, en[1].image?.caption);
+    assert.equal(en[1].text, en[1].image?.caption);
+    assert.deepEqual(en[1].refs, []);
+    assert.equal(
+      en[2].image?.caption,
+      "The following chart illustrates our understanding. (image text in Portuguese)",
+    );
+    // Source blocks are not mutated by translation.
+    assert.equal(blocks[1].image.caption, "Observe o quadro abaixo.");
+
+    const es = applyBlockTranslations(
+      blocks,
+      segments,
+      refs,
+      ["Antes.", "Observe el cuadro siguiente.", undefined, "Después."],
+      "es",
+    );
+    assert.equal(es[1].image?.caption, "Observe el cuadro siguiente. (texto de la imagen en portugués)");
+    // Untranslated caption (partial warm-up) stays Portuguese, no note yet.
+    assert.equal(es[2].image?.caption, "O gráfico a seguir ilustra o nosso entendimento.");
   });
 });
