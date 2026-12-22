@@ -895,10 +895,10 @@ final class FundamentosScreenTests: XCTestCase {
         let view = table.makeView()
         XCTAssertEqual(view.accessibilityIdentifier, "fundamentos.reader.table")
         XCTAssertTrue(view.subviews.contains { $0 is UIScrollView })
-        // Lesson cache moved to v3 so flattened-table payloads are dropped.
+        // Lesson cache moved to v4 so image-less payloads are dropped.
         XCTAssertEqual(
             FundamentosLessonContentStore.directory.lastPathComponent,
-            "fundamentos-lessons-v3"
+            "fundamentos-lessons-v4"
         )
     }
 
@@ -921,6 +921,79 @@ final class FundamentosScreenTests: XCTestCase {
         let legacyDTO = try NativeAPIClient.decodeFundamentosLessonContent(data: Data(legacy.utf8))
         XCTAssertNil(legacyDTO.blocks)
         XCTAssertEqual(legacyDTO.paragraphs.first?.text, "Texto.")
+    }
+
+
+    func testReader_imageBlockRendersMeasuredAttachmentWithCaption() throws {
+        var content = Self.lessonContent()
+        content.blocks = [
+            .init(kind: "paragraph", text: "O gráfico a seguir ilustra o nosso entendimento.", refs: nil),
+            .init(
+                kind: "image",
+                text: "O gráfico a seguir ilustra o nosso entendimento.",
+                refs: [],
+                image: .init(
+                    url: "https://store.public.blob.vercel-storage.com/fundamentos/img/abc.webp",
+                    width: 579,
+                    height: 618,
+                    caption: "O gráfico a seguir ilustra o nosso entendimento.",
+                    alt: "O gráfico a seguir ilustra o nosso entendimento."
+                )
+            ),
+            .init(kind: "paragraph", text: "Depois do gráfico.", refs: nil),
+        ]
+        var opened: FundamentosImageAttachment?
+        let body = FundamentosLessonReaderViewController.attributedBody(
+            content: content, availableWidth: 358, onOpenImage: { opened = $0 }
+        )
+        let images = FundamentosLessonReaderViewController.imageAttachments(in: body)
+        XCTAssertEqual(images.count, 1)
+        let image = try XCTUnwrap(images.first)
+        // Aspect ratio reserved at the reading width, caption below it.
+        XCTAssertEqual(image.layout.imageWidth, 358, accuracy: 0.5)
+        XCTAssertEqual(image.layout.imageHeight, 358 * 618 / 579, accuracy: 0.5)
+        XCTAssertGreaterThan(image.layout.captionHeight, 0)
+        XCTAssertEqual(
+            image.bounds.height,
+            image.layout.imageHeight + FundamentosImageLayout.captionSpacing + image.layout.captionHeight,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(image.bounds.width, 358, accuracy: 0.5)
+        XCTAssertEqual(image.fallbackText, "O gráfico a seguir ilustra o nosso entendimento.")
+        // Surrounding flow is intact and the overlay view builds with
+        // the alt text as its accessibility label.
+        XCTAssertTrue(body.string.contains("Depois do gráfico."))
+        let view = image.makeView()
+        XCTAssertEqual(view.accessibilityIdentifier, "fundamentos.reader.image")
+        XCTAssertEqual(view.accessibilityLabel, "O gráfico a seguir ilustra o nosso entendimento.")
+        XCTAssertTrue(view.accessibilityTraits.contains(.image))
+        // Tap target is wired to the fullscreen viewer callback.
+        image.onOpen?(image)
+        XCTAssertTrue(opened === image)
+    }
+
+    func testReader_imagePayloadDecodesAndLegacyPayloadStillDecodes() throws {
+        let json = """
+        {"ok":true,"lesson":{"lessonKey":"L54","title":"Deus Triúno","author":null,"cycleNumber":4,"pdfUrl":null},
+         "paragraphs":[],"locale":"en","translationStatus":"translated","hasText":true,
+         "formatSource":"pdf",
+         "blocks":[{"kind":"image","text":"The following chart illustrates our understanding. (image text in Portuguese)","refs":[],
+           "image":{"url":"https://store.public.blob.vercel-storage.com/fundamentos/img/abc.webp","width":579,"height":618,
+                    "caption":"The following chart illustrates our understanding. (image text in Portuguese)",
+                    "alt":"The following chart illustrates our understanding. (image text in Portuguese)"}}]}
+        """
+        let dto = try NativeAPIClient.decodeFundamentosLessonContent(data: Data(json.utf8))
+        XCTAssertEqual(dto.blocks?.first?.kind, "image")
+        XCTAssertEqual(dto.blocks?.first?.image?.width, 579)
+        XCTAssertEqual(dto.blocks?.first?.image?.height, 618)
+        XCTAssertTrue(dto.blocks?.first?.image?.caption?.contains("image text in Portuguese") == true)
+        // A payload cached by an older build (no image field) still decodes.
+        let legacy = """
+        {"ok":true,"lesson":{"lessonKey":"L2","title":"Crescer","author":null,"cycleNumber":1,"pdfUrl":null},
+         "paragraphs":[{"text":"Texto.","page":null,"heading":false}],"locale":"pt"}
+        """
+        let legacyDTO = try NativeAPIClient.decodeFundamentosLessonContent(data: Data(legacy.utf8))
+        XCTAssertNil(legacyDTO.blocks)
     }
 
     func testImageLoader_diskCacheSurvivesMemoryReset() throws {
