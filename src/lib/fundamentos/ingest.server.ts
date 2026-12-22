@@ -8,7 +8,8 @@ import { fetchLessonCatalog, isIngestedKind, mapVideoToLesson, type FundLesson }
 import { chunkPdfPages, chunkTranscript, type CaptionSegment, type TextChunk } from "./chunk";
 import { fundConfig } from "./config";
 import { embedTexts } from "./embed.server";
-import { fetchPdfPages } from "./pdf.server";
+import { writeLessonBlocks } from "./blocks-store.server";
+import { fetchPdfBlocks, fetchPdfPages } from "./pdf.server";
 import { markSource, replaceChunks, upsertLessons, upsertSource } from "./store.server";
 import { CaptionsUnavailableError, fetchVideoCaptions } from "./youtube.server";
 
@@ -49,7 +50,21 @@ export async function ingestPdf(
   try {
     const pages = opts.pages ?? (await fetchPdfPages(lesson.pdfUrl)).pages;
     const chunks = chunkPdfPages(pages, `${lessonLabel(lesson)} · ${KIND_LABEL.pdf}`);
-    return await storeChunks(sql, sourceId, lesson.lessonKey, chunks, src.contentHash, src.status, !!opts.force);
+    const result = await storeChunks(sql, sourceId, lesson.lessonKey, chunks, src.contentHash, src.status, !!opts.force);
+    // Reader blocks from the PDF's own typography (the formatting source of
+    // truth), refreshed with the ingest. Best-effort: the lesson endpoint
+    // extracts on demand if this ever fails.
+    if (!opts.pages && result.status !== "failed") {
+      try {
+        const extracted = await fetchPdfBlocks(lesson.pdfUrl);
+        if (extracted.blocks.length) {
+          await writeLessonBlocks(sql, lesson.lessonKey, lesson.pdfUrl, extracted.pdfHash, extracted.blocks);
+        }
+      } catch (e) {
+        console.error("[fundamentos] lesson blocks extract failed", lesson.lessonKey, e);
+      }
+    }
+    return result;
   } catch (e) {
     await markSource(sql, sourceId, "failed", (e as Error).message);
     return { sourceId, status: "failed", chunks: 0, tokens: 0, error: (e as Error).message };
