@@ -2844,8 +2844,10 @@ extension NativeAPIClient {
         }
 
         struct Block: Codable, Equatable {
-            /// heading | subheading | paragraph | quote | highlight
+            /// heading | subheading | paragraph | quote | highlight | table
             var kind: String
+            /// For a table this is the paired-lines fallback ("cell — cell"
+            /// per row); the grid itself travels in `table`.
             var text: String
             var refs: [FundamentosBibleRefDTO]?
             /// Inline typography from the source PDF, in reading order;
@@ -2853,11 +2855,29 @@ extension NativeAPIClient {
             var spans: [Span]? = nil
             /// Numbered-circle list marker from the PDF ("01"..."07").
             var marker: String? = nil
+            /// Vector table from the apostila PDF (filled-rectangle cells).
+            /// Absent in payloads cached by older builds.
+            var table: Table? = nil
 
             struct Span: Codable, Equatable {
                 var text: String
                 /// Subset of ["strong", "emphasis"].
                 var marks: [String]? = nil
+            }
+
+            struct Table: Codable, Equatable {
+                /// First row is a header (green/caps in the source PDF).
+                var header: Bool
+                /// A row with a single cell in a multi-column table is a
+                /// merged title row spanning the full width.
+                var rows: [[Cell]]
+
+                struct Cell: Codable, Equatable {
+                    var text: String
+                    var spans: [Span]? = nil
+                    /// Bible references inside the cell, for note pills.
+                    var refs: [FundamentosBibleRefDTO]? = nil
+                }
             }
         }
     }
