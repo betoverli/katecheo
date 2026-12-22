@@ -36,3 +36,5 @@ Product note editing has **zero WKWebView**. See
 <!-- 22 Dec 2026: build 675 sign job cancelled in the macOS runner queue
      (simulator job green); this commit re-dispatches the iOS build so
      tables (#167) + images (#168) reach TestFlight. -->
+<!-- Build 676 sign job also cancelled after 15 min in the macOS queue
+     (simulator green again); re-dispatching once more. -->
