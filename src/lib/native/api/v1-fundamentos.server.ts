@@ -10,7 +10,15 @@ import { logUnanswered } from "@/lib/fundamentos/unanswered.server";
 import { buildFundCatalog, catalogVersion, type FundCatalog } from "@/lib/fundamentos/browse";
 import { catalogRows, isUndefinedColumn } from "@/lib/fundamentos/store.server";
 import { paragraphsFromChunks, type LessonParagraph } from "@/lib/fundamentos/lesson-content";
-import { blocksFromParagraphs, type LessonBlock } from "@/lib/fundamentos/lesson-blocks";
+import type { LessonBlock } from "@/lib/fundamentos/lesson-blocks";
+import { readLessonBlocks, writeLessonBlocks } from "@/lib/fundamentos/blocks-store.server";
+import { fetchPdfBlocks } from "@/lib/fundamentos/pdf.server";
+import { findAnswerBibleRefs } from "@/lib/fundamentos/refs";
+import {
+  BLOCK_TRANSLATE_CACHE_PREFIX,
+  decodeTranslatedSpans,
+  encodeSpansForTranslation,
+} from "@/lib/fundamentos/translate-blocks";
 import { sourceHash, type TranslationStatus } from "@/lib/fundamentos/translate";
 import { translateTexts } from "@/lib/fundamentos/translate.server";
 import {
@@ -253,11 +261,14 @@ export type FundLessonContent = {
   hasText: boolean;
   paragraphs: LessonParagraph[];
   /**
-   * Formatted reader blocks (headings, quotes, highlights, readable
-   * paragraphs) derived from the final text, with Bible refs located for
-   * note-style pills. `paragraphs` stays for older app builds.
+   * Formatted reader blocks extracted from the source PDF's typography
+   * (headings, quotes, lists, tables, emphasis spans, markers), with
+   * Bible refs located for note-style pills. Empty when the lesson has
+   * no reachable PDF. `paragraphs` stays for older app builds.
    */
   blocks: LessonBlock[];
+  /** "pdf" = blocks carry the apostila's own formatting; "unavailable" = no PDF. */
+  formatSource: "pdf" | "unavailable";
 };
 
 type LessonContentRow = {
@@ -292,10 +303,22 @@ async function lessonContentRow(sql: Sql, lessonKey: string): Promise<LessonCont
 }
 
 /**
- * Native lesson reading: the apostila text rebuilt from its PDF chunks,
- * translated segment-by-segment when locale is en/es (cached in
- * fund_translations; Portuguese fallback per segment on any failure).
- * Public, like the catalog: the PDFs themselves are public content.
+ * Native lesson reading, formatted from the source PDF.
+ *
+ * The Portuguese blocks come from the apostila PDF's own typography
+ * (pdf-blocks.ts, cached in fund_lesson_blocks) and are canonical for
+ * every locale: en/es translate block by block with inline-emphasis
+ * markers preserved (translate-blocks.ts), then references are re-scanned
+ * in the target language so pills stay tappable with localised book
+ * names. Block translations use a versioned cache key, so the old
+ * paragraph-pipeline cache — which lost/mangled formatting — is never
+ * served again; the pre-warm script regenerates it within the daily
+ * budget (each request still generates only a bounded slice).
+ *
+ * When a lesson has no PDF, or the PDF is unreachable, blocks come back
+ * empty with formatSource "unavailable" and the plain chunk paragraphs
+ * are served for older builds — no guessed formatting is presented as
+ * the apostila's. Public, like the catalog: the PDFs are public content.
  */
 export async function fundamentosLesson(
   lessonKeyRaw: string,
@@ -310,24 +333,81 @@ export async function fundamentosLesson(
     const db = sql ?? (await getSql());
     const lesson = await lessonContentRow(db, lessonKey);
     if (!lesson) return { status: 404, body: { ok: false, error: "lesson_not_found" } };
-    const chunks = await db<{ ord: number; body: string; page: number | null }>`
-      select c.ord, c.body, c.page
-      from fund_chunks c join fund_sources s on s.id = c.source_id
-      where c.lesson_key = ${lessonKey} and s.kind = 'pdf'
-      order by c.ord`;
-    const paragraphs = paragraphsFromChunks(chunks);
-    const version = sourceHash(paragraphs.map((p) => p.text).join("\n")).slice(0, 16);
 
-    // Title/description/cycle title travel with the paragraphs in one
-    // translation pass so the reader header matches the body language.
+    // Canonical Portuguese blocks from the PDF (stored, or extracted now).
+    let sourceBlocks: LessonBlock[] = [];
+    let formatSource: FundLessonContent["formatSource"] = "unavailable";
+    if (lesson.pdf_url) {
+      sourceBlocks = (await readLessonBlocks(db, lessonKey, lesson.pdf_url).catch(() => null)) ?? [];
+      if (!sourceBlocks.length) {
+        try {
+          const extracted = await fetchPdfBlocks(lesson.pdf_url);
+          sourceBlocks = extracted.blocks;
+          if (sourceBlocks.length) {
+            await writeLessonBlocks(db, lessonKey, lesson.pdf_url, extracted.pdfHash, sourceBlocks).catch((error: unknown) =>
+              console.error("[fundamentos] lesson blocks store failed", error),
+            );
+          }
+        } catch (error) {
+          console.error("[fundamentos] lesson PDF extraction failed", lessonKey, error);
+        }
+      }
+      if (sourceBlocks.length) formatSource = "pdf";
+    }
+
+    // Plain paragraphs stay for older app builds (and as the honest
+    // fallback when no PDF formatting is available).
+    let paragraphs: LessonParagraph[] = [];
+    if (!sourceBlocks.length) {
+      const chunks = await db<{ ord: number; body: string; page: number | null }>`
+        select c.ord, c.body, c.page
+        from fund_chunks c join fund_sources s on s.id = c.source_id
+        where c.lesson_key = ${lessonKey} and s.kind = 'pdf'
+        order by c.ord`;
+      paragraphs = paragraphsFromChunks(chunks);
+    }
+    const version = sourceHash(
+      sourceBlocks.length ? sourceBlocks.map((b) => `${b.kind}:${b.text}`).join("\n") : paragraphs.map((p) => p.text).join("\n"),
+    ).slice(0, 16);
+
+    // Header (title/description/cycle) keeps the existing translation
+    // cache; blocks translate separately under the versioned cache key.
     const header = [lesson.title, lesson.description ?? "", lesson.cycle_title ?? ""];
-    const result = await translateTexts(
-      db,
-      [...header, ...paragraphs.map((p) => p.text)],
-      locale,
-    );
-    const [title, description, cycleTitle] = result.texts;
-    const bodyTexts = result.texts.slice(header.length);
+    const headerResult = await translateTexts(db, header, locale);
+    const [title, description, cycleTitle] = headerResult.texts;
+
+    let blocks: LessonBlock[] = sourceBlocks;
+    let translationStatus: TranslationStatus = headerResult.status;
+    if (locale !== "pt" && sourceBlocks.length) {
+      const segments = sourceBlocks.map((b) => encodeSpansForTranslation(b.spans, b.text));
+      const result = await translateTexts(db, segments, locale, {
+        cacheKeyPrefix: BLOCK_TRANSLATE_CACHE_PREFIX,
+      });
+      translationStatus = result.status;
+      blocks = sourceBlocks.map((block, i) => {
+        const translated = result.texts[i];
+        if (!translated || translated === segments[i]) return block;
+        const decoded = decodeTranslatedSpans(translated);
+        if (!decoded.text) return block;
+        return {
+          ...block,
+          text: decoded.text,
+          spans: decoded.spans,
+          refs: findAnswerBibleRefs(decoded.text, locale),
+        };
+      });
+    } else if (locale !== "pt" && paragraphs.length) {
+      const result = await translateTexts(db, paragraphs.map((p) => p.text), locale);
+      translationStatus = result.status;
+      paragraphs = paragraphs.map((p, i) => ({ ...p, text: result.texts[i] ?? p.text }));
+    }
+    if (sourceBlocks.length) {
+      paragraphs = blocks.map((b) => ({
+        text: b.marker ? `${b.marker} ${b.text}` : b.text,
+        page: null,
+        heading: b.kind === "heading" || b.kind === "subheading",
+      }));
+    }
 
     return {
       status: 200,
@@ -346,17 +426,12 @@ export async function fundamentosLesson(
           thumbUrl: lesson.thumb_url,
         },
         locale,
-        translationStatus: result.status,
+        translationStatus,
         version,
-        hasText: paragraphs.length > 0,
-        paragraphs: paragraphs.map((p, i) => ({ ...p, text: bodyTexts[i] ?? p.text })),
-        // Blocks are derived after translation, so the translation cache
-        // (keyed by the paragraph segments above) is untouched.
-        blocks: blocksFromParagraphs(
-          paragraphs.map((p, i) => ({ text: bodyTexts[i] ?? p.text, heading: p.heading })),
-          locale,
-          { author: lesson.author },
-        ),
+        hasText: blocks.length > 0 || paragraphs.length > 0,
+        formatSource,
+        paragraphs,
+        blocks,
       },
     };
   } catch (error) {

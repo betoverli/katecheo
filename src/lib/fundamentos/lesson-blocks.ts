@@ -24,11 +24,21 @@ import { findAnswerBibleRefs, type AnswerBibleRef } from "./refs";
 
 export type LessonBlockKind = "heading" | "subheading" | "paragraph" | "quote" | "highlight";
 
+/** Inline typography from the source PDF, in reading order; joins to `text`. */
+export type LessonSpan = {
+  text: string;
+  marks?: Array<"strong" | "emphasis">;
+};
+
 export type LessonBlock = {
   kind: LessonBlockKind;
   text: string;
   /** Bible references inside `text` (UTF-16 offsets), for note-style pills. */
   refs: AnswerBibleRef[];
+  /** Inline strong/emphasis spans from the PDF (absent in legacy blocks). */
+  spans?: LessonSpan[];
+  /** Numbered-circle list marker from the PDF ("01".."07"), when present. */
+  marker?: string;
 };
 
 export type LessonBlockInput = { text: string; heading?: boolean };

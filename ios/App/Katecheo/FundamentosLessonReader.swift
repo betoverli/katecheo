@@ -13,6 +13,8 @@ typealias FundamentosLessonContent = NativeAPIClient.FundamentosLessonContentDTO
 // MARK: - Lesson content cache (memory + disk)
 
 /// One JSON file per lesson + locale in Caches; the network refresh replaces both.
+/// v2: blocks now come from the source PDF's typography (spans/markers);
+/// v1 payloads carried the rejected heuristic formatting.
 /// Keyed by locale because the same lesson reads differently in pt/en/es.
 @MainActor
 enum FundamentosLessonContentStore {
@@ -25,7 +27,7 @@ enum FundamentosLessonContentStore {
         if let testing_directory { return testing_directory }
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("fundamentos-lessons-v1", isDirectory: true)
+        return base.appendingPathComponent("fundamentos-lessons-v2", isDirectory: true)
     }
 
     private static func memoryKey(lessonKey: String, locale: String) -> String {
@@ -561,6 +563,12 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
             style.paragraphSpacing = 10
         }
 
+        // Numbered-circle list items ("01"..."07" in the apostila margin)
+        // hang under their marker, like a note list.
+        if block.marker != nil {
+            style.firstLineHeadIndent = 0
+            style.headIndent = 34
+        }
         var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: color,
@@ -570,7 +578,26 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         let out = NSMutableAttributedString(string: text, attributes: attrs)
         let ns = text as NSString
 
-        if block.kind == "paragraph" {
+        // Inline typography from the source PDF: strong/emphasis spans in
+        // reading order, joining to `text`. When present they replace the
+        // legacy text heuristics below — the apostila already decided.
+        if let spans = block.spans, !spans.isEmpty {
+            var offset = 0
+            for span in spans {
+                let length = (span.text as NSString).length
+                defer { offset += length }
+                guard length > 0, offset + length <= ns.length else { continue }
+                let range = NSRange(location: offset, length: length)
+                let marks = Set(span.marks ?? [])
+                if marks.contains("strong") && marks.contains("emphasis") {
+                    out.addAttribute(.font, value: KCDesign.preferred(.body, weight: .semibold).italic(), range: range)
+                } else if marks.contains("strong") {
+                    out.addAttribute(.font, value: KCDesign.preferred(.body, weight: .semibold), range: range)
+                } else if marks.contains("emphasis") {
+                    out.addAttribute(.font, value: font.italic(), range: range)
+                }
+            }
+        } else if block.kind == "paragraph" {
             // Emphasis the apostila set in italics survives as quoted spans;
             // a short lead-in before a colon reads as the note bold lead-in.
             if let regex = try? NSRegularExpression(pattern: "“[^”]{2,240}”") {
@@ -612,6 +639,13 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
                 with: NoteDocumentCodec.bibleRefPill(payload: payload, base: attrs)
             )
             nextStart = range.location
+        }
+        // Marker last, so pill offsets above stay valid.
+        if let marker = block.marker, !marker.isEmpty {
+            var markerAttrs = attrs
+            markerAttrs[.font] = KCDesign.preferred(.body, weight: .semibold)
+            markerAttrs[.foregroundColor] = KCDesign.accent
+            out.insert(NSAttributedString(string: "\(marker)  ", attributes: markerAttrs), at: 0)
         }
         return out
     }

@@ -10,6 +10,9 @@ import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 import { applyLiveDedup, liveDedupApplies, liveDedupThreshold } from "./live-dedup.ts";
 import { isHeadingParagraph, paragraphsFromChunks } from "./lesson-content.ts";
 import { blocksFromParagraphs } from "./lesson-blocks.ts";
+import { blocksFromPdfPages, type PdfPageItems, type PdfTextItem } from "./pdf-blocks.ts";
+import { findAnswerBibleRefs } from "./refs.ts";
+import { BLOCK_TRANSLATE_CACHE_PREFIX, decodeTranslatedSpans, encodeSpansForTranslation } from "./translate-blocks.ts";
 import { planBatches, sourceHash, translateSegments, validateTranslations, type TranslateDeps } from "./translate.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
@@ -581,5 +584,165 @@ describe("fundamentos translation", () => {
     assert.equal(out.status, "partial");
     assert.equal(out.texts[0], long);
     assert.equal(out.texts[1], "Faith");
+  });
+});
+
+describe("fundamentos bible reference scanner (apostila shapes)", () => {
+  const refs = (text: string, locale: "pt" | "en" | "es" = "pt") =>
+    findAnswerBibleRefs(text, locale).map((r) => `${r.text}=${r.bookId} ${r.chapter}:${r.verseStart ?? ""}-${r.verseEnd ?? ""}`);
+
+  it("pills every shape the L2/L3 audit found unpilled", () => {
+    // L2 complementary reading, verbatim shapes.
+    assert.deepEqual(
+      refs("Fp 1:6|Ef 4:11-16|Mt 22:29|1 Tm 5:17|Hb 12:1-2 2 Tm 1:13-14|2 Tm 3:15|2 Tm 4:4|Mt 7:24|Ez 33:31|Cl 3:16 Hb 3:12,13|Jo 14:26|Atos 10|1 Co 8:3|1 Co 15:10|Mt 5,6 e 7"),
+      [
+        "Fp 1:6=PHP 1:6-6", "Ef 4:11-16=EPH 4:11-16", "Mt 22:29=MAT 22:29-29",
+        "1 Tm 5:17=1TI 5:17-17", "Hb 12:1-2=HEB 12:1-2", "2 Tm 1:13-14=2TI 1:13-14",
+        "2 Tm 3:15=2TI 3:15-15", "2 Tm 4:4=2TI 4:4-4", "Mt 7:24=MAT 7:24-24",
+        "Ez 33:31=EZK 33:31-31", "Cl 3:16=COL 3:16-16", "Hb 3:12=HEB 3:12-12",
+        "13=HEB 3:13-13", "Jo 14:26=JHN 14:26-26", "Atos 10=ACT 10:-",
+        "1 Co 8:3=1CO 8:3-3", "1 Co 15:10=1CO 15:10-10",
+        "Mt 5=MAT 5:-", "6=MAT 6:-", "7=MAT 7:-",
+      ],
+    );
+    assert.deepEqual(refs("O versículo 16 de Efésios capítulo 4 nos ensina."), ["versículo 16 de Efésios capítulo 4=EPH 4:16-16"]);
+    assert.deepEqual(refs("Em Efésios 4.11-12 e Tiago 1:19-25 (Tg 1:25)."), [
+      "Efésios 4.11-12=EPH 4:11-12", "Tiago 1:19-25=JAS 1:19-25", "Tg 1:25=JAS 1:25-25",
+    ]);
+    assert.deepEqual(refs("Sl 139:17,18; Jó 20:2,3; At 20:20, 27, 31; Apocalipse 5:1-7,8-13,14"), [
+      "Sl 139:17=PSA 139:17-17", "18=PSA 139:18-18", "Jó 20:2=JOB 20:2-2", "3=JOB 20:3-3",
+      "At 20:20=ACT 20:20-20", "27=ACT 20:27-27", "31=ACT 20:31-31",
+      "Apocalipse 5:1-7=REV 5:1-7", "8-13=REV 5:8-13", "14=REV 5:14-14",
+    ]);
+    assert.deepEqual(refs("Rm 8:1; 12:2 e Gn 1:26-2:3 e I João 4:10"), [
+      "Rm 8:1=ROM 8:1-1", "12:2=ROM 12:2-2", "Gn 1:26-2:3=GEN 1:26-31", "I João 4:10=1JN 4:10-10",
+    ]);
+    assert.deepEqual(refs("GÊNESES 1 DEUS INICIA O SEU PROPÓSITO"), ["GÊNESES 1=GEN 1:-"]);
+  });
+
+  it("pills translated shapes and resolves aliases per locale", () => {
+    assert.deepEqual(refs("Ephesians chapter 4, verse 16; Matt 5,6 and 7; Heb 3:12,13", "en"), [
+      "Ephesians chapter 4, verse 16=EPH 4:16-16", "Matt 5=MAT 5:-", "6=MAT 6:-", "7=MAT 7:-",
+      "Heb 3:12=HEB 3:12-12", "13=HEB 3:13-13",
+    ]);
+    assert.deepEqual(refs("El versículo 16 de Efesios capítulo 4; 1 Ti 5:17; Jn 14:26; Mt 5,6 y 7", "es"), [
+      "versículo 16 de Efesios capítulo 4=EPH 4:16-16", "1 Ti 5:17=1TI 5:17-17",
+      "Jn 14:26=JHN 14:26-26", "Mt 5=MAT 5:-", "6=MAT 6:-", "7=MAT 7:-",
+    ]);
+    assert.deepEqual(refs("Jn 1:1", "pt"), ["Jn 1:1=JON 1:1-1"]); // Jonas in pt
+  });
+
+  it("does not pill lesson numbers, dates or graphic labels", () => {
+    assert.deepEqual(refs("Lição 2, página 3, ano 2026, QUADRO 1 - textos, 01 Amplitude, capítulo 4, versículo 13"), []);
+    assert.deepEqual(refs("Efésios 99:1 e Salmos 151:1"), []); // out of bounds
+  });
+});
+
+describe("fundamentos PDF-structured blocks", () => {
+  // Synthetic apostila page with the audited typography: light sans body,
+  // bold headings/lead-ins, serif-italic scripture, margin list markers,
+  // centred caps table cells, footer boilerplate.
+  const item = (str: string, font: string, x: number, y: number, h = 9): PdfTextItem => ({
+    str,
+    font,
+    family: font === "serif" ? "serif" : "sans-serif",
+    ascent: font === "bold" ? 1.076 : font === "serif" ? 0.75 : 0.968,
+    x,
+    y,
+    w: str.length * (font === "bold" ? 5.2 : font === "italic" ? 4.82 : 4.6) * (h / 9),
+    h,
+  });
+  const page: PdfPageItems = {
+    page: 2,
+    width: 420,
+    height: 595,
+    items: [
+      item("1) Aprendendo a crescer", "bold", 57, 520, 11),
+      item("Amplitude. ", "bold", 57, 500),
+      item("Deus quer falar ao seu coração com uma palavra infi-", "body", 110, 500),
+      item("nita e ", "body", 57, 489),
+      item("eterna", "italic", 90, 489),
+      item(" para você (1 Tm 5:17).", "body", 122, 489),
+      item("“Sede cumpridores da palavra e não somente ouvintes.”", "serif", 57, 462),
+      item("Tg 1:25", "serif", 330, 451),
+      item("01", "bold", 57, 425, 11),
+      item("Aprender: conhecer a Palavra de Deus.", "body", 95, 430),
+      item("QUADRO 1 - PARALELO", "bold", 57, 400),
+      item("UNIDADE DA FÉ", "regular", 90, 380, 8),
+      item("VENTO DE DOUTRINA", "regular", 240, 380, 8),
+      item("CONCLUSÃO", "bold", 57, 350),
+      item("Fundamentos | Lição 02", "body", 57, 28, 7),
+      item("pág 2", "body", 380, 28, 7),
+    ],
+  };
+
+  it("recovers headings, quotes, markers, tables and emphasis from typography", () => {
+    const blocks = blocksFromPdfPages([page], "pt");
+    assert.deepEqual(blocks.map((b) => b.kind), ["subheading", "paragraph", "quote", "paragraph", "heading", "highlight", "heading"]);
+    assert.equal(blocks[0].text, "1) Aprendendo a crescer");
+    // Hyphenation rejoined, bold lead-in and italic span preserved, pill found.
+    assert.equal(blocks[1].text, "Amplitude. Deus quer falar ao seu coração com uma palavra infinita e eterna para você (1 Tm 5:17).");
+    assert.deepEqual(blocks[1].spans?.filter((s) => s.marks), [
+      { text: "Amplitude. ", marks: ["strong"] },
+      { text: "eterna", marks: ["emphasis"] },
+    ]);
+    assert.deepEqual(blocks[1].refs.map((r) => r.text), ["1 Tm 5:17"]);
+    assert.equal(blocks[2].text, "“Sede cumpridores da palavra e não somente ouvintes.” Tg 1:25");
+    assert.deepEqual(blocks[2].refs.map((r) => r.bookId), ["JAS"]);
+    assert.equal(blocks[3].marker, "01");
+    assert.equal(blocks[3].text, "Aprender: conhecer a Palavra de Deus.");
+    assert.equal(blocks[5].text, "UNIDADE DA FÉ — VENTO DE DOUTRINA");
+    assert.equal(blocks[6].text, "CONCLUSÃO");
+    // Spans always join back to the block text.
+    for (const block of blocks) assert.equal(block.spans?.map((s) => s.text).join(""), block.text);
+  });
+});
+
+describe("fundamentos block translation markers", () => {
+  it("round-trips strong/emphasis through a segment", () => {
+    const spans = [
+      { text: "A palavra " },
+      { text: "katartismos", marks: ["strong" as const] },
+      { text: " aparece " },
+      { text: "uma vez", marks: ["emphasis" as const] },
+      { text: "." },
+    ];
+    const encoded = encodeSpansForTranslation(spans, spans.map((s) => s.text).join(""));
+    assert.equal(encoded, "A palavra [[strong]]katartismos[[/strong]] aparece [[emphasis]]uma vez[[/emphasis]].");
+    const decoded = decodeTranslatedSpans("The word [[strong]]katartismos[[/strong]] appears [[emphasis]]once[[/emphasis]].");
+    assert.equal(decoded.text, "The word katartismos appears once.");
+    assert.deepEqual(decoded.spans.filter((s) => s.marks), [
+      { text: "katartismos", marks: ["strong"] },
+      { text: "once", marks: ["emphasis"] },
+    ]);
+  });
+
+  it("mangled markers fall back to a plain span, text intact", () => {
+    const decoded = decodeTranslatedSpans("The word [[strong]]katartismos appears once.");
+    assert.equal(decoded.text, "The word katartismos appears once.");
+    assert.deepEqual(decoded.spans, [{ text: "The word katartismos appears once." }]);
+  });
+
+  it("versioned cache prefix invalidates old-pipeline translations", async () => {
+    const cache = new Map<string, string>();
+    const makeDeps = (): TranslateDeps => ({
+      readCache: async (hashes) => new Map(hashes.filter((h) => cache.has(h)).map((h) => [h, cache.get(h)!])),
+      writeCache: async (rows) => { for (const row of rows) cache.set(row.hash, row.text); },
+      generate: async (segments) => segments.map((s) => `EN: ${s}`),
+      budgetAllowed: async () => true,
+    });
+    const segment = "[[strong]]Amplitude.[[/strong]] Deus quer falar.";
+    const old = await translateSegments([segment], "en", makeDeps());
+    assert.equal(old.texts[0], `EN: ${segment}`);
+    // Same segment under the block prefix must not hit the old cache entry.
+    let generated = 0;
+    const deps = makeDeps();
+    const counting: TranslateDeps = { ...deps, generate: async (segments) => { generated++; return segments.map((s) => `EN2: ${s}`); } };
+    const fresh = await translateSegments([segment], "en", counting, { cacheKeyPrefix: BLOCK_TRANSLATE_CACHE_PREFIX });
+    assert.equal(generated, 1);
+    assert.equal(fresh.texts[0], `EN2: ${segment}`);
+    const again = await translateSegments([segment], "en", counting, { cacheKeyPrefix: BLOCK_TRANSLATE_CACHE_PREFIX });
+    assert.equal(generated, 1); // now cached under the new key
+    assert.equal(again.texts[0], `EN2: ${segment}`);
   });
 });

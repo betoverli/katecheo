@@ -2810,6 +2810,9 @@ extension NativeAPIClient {
         /// in payloads cached by older builds — the reader then falls back
         /// to `paragraphs` until the refresh lands.
         var blocks: [Block]? = nil
+        /// "pdf" when blocks carry the apostila's own formatting;
+        /// "unavailable" when the lesson has no reachable PDF.
+        var formatSource: String? = nil
         var locale: String?
         var translationStatus: String?
         var hasText: Bool?
@@ -2845,6 +2848,17 @@ extension NativeAPIClient {
             var kind: String
             var text: String
             var refs: [FundamentosBibleRefDTO]?
+            /// Inline typography from the source PDF, in reading order;
+            /// the spans join to `text`. Absent in legacy payloads.
+            var spans: [Span]? = nil
+            /// Numbered-circle list marker from the PDF ("01"..."07").
+            var marker: String? = nil
+
+            struct Span: Codable, Equatable {
+                var text: String
+                /// Subset of ["strong", "emphasis"].
+                var marks: [String]? = nil
+            }
         }
     }
 
