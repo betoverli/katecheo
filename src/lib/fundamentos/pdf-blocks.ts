@@ -36,16 +36,27 @@
  * footers must not eat cell text — before this, mixed-case tables lost
  * 25–51% of their cell words). Audit of all 146 PDFs (21 Dec 2026):
  * vector tables in L1, L2, L3, L5, L9, L13, L54, L55, L99, L101–L104;
- * L5's only candidate is a callout panel, not a table. Rasterised tables
- * (L18, L89–L91) are images and stay absent until the image phase.
+ * L5's only candidate is a callout panel, not a table.
+ *
+ * Images: content pictures (diagrams, rasterised tables L18/L89–L91,
+ * the L71 illustration) are painted image XObjects. pdf.server.ts reads
+ * their placements from the operator list, re-encodes the pixels to
+ * WebP, hosts them on Vercel Blob and feeds the resolved URLs back in
+ * as page images; this module only decides where each image block sits
+ * in the reading order (page, then vertical position — a wrapped
+ * diagram like L54's lands after the paragraph it wraps) and derives
+ * its caption from the neighbouring source text. Template pictures
+ * (cover, page-2 header/avatars, back cover) never reach this module:
+ * the audit of all 146 PDFs found content images only on interior
+ * pages, 26 of them in 11 lessons, and zero decorative ones.
  */
 
 import type { Locale } from "../bible/books";
-import { tableBlockText, type LessonBlock, type LessonBlockKind, type LessonSpan, type LessonTableCell } from "./lesson-blocks";
+import { imageBlockText, tableBlockText, type LessonBlock, type LessonBlockKind, type LessonImage, type LessonSpan, type LessonTableCell } from "./lesson-blocks";
 import { findAnswerBibleRefs } from "./refs";
 
 /** Bump when extraction changes so stored blocks are regenerated. */
-export const PDF_BLOCKS_VERSION = 2;
+export const PDF_BLOCKS_VERSION = 3;
 
 export type PdfTextItem = {
   str: string;
@@ -65,6 +76,8 @@ export type PdfPageItems = {
   items: PdfTextItem[];
   /** Filled rectangles from the page operator list (table-cell candidates). */
   cells?: PdfCellRect[];
+  /** Content images already hosted (URL + encoded size), with placement. */
+  images?: PdfPageImage[];
 };
 
 /**
@@ -237,6 +250,119 @@ export function cellRectsFromOperatorList(list: PdfOperatorList, ops: PdfOps): P
   return rects;
 }
 
+/**
+ * A painted image on a page, in PDF coordinates (origin bottom-left,
+ * y up): the axis-aligned box the unit square lands in under the
+ * current transform. `id` is the pdf.js object id for image XObjects;
+ * inline images carry their pixels directly instead.
+ */
+export type PdfImagePlacement = {
+  id: string | null;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  inline?: { width: number; height: number; data: Uint8Array | Uint8ClampedArray; kind: number };
+};
+
+/** A content image resolved to its hosted URL, ready to become a block. */
+export type PdfPageImage = {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  url: string;
+  /** Encoded pixel dimensions (aspect ratio for the reader). */
+  width: number;
+  height: number;
+};
+
+/**
+ * Template vs content, by page — the audit's classification, verified
+ * against all 146 apostila PDFs: page 1 is the cover (+ logo), page 2
+ * the header banner and teacher avatar(s), the last page the back
+ * cover (+ social icons); every painted image on an interior page is
+ * teaching content (26 in 11 lessons, none decorative). A size or
+ * position heuristic would risk dropping a future small diagram; the
+ * template is fixed by page, so the page is the signal.
+ */
+export function isContentImagePage(page: number, totalPages: number): boolean {
+  return page > 2 && page < totalPages;
+}
+
+/**
+ * Painted images from a page operator list, with placement. Tracks the
+ * current transform across save/restore and form XObjects, like
+ * cellRectsFromOperatorList. Image masks (stencils painted in the fill
+ * colour) are not pictures and are skipped; the audit found only
+ * paintImageXObject in the apostilas.
+ */
+export function imagePlacementsFromOperatorList(list: PdfOperatorList, ops: PdfOps): PdfImagePlacement[] {
+  const placements: PdfImagePlacement[] = [];
+  const seen = new Set<string>();
+  let ctm: Matrix = IDENTITY;
+  const stack: Matrix[] = [];
+
+  for (let i = 0; i < list.fnArray.length; i++) {
+    const fn = list.fnArray[i];
+    const args = list.argsArray[i] ?? [];
+    if (fn === ops.save || fn === ops.paintFormXObjectBegin) {
+      stack.push(ctm);
+      if (fn === ops.paintFormXObjectBegin) {
+        const matrix = asMatrix(args[0]);
+        if (matrix) ctm = compose(ctm, matrix);
+      }
+    } else if (fn === ops.restore || fn === ops.paintFormXObjectEnd) {
+      ctm = stack.pop() ?? ctm;
+    } else if (fn === ops.transform) {
+      const matrix = asMatrix(args);
+      if (matrix) ctm = compose(ctm, matrix);
+    } else if (fn === ops.paintImageXObject || fn === ops.paintInlineImageXObject) {
+      // PDF images paint into the unit square under the CTM.
+      const corners = [
+        [0, 0],
+        [0, 1],
+        [1, 0],
+        [1, 1],
+      ].map(([x, y]) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]]);
+      const xs = corners.map((c) => c[0]);
+      const ys = corners.map((c) => c[1]);
+      const box = {
+        x0: Math.min(...xs),
+        y0: Math.min(...ys),
+        x1: Math.max(...xs),
+        y1: Math.max(...ys),
+      };
+      if (box.x1 - box.x0 < 1 || box.y1 - box.y0 < 1) continue;
+      let placement: PdfImagePlacement | null = null;
+      if (fn === ops.paintImageXObject && typeof args[0] === "string") {
+        placement = {
+          id: args[0],
+          ...box,
+          pixelWidth: typeof args[1] === "number" ? args[1] : 0,
+          pixelHeight: typeof args[2] === "number" ? args[2] : 0,
+        };
+      } else if (fn === ops.paintInlineImageXObject) {
+        const img = args[0] as PdfImagePlacement["inline"] | undefined;
+        if (img && img.width > 0 && img.height > 0 && img.data) {
+          placement = { id: null, ...box, pixelWidth: img.width, pixelHeight: img.height, inline: img };
+        }
+      }
+      if (!placement) continue;
+      // The same image overpainted at the same spot is one picture.
+      const key = [placement.id ?? "inline", box.x0, box.y0, box.x1, box.y1]
+        .map((v) => (typeof v === "number" ? Math.round(v * 10) : v))
+        .join(",");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      placements.push(placement);
+    }
+  }
+  return placements;
+}
+
 type FontClass = "body" | "strong" | "emphasis" | "serif";
 
 type FontStats = {
@@ -365,7 +491,7 @@ function isBoilerplate(line: Line): boolean {
   return false;
 }
 
-type RawKind = Exclude<LessonBlockKind, "table"> | "caps" | "strongline" | "emphasispara";
+type RawKind = Exclude<LessonBlockKind, "table" | "image"> | "caps" | "strongline" | "emphasispara";
 type RawBlock = { kind: RawKind; lines: Line[]; marker: string | null };
 
 function kindOf(line: Line): RawKind {
@@ -689,7 +815,6 @@ function tablesFromPage(
   return { tables, consumed };
 }
 
-
 /**
  * Centred caps lines that are not a vector table (stacked 1-column
  * groups, single highlight boxes, bordered callouts): paired by row as
@@ -767,7 +892,7 @@ function blockFromLines(block: RawBlock, locale: Locale): LessonBlock | null {
   const text = spans.map((s) => s.text).join("");
   if (!text) return null;
 
-  let kind: Exclude<LessonBlockKind, "table">;
+  let kind: Exclude<LessonBlockKind, "table" | "image">;
   const strongChars = spans.filter((s) => s.marks?.includes("strong")).reduce((n, s) => n + s.text.trim().length, 0);
   const emphasisChars = spans.filter((s) => s.marks?.includes("emphasis")).reduce((n, s) => n + s.text.trim().length, 0);
   if (block.kind === "strongline") {
@@ -836,6 +961,54 @@ function splitLongBlock(block: LessonBlock, locale: Locale): LessonBlock[] {
     }
     return { ...block, text, spans: normalizeSpans(sliced), refs: findAnswerBibleRefs(text, locale) };
   });
+}
+
+/**
+ * Caption for a content image, derived from the source text around it —
+ * the apostilas carry no formal captions; the title is inside the
+ * picture or in the sentence that points at it ("O gráfico a seguir
+ * ilustra…", "Observe o quadro abaixo…"). Prefer that anchor sentence
+ * from the block right before the image; otherwise the nearest
+ * heading/highlight above it (the L25 diagrams sit under numbered
+ * questions); otherwise a plain generic label. Never invented content.
+ */
+function imageCaption(neighbours: LessonBlock[], at: number): string {
+  const anchor = /\b(imagem|gr[aá]fico|quadro|figura|diagrama|ilustra\w*)\b/i;
+  const pointing = /\b(observe|observemos|veja|vejamos|mostrando|mostra)\b[^.!?]*\b(abaixo|a seguir|seguinte)\b/i;
+  const prev = neighbours[at - 1];
+  if (prev && prev.kind !== "image" && prev.kind !== "table") {
+    const sentences = prev.text.match(/[^.!?…]+[.!?…:]?/g) ?? [];
+    for (const sentence of sentences) {
+      const clean = sentence.replace(/\s+/g, " ").trim();
+      // A lowercase start is a page-break fragment, not a sentence.
+      if (clean.length >= 12 && clean.length <= 200 && /^[\p{Lu}\d"“«]/u.test(clean) && (anchor.test(clean) || pointing.test(clean))) {
+        return clean.replace(/:$/, ".");
+      }
+    }
+  }
+  const generic = /^(resumindo|conclus[aã]o|considere atentamente|introdu[cç][aã]o)\b/i;
+  // A short standalone line right before the picture is its title in
+  // the apostila ("Esquema dos seis momentos", L24).
+  if (prev && prev.kind === "paragraph") {
+    const title = prev.text.replace(/\s+/g, " ").trim();
+    if (title.length >= 8 && title.length <= 60 && /^[\p{Lu}\d"“«]/u.test(title) && !generic.test(title) && !/[.!?…]$/.test(title)) {
+      return title;
+    }
+  }
+  for (let i = at - 1; i >= Math.max(0, at - 24); i--) {
+    const block = neighbours[i];
+    if (!block || block.kind === "image") continue;
+    if ((block.kind === "heading" || block.kind === "subheading" || block.kind === "highlight") && block.text.trim().length >= 12 && !generic.test(block.text.trim())) {
+      return block.text.trim().replace(/^\d{1,2}[.)]?\s+/, "");
+    }
+  }
+  for (let i = at; i < Math.min(neighbours.length, at + 4); i++) {
+    const block = neighbours[i];
+    if (block && (block.kind === "heading" || block.kind === "subheading") && block.text.trim().length >= 12 && !generic.test(block.text.trim())) {
+      return block.text.trim().replace(/^\d{1,2}[.)]?\s+/, "");
+    }
+  }
+  return "Imagem da apostila";
 }
 
 /**
@@ -955,6 +1128,47 @@ export function blocksFromPdfPages(pages: PdfPageItems[], locale: Locale = "pt")
   // Tables join the flow in vertical page order (stable for equal y).
   converted.push(...extractedTables);
   converted.sort((a, b) => a.page - b.page || b.y - a.y);
+
+  // Content images join at their placement: page, then vertical
+  // position. The sort key is the image's bottom edge, not its top:
+  // a diagram wrapped beside a paragraph (L54) starts above that
+  // paragraph's first line but must read after it, and a full-width
+  // image between paragraphs sits between them by either edge.
+  const pageImages = pages.flatMap((page) =>
+    (page.images ?? []).map((image) => ({ ...image, page: page.page })),
+  );
+  if (pageImages.length) {
+    const withImages: Array<LessonBlock & { page: number; y: number }> = [...converted];
+    for (const placed of pageImages) {
+      const image: LessonImage = {
+        url: placed.url,
+        width: placed.width,
+        height: placed.height,
+        alt: "",
+      };
+      const block: LessonBlock & { page: number; y: number } = {
+        kind: "image",
+        text: "",
+        spans: [],
+        refs: [],
+        image,
+        page: placed.page,
+        y: placed.y0,
+      };
+      let at = withImages.findIndex(
+        (other) => other.page > placed.page || (other.page === placed.page && other.y < placed.y0),
+      );
+      if (at < 0) at = withImages.length;
+      const caption = imageCaption(withImages, at);
+      image.caption = caption;
+      image.alt = caption;
+      block.text = imageBlockText(image);
+      block.spans = [{ text: block.text }];
+      withImages.splice(at, 0, block);
+    }
+    converted.length = 0;
+    converted.push(...withImages);
+  }
 
   // A paragraph/quote split by a page break is one block in the apostila.
   const merged: Array<LessonBlock & { page: number; y: number }> = [];
