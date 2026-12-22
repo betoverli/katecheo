@@ -804,6 +804,45 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertTrue(subFont?.fontDescriptor.symbolicTraits.contains(.traitBold) == true)
     }
 
+    func testReader_pdfSpansAndMarkerRender() throws {
+        var content = Self.lessonContent()
+        content.blocks = [
+            .init(
+                kind: "paragraph",
+                text: "Amplitude. Deus quer falar ao seu coração (1 Tm 5:17).",
+                refs: [.init(start: 43, length: 9, text: "1 Tm 5:17", bookId: "1TI",
+                             chapter: 5, verseStart: 17, verseEnd: 17)],
+                spans: [
+                    .init(text: "Amplitude. ", marks: ["strong"]),
+                    .init(text: "Deus quer falar ao seu coração (1 Tm 5:17).", marks: nil),
+                ],
+                marker: "01"
+            ),
+            .init(
+                kind: "paragraph",
+                text: "A palavra katartismos aparece uma vez.",
+                refs: nil,
+                spans: [
+                    .init(text: "A palavra ", marks: nil),
+                    .init(text: "katartismos", marks: ["emphasis"]),
+                    .init(text: " aparece uma vez.", marks: nil),
+                ],
+                marker: nil
+            ),
+        ]
+        let body = FundamentosLessonReaderViewController.attributedBody(content: content)
+        // Marker renders as the list number, pill survives the offset shift.
+        XCTAssertTrue(body.string.hasPrefix("01  Amplitude."))
+        XCTAssertEqual(FundamentosBaseViewController.pillPayloads(in: body).map(\.bookId), ["1TI"])
+        // Strong span is bold; emphasis span is italic.
+        let strongRange = (body.string as NSString).range(of: "Amplitude.")
+        let strongFont = body.attribute(.font, at: strongRange.location, effectiveRange: nil) as? UIFont
+        XCTAssertTrue(strongFont?.fontDescriptor.symbolicTraits.contains(.traitBold) == true)
+        let emRange = (body.string as NSString).range(of: "katartismos")
+        let emFont = body.attribute(.font, at: emRange.location, effectiveRange: nil) as? UIFont
+        XCTAssertTrue(emFont?.fontDescriptor.symbolicTraits.contains(.traitItalic) == true)
+    }
+
     func testImageLoader_diskCacheSurvivesMemoryReset() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("katecheo-images-test-\(UUID().uuidString)", isDirectory: true)
