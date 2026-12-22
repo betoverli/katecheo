@@ -843,6 +843,86 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertTrue(emFont?.fontDescriptor.symbolicTraits.contains(.traitItalic) == true)
     }
 
+    func testReader_tableBlockRendersMeasuredAttachmentWithCellPills() throws {
+        var content = Self.lessonContent()
+        content.blocks = [
+            .init(kind: "paragraph", text: "Antes do quadro.", refs: nil),
+            .init(
+                kind: "table",
+                text: "QUADRO PANORÂMICO\nFilhos — Pequenos — Jovens — Adultos\nTarefa — Obedecer — Decidir — Planejar",
+                refs: [],
+                table: .init(header: true, rows: [
+                    [.init(text: "QUADRO PANORÂMICO", spans: nil, refs: [])],
+                    [
+                        .init(text: "Filhos", spans: nil, refs: []),
+                        .init(text: "Pequenos", spans: nil, refs: []),
+                        .init(text: "Jovens", spans: nil, refs: []),
+                        .init(text: "Adultos", spans: nil, refs: []),
+                    ],
+                    [
+                        .init(text: "Tarefa", spans: nil, refs: []),
+                        .init(text: "Obedecer (Gênesis 1)", spans: nil, refs: [
+                            .init(start: 9, length: 9, text: "Gênesis 1", bookId: "GEN",
+                                  chapter: 1, verseStart: nil, verseEnd: nil),
+                        ]),
+                        .init(text: "Decidir", spans: [.init(text: "Decidir", marks: ["strong"])], refs: []),
+                        .init(text: "", spans: nil, refs: []),
+                    ],
+                ])
+            ),
+            .init(kind: "paragraph", text: "Depois do quadro.", refs: nil),
+        ]
+        // Narrow reading width: 4 columns must scroll, not crush.
+        let body = FundamentosLessonReaderViewController.attributedBody(
+            content: content, availableWidth: 358
+        )
+        let tables = FundamentosLessonReaderViewController.tableAttachments(in: body)
+        XCTAssertEqual(tables.count, 1)
+        let table = try XCTUnwrap(tables.first)
+        XCTAssertEqual(table.layout.columnWidths.count, 4)
+        XCTAssertGreaterThan(table.layout.contentWidth, 358, "wide table scrolls horizontally")
+        XCTAssertGreaterThan(table.layout.totalHeight, 0)
+        XCTAssertEqual(table.bounds.height, table.layout.totalHeight, accuracy: 0.5)
+        XCTAssertEqual(table.bounds.width, 358, accuracy: 0.5)
+        // The cell reference became a tappable pill payload.
+        XCTAssertEqual(table.cellPayloads.map(\.bookId), ["GEN"])
+        // Fallback text (older builds / accessibility) keeps every cell.
+        XCTAssertTrue(table.fallbackText.contains("QUADRO PANORÂMICO"))
+        XCTAssertTrue(table.fallbackText.contains("Obedecer"))
+        // Surrounding flow is intact and the table view builds.
+        XCTAssertTrue(body.string.contains("Antes do quadro."))
+        XCTAssertTrue(body.string.contains("Depois do quadro."))
+        let view = table.makeView()
+        XCTAssertEqual(view.accessibilityIdentifier, "fundamentos.reader.table")
+        XCTAssertTrue(view.subviews.contains { $0 is UIScrollView })
+        // Lesson cache moved to v3 so flattened-table payloads are dropped.
+        XCTAssertEqual(
+            FundamentosLessonContentStore.directory.lastPathComponent,
+            "fundamentos-lessons-v3"
+        )
+    }
+
+    func testReader_tablePayloadDecodesAndLegacyPayloadStillDecodes() throws {
+        let json = """
+        {"ok":true,"lesson":{"lessonKey":"L101","title":"Pais","author":null,"cycleNumber":8,"pdfUrl":null},
+         "paragraphs":[],"locale":"pt","translationStatus":"original","hasText":true,
+         "formatSource":"pdf",
+         "blocks":[{"kind":"table","text":"A — B","refs":[],
+           "table":{"header":true,"rows":[[{"text":"A","refs":[]},{"text":"B","spans":[{"text":"B","marks":["strong"]}],"refs":[]}]]}}]}
+        """
+        let dto = try NativeAPIClient.decodeFundamentosLessonContent(data: Data(json.utf8))
+        XCTAssertEqual(dto.blocks?.first?.table?.header, true)
+        XCTAssertEqual(dto.blocks?.first?.table?.rows.first?.last?.spans?.first?.marks, ["strong"])
+        // A payload cached by an older build (no table field) still decodes.
+        let legacy = """
+        {"ok":true,"lesson":{"lessonKey":"L2","title":"Crescer","author":null,"cycleNumber":1,"pdfUrl":null},
+         "paragraphs":[{"text":"Texto.","page":null,"heading":false}],"locale":"pt"}
+        """
+        let legacyDTO = try NativeAPIClient.decodeFundamentosLessonContent(data: Data(legacy.utf8))
+        XCTAssertNil(legacyDTO.blocks)
+        XCTAssertEqual(legacyDTO.paragraphs.first?.text, "Texto.")
+    }
+
     func testImageLoader_diskCacheSurvivesMemoryReset() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("katecheo-images-test-\(UUID().uuidString)", isDirectory: true)
@@ -957,3 +1037,4 @@ final class FundamentosScreenTests: XCTestCase {
 
 // CI re-run: iPad chrome UI test flake no run anterior.
 // CI re-run 2.
+// CI re-run: macOS queue cancellation on PR #167 (2).

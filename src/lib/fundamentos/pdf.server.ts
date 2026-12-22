@@ -1,8 +1,16 @@
 /** Download a lesson PDF and extract text per page (unpdf = serverless pdf.js build). */
 import { createHash } from "node:crypto";
-import { extractText, getDocumentProxy } from "unpdf";
+import { extractText, getDocumentProxy, getResolvedPDFJS } from "unpdf";
 import type { LessonBlock } from "./lesson-blocks";
-import { blocksFromPdfPages, type PdfPageItems, type PdfTextItem } from "./pdf-blocks";
+import {
+  blocksFromPdfPages,
+  cellRectsFromOperatorList,
+  type PdfCellRect,
+  type PdfOperatorList,
+  type PdfOps,
+  type PdfPageItems,
+  type PdfTextItem,
+} from "./pdf-blocks";
 
 export async function fetchPdfPages(url: string, fetchImpl: typeof fetch = fetch): Promise<{ pages: string[]; bytes: number }> {
   const res = await fetchImpl(url);
@@ -37,6 +45,7 @@ export async function fetchPdfBlocks(
   const buf = new Uint8Array(await res.arrayBuffer());
   const pdfHash = createHash("sha256").update(buf).digest("hex");
   const pdf = await getDocumentProxy(buf);
+  const { OPS } = (await getResolvedPDFJS()) as unknown as { OPS: PdfOps };
   const pages: PdfPageItems[] = [];
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
     const page = await pdf.getPage(pageNumber);
@@ -57,11 +66,21 @@ export async function fetchPdfBlocks(
         h: raw.height ?? 0,
       });
     }
+    // Filled rectangles for vector tables. A page whose operator list
+    // cannot be read still yields its text; only the table structure is
+    // absent, never the lesson.
+    let cells: PdfCellRect[] = [];
+    try {
+      cells = cellRectsFromOperatorList((await page.getOperatorList()) as PdfOperatorList, OPS);
+    } catch (error) {
+      console.error("[fundamentos] pdf operator list failed", pageNumber, error);
+    }
     pages.push({
       page: pageNumber,
       width: (page.view[2] ?? 0) - (page.view[0] ?? 0),
       height: (page.view[3] ?? 0) - (page.view[1] ?? 0),
       items,
+      cells,
     });
   }
   return { blocks: blocksFromPdfPages(pages, "pt"), pdfHash, bytes: buf.byteLength, pages: pdf.numPages };

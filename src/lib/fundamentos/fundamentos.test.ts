@@ -10,9 +10,9 @@ import { parseYoutubeFeed, verifyHubSignature } from "./websub-feed.ts";
 import { applyLiveDedup, liveDedupApplies, liveDedupThreshold } from "./live-dedup.ts";
 import { isHeadingParagraph, paragraphsFromChunks } from "./lesson-content.ts";
 import { blocksFromParagraphs } from "./lesson-blocks.ts";
-import { blocksFromPdfPages, type PdfPageItems, type PdfTextItem } from "./pdf-blocks.ts";
+import { blocksFromPdfPages, cellRectsFromOperatorList, PDF_BLOCKS_VERSION, type PdfCellRect, type PdfPageItems, type PdfTextItem } from "./pdf-blocks.ts";
 import { findAnswerBibleRefs } from "./refs.ts";
-import { BLOCK_TRANSLATE_CACHE_PREFIX, decodeTranslatedSpans, encodeSpansForTranslation } from "./translate-blocks.ts";
+import { applyBlockTranslations, BLOCK_TRANSLATE_CACHE_PREFIX, blockTranslationSegments, decodeTranslatedSpans, encodeSpansForTranslation } from "./translate-blocks.ts";
 import { planBatches, sourceHash, translateSegments, validateTranslations, type TranslateDeps } from "./translate.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
@@ -744,5 +744,285 @@ describe("fundamentos block translation markers", () => {
     const again = await translateSegments([segment], "en", counting, { cacheKeyPrefix: BLOCK_TRANSLATE_CACHE_PREFIX });
     assert.equal(generated, 1); // now cached under the new key
     assert.equal(again.texts[0], `EN2: ${segment}`);
+  });
+});
+
+describe("fundamentos PDF vector tables", () => {
+  // Filled-rectangle cells as the apostilas draw them: green header,
+  // grey body, no ruling lines. Coordinates are PDF (y up).
+  const GREEN: [number, number, number] = [0.35, 0.44, 0.16];
+  const GREY: [number, number, number] = [0.83, 0.83, 0.83];
+  const item = (str: string, x: number, y: number, h = 8, font = "regular"): PdfTextItem => ({
+    str,
+    font,
+    family: "sans-serif",
+    ascent: font === "bold" ? 1.076 : 0.968,
+    x,
+    y,
+    w: str.length * 4.4 * (h / 9),
+    h,
+  });
+  const cell = (x0: number, y0: number, x1: number, y1: number, fill = GREY): PdfCellRect => ({
+    x0,
+    y0,
+    x1,
+    y1,
+    fill,
+  });
+  const page = (items: PdfTextItem[], cells: PdfCellRect[]): PdfPageItems => ({
+    page: 5,
+    width: 420,
+    height: 595,
+    items,
+    cells,
+  });
+
+  it("extracts a table with header, cell refs and small cell type; cell text leaves the flow", () => {
+    // L2 QUADRO shape: green header, caps rows, last row separated by a
+    // larger gap with no intervening text; one mixed-case small cell
+    // (h < 7.6) that the footer filter used to eat.
+    const blocks = blocksFromPdfPages(
+      [
+        page(
+          [
+            item("Antes do quadro, um parágrafo de ensino.", 57, 520, 9, "body"),
+            item("ALVO", 90, 484, 8, "bold"),
+            item("DESVIO", 240, 484, 8, "bold"),
+            item("UNIDADE DA FÉ", 90, 456),
+            item("VENTO DE DOUTRINA", 230, 456),
+            item("Gênesis 1", 90, 428),
+            item("Texto pequeno da célula", 220, 428, 7),
+            item("ESTATURA DE CRISTO", 85, 386),
+            item("INDUZIDOS AO ERRO", 230, 386),
+            item("Depois do quadro, o ensino continua.", 57, 340, 9, "body"),
+          ],
+          [
+            cell(77, 478, 205, 498, GREEN),
+            cell(214, 478, 342, 498, GREEN),
+            cell(77, 450, 205, 474),
+            cell(214, 450, 342, 474),
+            cell(77, 422, 205, 446),
+            cell(214, 422, 342, 446),
+            // 24pt gap below the previous row, columns coincident.
+            cell(77, 380, 205, 398),
+            cell(214, 380, 342, 398),
+          ],
+        ),
+      ],
+      "pt",
+    );
+    assert.deepEqual(blocks.map((b) => b.kind), ["paragraph", "table", "paragraph"]);
+    const table = blocks[1];
+    assert.equal(table.table?.header, true);
+    assert.equal(table.table?.rows.length, 4);
+    assert.deepEqual(
+      table.table?.rows.map((row) => row.map((c) => c.text)),
+      [
+        ["ALVO", "DESVIO"],
+        ["UNIDADE DA FÉ", "VENTO DE DOUTRINA"],
+        ["Gênesis 1", "Texto pequeno da célula"],
+        ["ESTATURA DE CRISTO", "INDUZIDOS AO ERRO"],
+      ],
+    );
+    // Refs live in the cells; the block itself carries none.
+    assert.deepEqual(table.refs, []);
+    assert.deepEqual(table.table?.rows[2][0].refs.map((r) => r.bookId), ["GEN"]);
+    // Fallback text for older builds contains every cell word.
+    assert.equal(
+      table.text,
+      "ALVO — DESVIO\nUNIDADE DA FÉ — VENTO DE DOUTRINA\nGênesis 1 — Texto pequeno da célula\nESTATURA DE CRISTO — INDUZIDOS AO ERRO",
+    );
+    // Cell text is not duplicated in the surrounding flow.
+    const flow = blocks.filter((b) => b.kind !== "table").map((b) => b.text).join(" ");
+    assert.ok(!flow.includes("UNIDADE"));
+    assert.ok(!flow.includes("pequeno"));
+  });
+
+  it("keeps a long comparison as one table across uneven row gaps (L3 Adão×Adão)", () => {
+    const items: PdfTextItem[] = [];
+    const cells: PdfCellRect[] = [];
+    let top = 520;
+    for (let r = 0; r < 10; r++) {
+      const y0 = top - 28;
+      cells.push(cell(62, y0, 206, top), cell(214, y0, 358, top));
+      items.push(item(`PRIMEIRO ${r + 1}`, 80, y0 + 10), item(`SEGUNDO ${r + 1}`, 232, y0 + 10));
+      top = y0 - (r % 3 === 2 ? 18 : 3);
+    }
+    const blocks = blocksFromPdfPages([page(items, cells)], "pt");
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0].kind, "table");
+    assert.equal(blocks[0].table?.rows.length, 10);
+    assert.equal(blocks[0].table?.header, false);
+    assert.equal(blocks[0].table?.rows[9][1].text, "SEGUNDO 10");
+  });
+
+  it("does not merge two tables separated by intervening text", () => {
+    const blocks = blocksFromPdfPages(
+      [
+        page(
+          [
+            item("A1", 90, 486), item("B1", 240, 486),
+            item("A2", 90, 458), item("B2", 240, 458),
+            item("Um parágrafo entre os dois quadros.", 57, 428, 9, "body"),
+            item("C1", 90, 398), item("D1", 240, 398),
+            item("C2", 90, 370), item("D2", 240, 370),
+          ],
+          [
+            cell(77, 480, 205, 500), cell(214, 480, 342, 500),
+            cell(77, 452, 205, 476), cell(214, 452, 342, 476),
+            cell(77, 392, 205, 412), cell(214, 392, 342, 412),
+            cell(77, 364, 205, 388), cell(214, 364, 342, 388),
+          ],
+        ),
+      ],
+      "pt",
+    );
+    assert.deepEqual(blocks.map((b) => b.kind), ["table", "paragraph", "table"]);
+  });
+
+  it("keeps merged title rows and empty cells; panels and 1-column stacks are not tables", () => {
+    const blocks = blocksFromPdfPages(
+      [
+        page(
+          [
+            item("QUADRO PANORÂMICO", 120, 506, 8, "bold"),
+            item("Filhos", 80, 478), item("Pequenos", 170, 478), item("Jovens", 260, 478),
+            item("Tarefa", 80, 450), item("Obedecer", 170, 450),
+            // Callout panel with a green label inside (L5 shape).
+            item("O alvo", 180, 380, 8, "bold"),
+            item("Uma família de muitos filhos semelhantes a Jesus.", 80, 350, 9, "body"),
+            // Stacked 1-column group (L3 p6 shape).
+            item("ELE TENTA DE UMA FORMA.", 80, 290),
+            item("ELE TENTA DE OUTRA FORMA.", 80, 262),
+          ],
+          [
+            cell(70, 500, 350, 520, GREEN),
+            cell(70, 472, 150, 494), cell(154, 472, 240, 494), cell(244, 472, 350, 494),
+            cell(70, 444, 150, 466), cell(154, 444, 240, 466), cell(244, 444, 350, 466),
+            cell(64, 320, 360, 400, [0.945, 0.945, 0.945]),
+            cell(179, 372, 241, 390, GREEN),
+            cell(62, 282, 358, 306),
+            cell(62, 254, 358, 278),
+          ],
+        ),
+      ],
+      "pt",
+    );
+    const tables = blocks.filter((b) => b.kind === "table");
+    assert.equal(tables.length, 1);
+    assert.equal(tables[0].table?.header, true);
+    assert.deepEqual(tables[0].table?.rows.map((row) => row.length), [1, 3, 3]);
+    assert.equal(tables[0].table?.rows[0][0].text, "QUADRO PANORÂMICO");
+    assert.equal(tables[0].table?.rows[2][2].text, "");
+    // Panel and stacked text stay in the normal flow, unduplicated.
+    const all = blocks.map((b) => b.text).join("\n");
+    assert.ok(all.includes("Uma família de muitos filhos"));
+    assert.ok(all.includes("ELE TENTA DE UMA FORMA."));
+  });
+
+  it("reads filled rectangles from the operator list (colour, transform, save/restore)", () => {
+    const ops = {
+      save: 10, restore: 11, transform: 12, constructPath: 91,
+      setFillRGBColor: 59, setFillGray: 57, setFillCMYKColor: 61, setFillColor: 54,
+      paintFormXObjectBegin: 74, paintFormXObjectEnd: 75,
+      fill: 22, eoFill: 23, fillStroke: 24, eoFillStroke: 25,
+      closeFillStroke: 26, closeEOFillStroke: 27,
+    };
+    const rect = (x0: number, y0: number, x1: number, y1: number) => [
+      22,
+      [new Float32Array([0, x0, y0, 1, x1, y0, 1, x1, y1, 1, x0, y1, 4])],
+      new Float32Array([x0, y0, x1, y1]),
+    ];
+    const rects = cellRectsFromOperatorList(
+      {
+        fnArray: [59, 91, 10, 59, 12, 91, 11, 91, 91],
+        argsArray: [
+          ["#5b7128"],
+          rect(77, 478, 205, 498),
+          [],
+          ["#d3d3d3"],
+          [1, 0, 0, 1, 100, 50],
+          rect(0, 0, 50, 20),
+          [],
+          rect(214, 478, 342, 498),
+          // Stroked path is not a cell.
+          [20, [new Float32Array([0, 0, 0, 1, 300, 0])], new Float32Array([0, 0, 300, 0])],
+        ],
+      },
+      ops,
+    );
+    assert.equal(rects.length, 3);
+    assert.deepEqual(rects[0], { x0: 77, y0: 478, x1: 205, y1: 498, fill: [0x5b / 255, 0x71 / 255, 0x28 / 255] });
+    assert.deepEqual([rects[1].x0, rects[1].y0, rects[1].x1, rects[1].y1], [100, 50, 150, 70]);
+    assert.equal(rects[1].fill[0], 0xd3 / 255);
+    // Restore brings the green fill back.
+    assert.equal(rects[2].fill[1], 0x71 / 255);
+  });
+
+  it("bumps extractor and translation cache versions for tables", () => {
+    assert.equal(PDF_BLOCKS_VERSION, 2);
+    assert.equal(BLOCK_TRANSLATE_CACHE_PREFIX, "blocks-v3:");
+  });
+});
+
+describe("fundamentos table translation", () => {
+  it("translates cell by cell, preserving grid, markers and pills", () => {
+    const blocks = [
+      {
+        kind: "paragraph" as const,
+        text: "Antes.",
+        spans: [{ text: "Antes." }],
+        refs: [],
+      },
+      {
+        kind: "table" as const,
+        text: "Gênesis 1 — Deus inicia\nGênesis 3 — Satanás interfere",
+        spans: [{ text: "Gênesis 1 — Deus inicia\nGênesis 3 — Satanás interfere" }],
+        refs: [],
+        table: {
+          header: false,
+          rows: [
+            [
+              { text: "Gênesis 1", spans: [{ text: "Gênesis 1" }], refs: findAnswerBibleRefs("Gênesis 1", "pt") },
+              {
+                text: "Deus inicia o propósito",
+                spans: [{ text: "Deus " }, { text: "inicia", marks: ["strong" as const] }, { text: " o propósito" }],
+                refs: [],
+              },
+            ],
+            [
+              { text: "Gênesis 3", spans: [{ text: "Gênesis 3" }], refs: findAnswerBibleRefs("Gênesis 3", "pt") },
+              { text: "", spans: [], refs: [] },
+            ],
+          ],
+        },
+      },
+    ];
+    const { segments, refs } = blockTranslationSegments(blocks);
+    // Paragraph + 3 non-empty cells; the empty cell is not a segment.
+    assert.equal(segments.length, 4);
+    assert.ok(segments[2].includes("[[strong]]inicia[[/strong]]"));
+    const translated = [
+      "Before.",
+      "Genesis 1",
+      "God [[strong]]begins[[/strong]] the purpose",
+      "Genesis 3",
+    ];
+    const out = applyBlockTranslations(blocks, segments, refs, translated, "en");
+    assert.equal(out[0].text, "Before.");
+    assert.equal(out[1].kind, "table");
+    assert.equal(out[1].table?.rows.length, 2);
+    assert.equal(out[1].table?.rows[0][0].text, "Genesis 1");
+    assert.deepEqual(out[1].table?.rows[0][0].refs.map((r) => r.bookId), ["GEN"]);
+    assert.deepEqual(out[1].table?.rows[0][1].spans?.filter((s) => s.marks), [
+      { text: "begins", marks: ["strong"] },
+    ]);
+    assert.equal(out[1].table?.rows[1][1].text, "");
+    assert.equal(out[1].text, "Genesis 1 — God begins the purpose\nGenesis 3");
+    assert.deepEqual(out[1].refs, []);
+    // Untranslated segments keep the Portuguese cell (partial warm-up).
+    const partial = applyBlockTranslations(blocks, segments, refs, [undefined, "Genesis 1", undefined, undefined], "en");
+    assert.equal(partial[1].table?.rows[0][1].text, "Deus inicia o propósito");
+    assert.equal(partial[1].table?.rows[0][0].text, "Genesis 1");
   });
 });

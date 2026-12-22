@@ -26,14 +26,26 @@
  * references located for pills. The Portuguese blocks are canonical for
  * every locale — translation happens block by block (see
  * v1-fundamentos.server.ts), never re-derived from translated text.
+ *
+ * Tables: the apostilas draw table cells as filled rectangles (green
+ * header ~0.35/0.44/0.16, grey body, no ruling lines), so pdf.server.ts
+ * also feeds the filled rectangles from each page's operator list. Cells
+ * are grouped into grids by coincident columns/rows; the text whose
+ * centre falls inside a cell becomes that cell's text and leaves the
+ * normal flow (never duplicated, and the small-type filter that drops
+ * footers must not eat cell text — before this, mixed-case tables lost
+ * 25–51% of their cell words). Audit of all 146 PDFs (21 Dec 2026):
+ * vector tables in L1, L2, L3, L5, L9, L13, L54, L55, L99, L101–L104;
+ * L5's only candidate is a callout panel, not a table. Rasterised tables
+ * (L18, L89–L91) are images and stay absent until the image phase.
  */
 
 import type { Locale } from "../bible/books";
-import type { LessonBlock, LessonBlockKind, LessonSpan } from "./lesson-blocks";
+import { tableBlockText, type LessonBlock, type LessonBlockKind, type LessonSpan, type LessonTableCell } from "./lesson-blocks";
 import { findAnswerBibleRefs } from "./refs";
 
 /** Bump when extraction changes so stored blocks are regenerated. */
-export const PDF_BLOCKS_VERSION = 1;
+export const PDF_BLOCKS_VERSION = 2;
 
 export type PdfTextItem = {
   str: string;
@@ -51,7 +63,179 @@ export type PdfPageItems = {
   width: number;
   height: number;
   items: PdfTextItem[];
+  /** Filled rectangles from the page operator list (table-cell candidates). */
+  cells?: PdfCellRect[];
 };
+
+/**
+ * A filled rectangle in PDF coordinates (origin bottom-left, y up, like
+ * text-item baselines): x0/y0 is the bottom-left corner, x1/y1 top-right.
+ * `fill` is RGB in 0..1.
+ */
+export type PdfCellRect = {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  fill: [number, number, number];
+};
+
+export type PdfOperatorList = { fnArray: number[]; argsArray: unknown[][] };
+export type PdfOps = Record<string, number>;
+
+type Matrix = [number, number, number, number, number, number];
+const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+
+/** outer ∘ inner (inner applies to user coordinates first). */
+function compose(outer: Matrix, inner: Matrix): Matrix {
+  const [a1, b1, c1, d1, e1, f1] = outer;
+  const [a2, b2, c2, d2, e2, f2] = inner;
+  return [
+    a1 * a2 + c1 * b2,
+    b1 * a2 + d1 * b2,
+    a1 * c2 + c1 * d2,
+    b1 * c2 + d1 * d2,
+    a1 * e2 + c1 * f2 + e1,
+    b1 * e2 + d1 * f2 + f1,
+  ];
+}
+
+/** pdf.js hands back plain arrays for some ops and Float32Array for paths. */
+function asNumbers(value: unknown): number[] | null {
+  if (Array.isArray(value) && value.every((v) => typeof v === "number")) return value as number[];
+  if (value instanceof Float32Array || value instanceof Float64Array) return [...value];
+  return null;
+}
+
+function asMatrix(value: unknown): Matrix | null {
+  const numbers = asNumbers(value);
+  return numbers && numbers.length === 6 ? (numbers as Matrix) : null;
+}
+
+function parseFillColor(fn: number, args: unknown[], ops: PdfOps): [number, number, number] | null {
+  const numbers = asNumbers;
+  if (fn === ops.setFillRGBColor) {
+    const hex = typeof args[0] === "string" ? args[0].match(/^#([0-9a-f]{6})$/i) : null;
+    if (hex) {
+      const n = parseInt(hex[1], 16);
+      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    }
+    const rgb = numbers(args[0]) ?? numbers(args);
+    if (rgb && rgb.length >= 3) {
+      const scale = rgb.some((v) => v > 1) ? 255 : 1;
+      return [rgb[0] / scale, rgb[1] / scale, rgb[2] / scale];
+    }
+    return null;
+  }
+  if (fn === ops.setFillGray) {
+    const gray = numbers(args) ?? numbers(args[0]);
+    return gray?.length ? [gray[0], gray[0], gray[0]] : null;
+  }
+  if (fn === ops.setFillCMYKColor) {
+    const cmyk = numbers(args) ?? numbers(args[0]);
+    if (!cmyk || cmyk.length < 4) return null;
+    const [c, m, y, k] = cmyk;
+    return [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)];
+  }
+  if (fn === ops.setFillColor) {
+    const values = numbers(args[0]) ?? numbers(args);
+    if (!values?.length) return null;
+    if (values.length === 1) return [values[0], values[0], values[0]];
+    if (values.length === 3) return [values[0], values[1], values[2]];
+    if (values.length >= 4) {
+      const [c, m, y, k] = values;
+      return [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)];
+    }
+  }
+  return null;
+}
+
+/**
+ * Filled axis-aligned rectangles from a page operator list — the table
+ * cells of the apostilas (green header, grey body, no ruling lines).
+ * Tracks the graphics state that matters: fill colour and the current
+ * transform, across save/restore and form XObjects. Curved or stroked
+ * paths are not cells. pdf-blocks.ts decides which rectangles form a
+ * table; this stays a faithful transcription of what was painted.
+ */
+export function cellRectsFromOperatorList(list: PdfOperatorList, ops: PdfOps): PdfCellRect[] {
+  const fillPaints = new Set(
+    [ops.fill, ops.eoFill, ops.fillStroke, ops.eoFillStroke, ops.closeFillStroke, ops.closeEOFillStroke].filter(
+      (v) => typeof v === "number",
+    ),
+  );
+  const rects: PdfCellRect[] = [];
+  let fill: [number, number, number] = [0, 0, 0];
+  let ctm: Matrix = IDENTITY;
+  const stack: Array<{ fill: [number, number, number]; ctm: Matrix }> = [];
+
+  for (let i = 0; i < list.fnArray.length; i++) {
+    const fn = list.fnArray[i];
+    const args = list.argsArray[i] ?? [];
+    if (fn === ops.save || fn === ops.paintFormXObjectBegin) {
+      stack.push({ fill, ctm });
+      if (fn === ops.paintFormXObjectBegin) {
+        const matrix = asMatrix(args[0]);
+        if (matrix) ctm = compose(ctm, matrix);
+      }
+    } else if (fn === ops.restore || fn === ops.paintFormXObjectEnd) {
+      const state = stack.pop();
+      if (state) {
+        fill = state.fill;
+        ctm = state.ctm;
+      }
+    } else if (fn === ops.transform) {
+      const matrix = asMatrix(args);
+      if (matrix) ctm = compose(ctm, matrix);
+    } else if (
+      fn === ops.setFillRGBColor ||
+      fn === ops.setFillGray ||
+      fn === ops.setFillCMYKColor ||
+      fn === ops.setFillColor
+    ) {
+      fill = parseFillColor(fn, args, ops) ?? fill;
+    } else if (fn === ops.constructPath) {
+      const [paint, paths, bbox] = args as [unknown, unknown, unknown];
+      if (typeof paint !== "number" || !fillPaints.has(paint)) continue;
+      if (!Array.isArray(paths) || paths.length !== 1) continue;
+      const pathNumbers = asNumbers(paths[0]);
+      const bboxNumbers = asNumbers(bbox);
+      if (!pathNumbers || !bboxNumbers || bboxNumbers.length !== 4) continue;
+      // Path operators: 0 moveTo, 1 lineTo, 2 curveTo, 3 quadraticCurveTo,
+      // 4 closePath. A cell is straight edges only (a rectangle, possibly
+      // with collinear extra points); curves are icons/diagrams.
+      const path = pathNumbers;
+      let straight = true;
+      for (let j = 0; j < path.length; ) {
+        const op = path[j];
+        if (op === 0 || op === 1) j += 3;
+        else if (op === 4) j += 1;
+        else {
+          straight = false;
+          break;
+        }
+      }
+      if (!straight) continue;
+      const [x0, y0, x1, y1] = bboxNumbers as [number, number, number, number];
+      const corners = [
+        [x0, y0],
+        [x0, y1],
+        [x1, y0],
+        [x1, y1],
+      ].map(([x, y]) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]]);
+      const xs = corners.map((c) => c[0]);
+      const ys = corners.map((c) => c[1]);
+      rects.push({
+        x0: Math.min(...xs),
+        y0: Math.min(...ys),
+        x1: Math.max(...xs),
+        y1: Math.max(...ys),
+        fill,
+      });
+    }
+  }
+  return rects;
+}
 
 type FontClass = "body" | "strong" | "emphasis" | "serif";
 
@@ -181,15 +365,15 @@ function isBoilerplate(line: Line): boolean {
   return false;
 }
 
-type RawKind = LessonBlockKind | "table" | "strongline" | "emphasispara";
+type RawKind = Exclude<LessonBlockKind, "table"> | "caps" | "strongline" | "emphasispara";
 type RawBlock = { kind: RawKind; lines: Line[]; marker: string | null };
 
 function kindOf(line: Line): RawKind {
   if (line.dominant === "serif" && line.h <= 10.6) return "quote";
   if (line.dominant === "strong" && line.h >= 9.4) return "subheading";
-  if (line.dominant === "strong" && line.h >= 8.4 && isCaps(line.text)) return line.x > 75 ? "table" : "heading";
+  if (line.dominant === "strong" && line.h >= 8.4 && isCaps(line.text)) return line.x > 75 ? "caps" : "heading";
   if (line.dominant === "strong" && line.h >= 8.4) return "strongline";
-  if (line.h <= 8.4 && isCaps(line.text)) return "table";
+  if (line.h <= 8.4 && isCaps(line.text)) return "caps";
   if (line.dominant === "emphasis") return "emphasispara";
   return "body" as RawKind;
 }
@@ -210,8 +394,308 @@ function normalizeSpans(spans: LessonSpan[]): LessonSpan[] {
   return out.filter((s) => s.text);
 }
 
-/** Graphic table/timeline: centred caps cells in 1–2 columns, paired by row. */
-function tableBlocks(block: RawBlock, locale: Locale): LessonBlock[] {
+// MARK: - Vector tables (filled-rectangle cells)
+
+type CellRect = PdfCellRect & { green: boolean };
+
+function isGreenFill(fill: [number, number, number]): boolean {
+  return fill[1] > fill[0] + 0.04 && fill[1] > fill[2] + 0.04 && fill[1] < 0.65;
+}
+
+/**
+ * Filled rectangles that can be table cells: green header or light grey
+ * body, cell-sized. White page furniture, full-page backgrounds and
+ * panels that contain other candidates (the L5 callout panel with its
+ * green label inside) are not cells.
+ */
+function candidateCells(rects: PdfCellRect[]): CellRect[] {
+  const seen = new Set<string>();
+  const cells: CellRect[] = [];
+  for (const rect of rects) {
+    const w = rect.x1 - rect.x0;
+    const h = rect.y1 - rect.y0;
+    if (w < 25 || h < 10 || w > 330 || h > 160) continue;
+    const green = isGreenFill(rect.fill);
+    const light = rect.fill.every((v) => v > 0.72) && !rect.fill.every((v) => v > 0.97);
+    if (!green && !light) continue;
+    const key = [rect.x0, rect.y0, rect.x1, rect.y1].map((v) => Math.round(v)).join(",");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cells.push({ ...rect, green });
+  }
+  return cells.filter(
+    (cell) =>
+      !cells.some(
+        (other) =>
+          other !== cell &&
+          other.x0 >= cell.x0 - 1 &&
+          other.x1 <= cell.x1 + 1 &&
+          other.y0 >= cell.y0 - 1 &&
+          other.y1 <= cell.y1 + 1 &&
+          (cell.x1 - cell.x0) * (cell.y1 - cell.y0) > (other.x1 - other.x0) * (other.y1 - other.y0) * 1.2,
+      ),
+  );
+}
+
+function itemCenter(item: PdfTextItem): { x: number; y: number } {
+  return { x: item.x + item.w / 2, y: item.y + item.h * 0.3 };
+}
+
+function centerInCell(item: PdfTextItem, cell: PdfCellRect, pad = 2): boolean {
+  const c = itemCenter(item);
+  return c.x >= cell.x0 - pad && c.x <= cell.x1 + pad && c.y >= cell.y0 - pad && c.y <= cell.y1 + pad;
+}
+
+/**
+ * Group cells into tables. Neighbours share a row (vertical overlap,
+ * small horizontal gap) or a column (horizontal overlap, small vertical
+ * gap). A larger vertical gap still joins when the columns coincide and
+ * no text intervenes — L2's QUADRO 1 last row and L3's 10-row Adão×Adão
+ * table are separated that way in the source; two distinct tables with a
+ * heading between them must not merge.
+ */
+function groupCells(cells: CellRect[], items: PdfTextItem[]): CellRect[][] {
+  const parent = cells.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const union = (a: number, b: number) => {
+    parent[find(a)] = find(b);
+  };
+  const flowItems = items.filter(
+    (item) => item.str.trim() && !FOOTER_ITEM.test(item.str.trim()) && !cells.some((cell) => centerInCell(item, cell)),
+  );
+  const neighbours = (a: CellRect, b: CellRect): boolean => {
+    const xOverlap = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+    const yOverlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+    const hGap = Math.max(a.x0 - b.x1, b.x0 - a.x1);
+    const vGap = Math.max(a.y0 - b.y1, b.y0 - a.y1);
+    if (yOverlap > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) && hGap <= 14 && hGap >= -4) return true;
+    if (xOverlap > 0.5 * Math.min(a.x1 - a.x0, b.x1 - b.x0) && vGap <= 16 && vGap >= -4) return true;
+    return false;
+  };
+  for (let i = 0; i < cells.length; i++) {
+    for (let j = i + 1; j < cells.length; j++) {
+      if (neighbours(cells[i], cells[j])) union(i, j);
+    }
+  }
+  const collect = (): CellRect[][] => {
+    const groups = new Map<number, CellRect[]>();
+    cells.forEach((cell, i) => {
+      const root = find(i);
+      groups.set(root, [...(groups.get(root) ?? []), cell]);
+    });
+    return [...groups.values()];
+  };
+  // Second phase: a row separated by a larger gap (L2 QUADRO 1, L3
+  // Adão×Adão) is still the same table when the columns coincide and no
+  // text intervenes between the two groups. Checked group-to-group, so
+  // a left-aligned paragraph between two tables blocks the merge even
+  // though it never reaches the right-hand column.
+  const bbox = (group: CellRect[]) => ({
+    x0: Math.min(...group.map((c) => c.x0)),
+    x1: Math.max(...group.map((c) => c.x1)),
+    y0: Math.min(...group.map((c) => c.y0)),
+    y1: Math.max(...group.map((c) => c.y1)),
+  });
+  let merged = true;
+  while (merged) {
+    merged = false;
+    const groups = collect();
+    outer: for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        const a = bbox(groups[i]);
+        const b = bbox(groups[j]);
+        const vGap = Math.max(a.y0 - b.y1, b.y0 - a.y1);
+        if (vGap <= 16 || vGap > 44) continue;
+        const columnsCoincide =
+          Math.abs(a.x0 - b.x0) <= 6 &&
+          Math.abs(a.x1 - b.x1) <= 6 &&
+          clusterValues(groups[i].map((c) => c.x0)).length === clusterValues(groups[j].map((c) => c.x0)).length;
+        if (!columnsCoincide) continue;
+        const gapTop = Math.min(a.y1, b.y1) === a.y1 ? b.y0 : a.y0;
+        const gapBottom = Math.min(a.y1, b.y1);
+        const intervening = flowItems.some((item) => {
+          const c = itemCenter(item);
+          return c.y > gapBottom && c.y < gapTop && c.x >= Math.min(a.x0, b.x0) - 4 && c.x <= Math.max(a.x1, b.x1) + 4;
+        });
+        if (intervening) continue;
+        union(cells.indexOf(groups[i][0]), cells.indexOf(groups[j][0]));
+        merged = true;
+        break outer;
+      }
+    }
+  }
+  return collect();
+}
+
+function clusterValues(values: number[], tol = 6): number[] {
+  const clusters: number[][] = [];
+  for (const value of values.slice().sort((a, b) => a - b)) {
+    const last = clusters[clusters.length - 1];
+    if (last && Math.abs(value - last[last.length - 1]) <= tol) last.push(value);
+    else clusters.push([value]);
+  }
+  return clusters.map((cluster) => cluster.reduce((n, v) => n + v, 0) / cluster.length);
+}
+
+function nearestIndex(clusters: number[], value: number): number {
+  let best = 0;
+  clusters.forEach((cluster, i) => {
+    if (Math.abs(cluster - value) < Math.abs(clusters[best] - value)) best = i;
+  });
+  return best;
+}
+
+/** Cell text from the items inside it, with the PDF's inline typography. */
+function cellFromItems(items: PdfTextItem[], fonts: Map<string, FontStats>, locale: Locale): LessonTableCell {
+  const sorted = items
+    .filter((item) => item.str.trim() && !FOOTER_ITEM.test(item.str.trim()))
+    .sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines: Array<{ y: number; spans: Span[] }> = [];
+  for (const item of sorted) {
+    let line = lines.find((l) => Math.abs(l.y - item.y) <= 2.5);
+    if (!line) {
+      line = { y: item.y, spans: [] };
+      lines.push(line);
+    }
+    line.spans.push({ ...item, cls: fonts.get(item.font)?.cls ?? "body", gap: 0 });
+  }
+  const pieces: LessonSpan[] = [];
+  lines.forEach((line, lineIndex) => {
+    line.spans.sort((a, b) => a.x - b.x);
+    let prevEnd: number | null = null;
+    for (const span of line.spans) {
+      span.gap = prevEnd === null ? 0 : span.x - prevEnd;
+      prevEnd = span.x + span.w;
+    }
+    if (lineIndex > 0) {
+      const soFar = pieces.map((p) => p.text).join("");
+      if (/[\p{L}]-$/u.test(soFar) || soFar.endsWith("\u00ad")) {
+        const last = pieces[pieces.length - 1];
+        if (last) last.text = last.text.replace(/\u00ad$/, "").replace(/-$/, "");
+      } else if (soFar && !soFar.endsWith(" ")) pieces.push({ text: " " });
+    }
+    for (const span of line.spans) {
+      let text = span.str.replace(/\s+/g, " ");
+      const soFar = pieces.map((p) => p.text).join("");
+      if (!soFar) text = text.trimStart();
+      else if (!soFar.endsWith(" ") && !text.startsWith(" ") && span.gap > 2) text = ` ${text}`;
+      if (!text) continue;
+      const marks: LessonSpan["marks"] =
+        span.cls === "strong" ? ["strong"] : span.cls === "emphasis" || span.cls === "serif" ? ["emphasis"] : undefined;
+      pieces.push(marks ? { text, marks } : { text });
+    }
+  });
+  const spans = normalizeSpans(pieces);
+  const text = spans.map((s) => s.text).join("");
+  return { text, spans, refs: findAnswerBibleRefs(text, locale) };
+}
+
+type ExtractedTable = { block: LessonBlock; y: number };
+
+/**
+ * Tables on one page plus the text items they consumed. A group that is
+ * not a real grid (1 column stacked highlights, a single callout box, a
+ * sparse arrangement) is rejected and its text stays in the normal flow.
+ */
+function tablesFromPage(
+  page: PdfPageItems,
+  fonts: Map<string, FontStats>,
+  locale: Locale,
+): { tables: ExtractedTable[]; consumed: Set<PdfTextItem> } {
+  const consumed = new Set<PdfTextItem>();
+  const tables: ExtractedTable[] = [];
+  const cells = candidateCells(page.cells ?? []);
+  if (!cells.length) return { tables, consumed };
+
+  for (const group of groupCells(cells, page.items)) {
+    const rowTops = clusterValues(group.map((c) => c.y1)).sort((a, b) => b - a);
+    const colLefts = clusterValues(group.map((c) => c.x0));
+    const cols = colLefts.length;
+    if (cols < 2 || rowTops.length < 2) continue;
+
+    const tableWidth = Math.max(...group.map((c) => c.x1)) - Math.min(...group.map((c) => c.x0));
+    const grid = new Map<string, { rect: CellRect; items: PdfTextItem[] }>();
+    for (const rect of group) {
+      const key = `${nearestIndex(rowTops, rect.y1)}:${nearestIndex(colLefts, rect.x0)}`;
+      const existing = grid.get(key);
+      if (!existing || (rect.x1 - rect.x0) * (rect.y1 - rect.y0) > (existing.rect.x1 - existing.rect.x0) * (existing.rect.y1 - existing.rect.y0)) {
+        grid.set(key, { rect, items: [] });
+      }
+    }
+    const rects = [...grid.values()].map((entry) => entry.rect);
+    for (const item of page.items) {
+      if (!item.str.trim()) continue;
+      const containing = rects
+        .filter((rect) => centerInCell(item, rect))
+        .sort((a, b) => (a.x1 - a.x0) * (a.y1 - a.y0) - (b.x1 - b.x0) * (b.y1 - b.y0))[0];
+      if (!containing) continue;
+      const entry = [...grid.values()].find((e) => e.rect === containing);
+      entry?.items.push(item);
+    }
+
+    const rows: LessonTableCell[][] = [];
+    const rowRects: CellRect[][] = [];
+    let slots = 0;
+    let filled = 0;
+    for (let r = 0; r < rowTops.length; r++) {
+      const entries = [...grid.entries()]
+        .filter(([key]) => Number(key.split(":")[0]) === r)
+        .map(([key, entry]) => ({ col: Number(key.split(":")[1]), ...entry }))
+        .sort((a, b) => a.col - b.col);
+      const isSpanRow =
+        entries.length === 1 && entries[0].rect.x1 - entries[0].rect.x0 >= 0.8 * tableWidth;
+      if (isSpanRow) {
+        rows.push([cellFromItems(entries[0].items, fonts, locale)]);
+        rowRects.push([entries[0].rect]);
+        continue;
+      }
+      slots += cols;
+      filled += entries.length;
+      const row: LessonTableCell[] = Array.from({ length: cols }, () => ({ text: "", spans: [], refs: [] }));
+      const rectRow: CellRect[] = [];
+      for (const entry of entries) {
+        row[entry.col] = cellFromItems(entry.items, fonts, locale);
+        rectRow.push(entry.rect);
+      }
+      rows.push(row);
+      rowRects.push(rectRow);
+    }
+
+    const allCells = rows.flat();
+    const nonEmpty = allCells.filter((cell) => cell.text.trim()).length;
+    if (nonEmpty < 4 || nonEmpty < allCells.length * 0.5) continue;
+    if (slots > 0 && filled / slots < 0.6) continue;
+
+    const firstRow = rows[0] ?? [];
+    const firstRects = rowRects[0] ?? [];
+    const greenFirst = firstRects.length > 0 && firstRects.filter((rect) => rect.green).length > firstRects.length / 2;
+    const capsFirst =
+      firstRow.length > 1 &&
+      firstRow.every((cell) => !cell.text.trim() || isCaps(cell.text)) &&
+      !(rows[1] ?? []).every((cell) => !cell.text.trim() || isCaps(cell.text));
+    const text = tableBlockText(rows);
+    tables.push({
+      y: Math.max(...group.map((c) => c.y1)),
+      block: {
+        kind: "table",
+        text,
+        spans: [{ text }],
+        refs: [],
+        table: { header: greenFirst || capsFirst, rows },
+      },
+    });
+    for (const entry of grid.values()) for (const item of entry.items) consumed.add(item);
+  }
+  return { tables, consumed };
+}
+
+
+/**
+ * Centred caps lines that are not a vector table (stacked 1-column
+ * groups, single highlight boxes, bordered callouts): paired by row as
+ * highlight lines, as before. Real tables come from tablesFromPage.
+ */
+function capsBlocks(block: RawBlock, locale: Locale): LessonBlock[] {
   if (block.lines.length === 1 && block.lines[0].spans.length <= 1) {
     const text = block.lines[0].text;
     return [{ kind: "heading", text, spans: [{ text }], refs: findAnswerBibleRefs(text, locale) }];
@@ -283,7 +767,7 @@ function blockFromLines(block: RawBlock, locale: Locale): LessonBlock | null {
   const text = spans.map((s) => s.text).join("");
   if (!text) return null;
 
-  let kind: LessonBlockKind;
+  let kind: Exclude<LessonBlockKind, "table">;
   const strongChars = spans.filter((s) => s.marks?.includes("strong")).reduce((n, s) => n + s.text.trim().length, 0);
   const emphasisChars = spans.filter((s) => s.marks?.includes("emphasis")).reduce((n, s) => n + s.text.trim().length, 0);
   if (block.kind === "strongline") {
@@ -299,7 +783,7 @@ function blockFromLines(block: RawBlock, locale: Locale): LessonBlock | null {
       emphasisChars >= text.length * 0.85 && (text.startsWith("“") || /\d+\s*[:.]\s*\d+\s*(\|\s*\w+)?$/.test(text))
         ? "quote"
         : "paragraph";
-  } else if (block.kind === "table") kind = "highlight";
+  } else if (block.kind === "caps") kind = "highlight";
   else kind = block.kind;
   if (kind === "paragraph" && strongChars >= text.length * 0.9 && text.length <= 95) {
     kind = text.endsWith(":") ? "highlight" : "subheading";
@@ -363,12 +847,18 @@ export function blocksFromPdfPages(pages: PdfPageItems[], locale: Locale = "pt")
   const fonts = classifyPdfFonts(pages);
   const lines: Line[] = [];
   const markers: Array<{ text: string; y: number; page: number }> = [];
+  const extractedTables: Array<LessonBlock & { page: number; y: number }> = [];
   for (const page of pages) {
+    // Vector tables first: their cell text leaves the normal flow so it
+    // is never duplicated as paragraphs/highlights.
+    const { tables, consumed } = tablesFromPage(page, fonts, locale);
+    for (const table of tables) extractedTables.push({ ...table.block, page: page.page, y: table.y });
     // Numbered-circle markers are items of their own (11pt digits in the
     // margin); extract before line grouping or they merge into a text line
     // ("…salvar você do 03 inferno…").
     const rest: PdfPageItems = { ...page, items: [] };
     for (const item of page.items) {
+      if (consumed.has(item)) continue;
       if (/^\d{1,2}$/.test(item.str.trim()) && item.h >= 10.4 && item.h <= 12.5 && item.x < 90) {
         markers.push({ text: item.str.trim(), y: item.y, page: page.page });
       } else rest.items.push(item);
@@ -418,11 +908,11 @@ export function blocksFromPdfPages(pages: PdfPageItems[], locale: Locale = "pt")
         flush();
         current = { kind: "quote", lines: [line], marker: null };
       }
-    } else if (kind === "table") {
-      if (current && current.kind === "table" && prev && prev.page === line.page && gap !== null && gap <= 30) current.lines.push(line);
+    } else if (kind === "caps") {
+      if (current && current.kind === "caps" && prev && prev.page === line.page && gap !== null && gap <= 30) current.lines.push(line);
       else {
         flush();
-        current = { kind: "table", lines: [line], marker: null };
+        current = { kind: "caps", lines: [line], marker: null };
       }
     } else if (kind === "strongline") {
       if (current && current.kind === "strongline" && !newParagraph) current.lines.push(line);
@@ -453,18 +943,21 @@ export function blocksFromPdfPages(pages: PdfPageItems[], locale: Locale = "pt")
   }
   flush();
 
-  const converted: Array<LessonBlock & { page: number }> = [];
+  const converted: Array<LessonBlock & { page: number; y: number }> = [];
   for (const block of raw) {
-    if (block.kind === "table") {
-      for (const b of tableBlocks(block, locale)) converted.push({ ...b, page: block.lines[0].page });
+    if (block.kind === "caps") {
+      for (const b of capsBlocks(block, locale)) converted.push({ ...b, page: block.lines[0].page, y: block.lines[0].y });
       continue;
     }
     const convertedBlock = blockFromLines(block, locale);
-    if (convertedBlock) converted.push({ ...convertedBlock, page: block.lines[0].page });
+    if (convertedBlock) converted.push({ ...convertedBlock, page: block.lines[0].page, y: block.lines[0].y });
   }
+  // Tables join the flow in vertical page order (stable for equal y).
+  converted.push(...extractedTables);
+  converted.sort((a, b) => a.page - b.page || b.y - a.y);
 
   // A paragraph/quote split by a page break is one block in the apostila.
-  const merged: Array<LessonBlock & { page: number }> = [];
+  const merged: Array<LessonBlock & { page: number; y: number }> = [];
   for (const block of converted) {
     const last = merged[merged.length - 1];
     if (
@@ -486,5 +979,5 @@ export function blocksFromPdfPages(pages: PdfPageItems[], locale: Locale = "pt")
     } else merged.push(block);
   }
 
-  return merged.flatMap(({ page: _page, ...block }) => splitLongBlock(block, locale));
+  return merged.flatMap(({ page: _page, y: _y, ...block }) => splitLongBlock(block, locale));
 }

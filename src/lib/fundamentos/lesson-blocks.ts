@@ -22,7 +22,40 @@
 import type { Locale } from "../bible/books";
 import { findAnswerBibleRefs, type AnswerBibleRef } from "./refs";
 
-export type LessonBlockKind = "heading" | "subheading" | "paragraph" | "quote" | "highlight";
+export type LessonBlockKind = "heading" | "subheading" | "paragraph" | "quote" | "highlight" | "table";
+
+/** One cell of a vector table from the source PDF (filled-rectangle grid). */
+export type LessonTableCell = {
+  text: string;
+  /** Inline strong/emphasis spans from the PDF; joins to `text`. */
+  spans?: LessonSpan[];
+  /** Bible references inside the cell text (UTF-16 offsets), for pills. */
+  refs: AnswerBibleRef[];
+};
+
+/**
+ * A table whose cells are filled rectangles in the apostila PDF (green
+ * header, grey body — no ruling lines). `header` marks the first row as a
+ * header (green/caps in the source). A row with a single cell in a
+ * multi-column table is a merged title row spanning the full width.
+ */
+export type LessonTable = {
+  header: boolean;
+  rows: LessonTableCell[][];
+};
+
+/**
+ * Plain-text form of a table: paired lines "cell — cell", one per row.
+ * Always stored as the block's `text` so older app builds (which do not
+ * know kind "table") degrade to readable lines instead of crashing or
+ * dropping the content.
+ */
+export function tableBlockText(rows: LessonTableCell[][]): string {
+  return rows
+    .map((row) => row.map((cell) => cell.text.trim()).filter(Boolean).join(" — "))
+    .filter(Boolean)
+    .join("\n");
+}
 
 /** Inline typography from the source PDF, in reading order; joins to `text`. */
 export type LessonSpan = {
@@ -39,6 +72,8 @@ export type LessonBlock = {
   spans?: LessonSpan[];
   /** Numbered-circle list marker from the PDF ("01".."07"), when present. */
   marker?: string;
+  /** Table structure when kind is "table"; refs then live in the cells. */
+  table?: LessonTable;
 };
 
 export type LessonBlockInput = { text: string; heading?: boolean };
