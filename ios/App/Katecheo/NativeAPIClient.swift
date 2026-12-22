@@ -2874,7 +2874,7 @@ extension NativeAPIClient {
 
                 struct Cell: Codable, Equatable {
                     var text: String
-                    var spans: [Span]? = nil
+                    var spans: [FundamentosLessonContentDTO.Block.Span]? = nil
                     /// Bible references inside the cell, for note pills.
                     var refs: [FundamentosBibleRefDTO]? = nil
                 }
