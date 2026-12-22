@@ -32,3 +32,7 @@ Product note editing has **zero WKWebView**. See
   `WKWebsiteDataStore` (**must** run on the main thread).
 - `LegacyWebStorageImporter` (Phase 6) — hidden `WKWebView` once, to read
   leftover `localStorage` from the old Cap host.
+
+<!-- 22 Dec 2026: build 675 sign job cancelled in the macOS runner queue
+     (simulator job green); this commit re-dispatches the iOS build so
+     tables (#167) + images (#168) reach TestFlight. -->
