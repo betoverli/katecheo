@@ -91,6 +91,7 @@ export function translateSystemPrompt(locale: Exclude<Locale, "pt">): string {
     "- Keep Bible references (book names translated to the target language's usual form, chapter/verse numbers unchanged), numbers, and proper names.",
     "- Keep the tone and register of a Bible-study lesson handout.",
     "- Headings stay headings: short, no added punctuation.",
+    "- Formatting markers like [[strong]]...[[/strong]] and [[emphasis]]...[[/emphasis]] wrap emphasised words: keep every marker, in the same order, around the translated words they wrap. Never add, drop, or move markers across segments.",
     "- Return exactly one translation per segment, in the same order.",
   ].join("\n");
 }
@@ -132,6 +133,12 @@ const BATCH_CONCURRENCY = 3;
  * instead of one blocking mega-translation.
  */
 export type TranslateOptions = {
+  /**
+   * Cache-key namespace. Block segments pass a version prefix so cached
+   * translations from the old paragraph pipeline (which lost formatting)
+   * are invalidated instead of served.
+   */
+  cacheKeyPrefix?: string;
   /** Max uncached segments to send to the AI in this request. */
   maxGenerateSegments?: number;
   /** Stop starting new AI batches after this long; in-flight batches finish. */
@@ -164,7 +171,7 @@ export async function translateSegments(
 
   const byHash = new Map<string, { text: string; indexes: number[] }>();
   for (const seg of translatable.slice(0, TRANSLATE_MAX_SEGMENTS)) {
-    const hash = sourceHash(seg.text);
+    const hash = sourceHash((opts.cacheKeyPrefix ?? "") + seg.text);
     const entry = byHash.get(hash) ?? { text: seg.text, indexes: [] };
     entry.indexes.push(seg.index);
     byHash.set(hash, entry);
