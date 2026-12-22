@@ -13,11 +13,10 @@ import { paragraphsFromChunks, type LessonParagraph } from "@/lib/fundamentos/le
 import type { LessonBlock } from "@/lib/fundamentos/lesson-blocks";
 import { readLessonBlocks, writeLessonBlocks } from "@/lib/fundamentos/blocks-store.server";
 import { fetchPdfBlocks } from "@/lib/fundamentos/pdf.server";
-import { findAnswerBibleRefs } from "@/lib/fundamentos/refs";
 import {
+  applyBlockTranslations,
   BLOCK_TRANSLATE_CACHE_PREFIX,
-  decodeTranslatedSpans,
-  encodeSpansForTranslation,
+  blockTranslationSegments,
 } from "@/lib/fundamentos/translate-blocks";
 import { sourceHash, type TranslationStatus } from "@/lib/fundamentos/translate";
 import { translateTexts } from "@/lib/fundamentos/translate.server";
@@ -379,23 +378,14 @@ export async function fundamentosLesson(
     let blocks: LessonBlock[] = sourceBlocks;
     let translationStatus: TranslationStatus = headerResult.status;
     if (locale !== "pt" && sourceBlocks.length) {
-      const segments = sourceBlocks.map((b) => encodeSpansForTranslation(b.spans, b.text));
+      // One segment per block, one per table cell: the Portuguese PDF
+      // structure (grid included) is identical in every locale.
+      const { segments, refs } = blockTranslationSegments(sourceBlocks);
       const result = await translateTexts(db, segments, locale, {
         cacheKeyPrefix: BLOCK_TRANSLATE_CACHE_PREFIX,
       });
       translationStatus = result.status;
-      blocks = sourceBlocks.map((block, i) => {
-        const translated = result.texts[i];
-        if (!translated || translated === segments[i]) return block;
-        const decoded = decodeTranslatedSpans(translated);
-        if (!decoded.text) return block;
-        return {
-          ...block,
-          text: decoded.text,
-          spans: decoded.spans,
-          refs: findAnswerBibleRefs(decoded.text, locale),
-        };
-      });
+      blocks = applyBlockTranslations(sourceBlocks, segments, refs, result.texts, locale);
     } else if (locale !== "pt" && paragraphs.length) {
       const result = await translateTexts(db, paragraphs.map((p) => p.text), locale);
       translationStatus = result.status;
