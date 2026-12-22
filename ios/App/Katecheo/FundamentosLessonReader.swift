@@ -1199,7 +1199,8 @@ struct FundamentosImageLayout {
 /// Attachment reserving the measured image height in the body text; the
 /// reader overlays `makeView()` on its glyph rect.
 final class FundamentosImageAttachment: NSTextAttachment {
-    let image: FundamentosLessonContent.Block.Image
+    /// Not `image`: NSTextAttachment already owns `image: UIImage?`.
+    let payload: FundamentosLessonContent.Block.Image
     let fallbackText: String
     let layout: FundamentosImageLayout
     let onOpen: ((FundamentosImageAttachment) -> Void)?
@@ -1210,7 +1211,7 @@ final class FundamentosImageAttachment: NSTextAttachment {
         availableWidth: CGFloat,
         onOpen: ((FundamentosImageAttachment) -> Void)?
     ) {
-        self.image = image
+        self.payload = image
         self.fallbackText = fallbackText
         self.layout = FundamentosImageLayout(image: image, availableWidth: availableWidth)
         self.onOpen = onOpen
@@ -1220,7 +1221,7 @@ final class FundamentosImageAttachment: NSTextAttachment {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    var url: URL? { NativeAPIClient.fundamentosAssetURL(image.url) }
+    var url: URL? { NativeAPIClient.fundamentosAssetURL(payload.url) }
 
     func makeView() -> UIView {
         FundamentosImageView(attachment: self)
@@ -1243,7 +1244,7 @@ final class FundamentosImageView: UIView {
         super.init(frame: .zero)
         accessibilityIdentifier = "fundamentos.reader.image"
         isAccessibilityElement = true
-        accessibilityLabel = attachment.image.alt
+        accessibilityLabel = attachment.payload.alt
         accessibilityTraits = [.image, .button]
 
         let layout = attachment.layout
@@ -1364,7 +1365,7 @@ final class FundamentosImageViewerViewController: UIViewController, UIScrollView
         imageView.backgroundColor = .white
         imageView.contentMode = .scaleAspectFit
         imageView.isAccessibilityElement = true
-        imageView.accessibilityLabel = attachment.image.alt
+        imageView.accessibilityLabel = attachment.payload.alt
         imageView.accessibilityTraits = .image
         scrollView.addSubview(imageView)
 
@@ -1423,8 +1424,8 @@ final class FundamentosImageViewerViewController: UIViewController, UIScrollView
         guard scrollView.zoomScale == 1 else { return }
         // Fit the picture (by its known aspect ratio) inside the screen;
         // zooming then scales this fitted rect, panning via the scroll view.
-        let aspect = attachment.image.width > 0
-            ? CGFloat(attachment.image.height) / CGFloat(attachment.image.width)
+        let aspect = attachment.payload.width > 0
+            ? CGFloat(attachment.payload.height) / CGFloat(attachment.payload.width)
             : 0.75
         let available = scrollView.bounds.size
         var size = CGSize(width: available.width, height: available.width * aspect)
