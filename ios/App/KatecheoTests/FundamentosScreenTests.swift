@@ -1037,3 +1037,4 @@ final class FundamentosScreenTests: XCTestCase {
 
 // CI re-run: iPad chrome UI test flake no run anterior.
 // CI re-run 2.
+// CI re-run: macOS queue cancellation on PR #167.
