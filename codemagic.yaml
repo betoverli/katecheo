@@ -9,9 +9,11 @@
 #   2. Grupo de variáveis "code-signing" com CERTIFICATE_PRIVATE_KEY
 #      (chave RSA 2048 em PEM; o Codemagic cria/reutiliza o certificado
 #      de distribuição a partir dela).
-# Opcional: preencher APP_STORE_APPLE_ID abaixo (App Store Connect >
-# app > General > App Information > Apple ID) para o número do build
-# seguir o maior já enviado à Apple; sem isso vale o offset local.
+# Opcional: definir APP_STORE_APPLE_ID num grupo de variáveis do
+# Codemagic (App Store Connect > app > General > App Information >
+# Apple ID) para o número do build seguir o maior já enviado à Apple;
+# sem isso vale o offset local. Não declarar aqui com valor vazio: o
+# validador do Codemagic rejeita variável vazia.
 workflows:
   ios-testflight:
     name: iOS TestFlight
@@ -26,8 +28,6 @@ workflows:
         XCODE_PROJECT: "ios/App/Katecheo.xcodeproj"
         XCODE_SCHEME: "Katecheo"
         BUNDLE_ID: "com.verse2note.app"
-        # Apple ID numérico do app (opcional, ver cabeçalho).
-        APP_STORE_APPLE_ID: ""
         # Último número usado pelo GitHub Actions (run 681, cancelado na
         # fila; o último build enviado foi menor). O próximo build do
         # Codemagic começa em 682 e só cresce.
