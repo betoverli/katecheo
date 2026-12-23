@@ -1,0 +1,115 @@
+# Katecheo iOS — build + TestFlight via Codemagic.
+#
+# Substitui o job de assinatura/upload do GitHub Actions, cuja fila de
+# runners macOS cancelou os runs 675-681 (dez/2026) sem executar.
+#
+# Pré-requisitos no Codemagic (uma vez, na UI):
+#   1. Integração "Developer Portal" com uma App Store Connect API key
+#      chamada exatamente: codemagic
+#   2. Grupo de variáveis "code-signing" com CERTIFICATE_PRIVATE_KEY
+#      (chave RSA 2048 em PEM; o Codemagic cria/reutiliza o certificado
+#      de distribuição a partir dela).
+# Opcional: preencher APP_STORE_APPLE_ID abaixo (App Store Connect >
+# app > General > App Information > Apple ID) para o número do build
+# seguir o maior já enviado à Apple; sem isso vale o offset local.
+workflows:
+  ios-testflight:
+    name: iOS TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      groups:
+        - code-signing
+      vars:
+        XCODE_PROJECT: "ios/App/Katecheo.xcodeproj"
+        XCODE_SCHEME: "Katecheo"
+        BUNDLE_ID: "com.verse2note.app"
+        # Apple ID numérico do app (opcional, ver cabeçalho).
+        APP_STORE_APPLE_ID: ""
+        # Último número usado pelo GitHub Actions (run 681, cancelado na
+        # fila; o último build enviado foi menor). O próximo build do
+        # Codemagic começa em 682 e só cresce.
+        BUILD_NUMBER_OFFSET: "681"
+      node: v22.11.0
+      # Xcode 26.x: o projeto precisa do SDK iOS 26 (Liquid Glass) e é a
+      # linha testada no GitHub. Não usar "latest" (hoje 27.x, pool mais
+      # congestionado e toolchain não testado neste projeto).
+      xcode: 26.6
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: "main"
+          include: true
+          source: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Dependências (npm)
+        script: |
+          set -e
+          npm ci
+          npm run ios:check
+      - name: Testes no simulador (KatecheoTests, iPhone)
+        script: |
+          set -e
+          DEST="$(xcrun simctl list devices available | grep -Eo 'iPhone [0-9]+( Pro( Max)?)?' | head -1)"
+          if [ -z "$DEST" ]; then
+            echo "Nenhum iPhone Simulator disponível"
+            exit 1
+          fi
+          echo "Destino: $DEST"
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,name=$DEST" \
+            -parallel-testing-enabled NO \
+            -skip-testing:KatecheoUITests \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 90 \
+            -maximum-test-execution-time-allowance 180 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            test
+      - name: Assinatura automática (certificado + perfil)
+        script: |
+          set -e
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --certificate-key=@env:CERTIFICATE_PRIVATE_KEY \
+            --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Build IPA para o TestFlight
+        script: |
+          set -e
+          # Número do build: maior entre (offset + nº do build Codemagic)
+          # e (maior build já na App Store Connect + 1), se o Apple ID
+          # estiver preenchido. Nunca repete nem volta atrás de 681.
+          NEXT_BUILD_NUMBER=$(($BUILD_NUMBER_OFFSET + $BUILD_NUMBER))
+          if [ -n "$APP_STORE_APPLE_ID" ]; then
+            LATEST_BUILD_NUMBER=$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" || echo 0)
+            if [ -n "$LATEST_BUILD_NUMBER" ] && [ "$((LATEST_BUILD_NUMBER + 1))" -gt "$NEXT_BUILD_NUMBER" ]; then
+              NEXT_BUILD_NUMBER=$((LATEST_BUILD_NUMBER + 1))
+            fi
+          fi
+          echo "Build number: $NEXT_BUILD_NUMBER"
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME" \
+            --config Release \
+            --archive-xcargs "CURRENT_PROJECT_VERSION=$NEXT_BUILD_NUMBER"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
