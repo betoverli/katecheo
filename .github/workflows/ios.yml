@@ -354,7 +354,7 @@ jobs:
   testflight:
     name: Assinar e enviar ao TestFlight
     needs: simulator
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.upload_testflight)
+    if: false  # Disabled 2026-12-25: TestFlight uploads moved to Codemagic.
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
