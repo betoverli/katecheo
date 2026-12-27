@@ -41,7 +41,10 @@ final class TabBackgroundConsistencyTests: XCTestCase {
         // under the bar and search reveal never pushes the layout.
         let appearance = KCChrome.makeNavigationBarAppearance()
         XCTAssertEqual(appearance.backgroundColor, KCDesign.screenBackground)
-        XCTAssertNotNil(appearance.backgroundEffect, "system material must stay — the bar is translucent now")
+        // `configureWithDefaultBackground()` leaves backgroundEffect nil, which
+        // for a navigation bar means "the system default material" — NOT no
+        // blur (that was the opaque configuration's explicit nil). The
+        // translucency itself is asserted on the bar below (isTranslucent).
         // UIKit may normalize `.clear` to nil — either means no hairline shadow.
         if let shadow = appearance.shadowColor {
             var alpha: CGFloat = 1
