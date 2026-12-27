@@ -10,6 +10,8 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
         return table
     }()
     private let refresh = UIRefreshControl()
+    /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
+    private let refreshGate = KCRefreshGate()
     private var groups: [NativeAPIClient.GroupDTO] = []
     private var filtered: [NativeAPIClient.GroupDTO] = []
     private let search = UISearchController(searchResultsController: nil)
@@ -205,8 +207,11 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
     }
 
     @objc private func reload() {
-        Task { @MainActor in
-            defer { refresh.endRefreshing() }
+        refreshGate.run { [weak self] token in
+            guard let self else { return }
+            defer {
+                if refreshGate.isCurrent(token) { refresh.endRefreshing() }
+            }
             guard NativeAPIClient.hasBearer else {
                 groups = []
                 applyFilter()
