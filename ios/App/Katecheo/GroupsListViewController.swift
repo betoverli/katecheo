@@ -6,7 +6,7 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
         let style: UITableView.Style = PadChrome.isPad ? .plain : .insetGrouped
         return UITableView(frame: .zero, style: style)
     }()
-    private let refresh = UIRefreshControl()
+    private let refresh = KCRefreshControl()
     private var groups: [NativeAPIClient.GroupDTO] = []
     private var filtered: [NativeAPIClient.GroupDTO] = []
     private let search = UISearchController(searchResultsController: nil)

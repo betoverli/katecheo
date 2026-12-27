@@ -256,7 +256,7 @@ final class BlockedUsersViewController: UITableViewController {
         KCChrome.styleGroupedTable(tableView)
         tableView.register(KCThemedTableViewCell.self, forCellReuseIdentifier: "blocked")
         navigationItem.largeTitleDisplayMode = .never
-        refreshControl = UIRefreshControl()
+        refreshControl = KCRefreshControl()
         refreshControl?.addTarget(self, action: #selector(reload), for: .valueChanged)
 
         emptyState.translatesAutoresizingMaskIntoConstraints = false

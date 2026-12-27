@@ -25,6 +25,23 @@ final class KCScrollChromeTests: XCTestCase {
         XCTAssertEqual(clearance, 110 + KCDesign.Space.md, accuracy: 0.5)
     }
 
+    @MainActor
+    func testRefreshControl_defersEndUntilMinimumDuration() {
+        let control = KCRefreshControl()
+        control.beginRefreshing()
+        XCTAssertTrue(control.isRefreshing)
+        control.endRefreshing()
+        XCTAssertTrue(control.testing_isEndDeferred,
+                      "an instantly-resolved refresh must not collapse the inset mid-pull")
+        XCTAssertTrue(control.isRefreshing)
+        let done = expectation(description: "deferred end fires")
+        DispatchQueue.main.asyncAfter(deadline: .now() + KCRefreshControl.minimumVisibleDuration + 0.4) {
+            XCTAssertFalse(control.isRefreshing)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+    }
+
     func testTabBarClearance_zeroWhenNoTabBar() {
         let clearance = KCScrollChrome.tabBarClearance(
             tabBarHeight: 0,

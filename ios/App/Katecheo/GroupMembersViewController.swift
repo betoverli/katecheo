@@ -4,7 +4,7 @@ import UIKit
 final class GroupMembersViewController: UIViewController, UITableViewDelegate, UITableViewDataSource {
     private let group: NativeAPIClient.GroupDTO
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private let refresh = UIRefreshControl()
+    private let refresh = KCRefreshControl()
     private let emptyState = KCEmptyStateView()
     private var members: [NativeAPIClient.GroupMemberDTO] = []
     private var meId: String?

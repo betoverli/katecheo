@@ -74,6 +74,13 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
             return next
         }
         placeholderButton.configuration = placeholderConfig
+        // "Adicionar tags" must stay on one line: the strip scrolls horizontally,
+        // so the placeholder keeps its full intrinsic width instead of wrapping
+        // the title onto two lines when the speaker chip takes space first.
+        placeholderButton.titleLabel?.numberOfLines = 1
+        placeholderButton.titleLabel?.lineBreakMode = .byClipping
+        placeholderButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        placeholderButton.setContentHuggingPriority(.required, for: .horizontal)
         placeholderButton.addTarget(self, action: #selector(beginAddingTag), for: .touchUpInside)
         placeholderButton.accessibilityLabel = String(localized: "Adicionar tags")
 
@@ -277,8 +284,11 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
     }
 
     private func configureSpeakerChip() {
-        // Native iOS 26 glass chip — system foreground, no custom fill.
+        // Native iOS 26 glass chip, with a subtle accent-tinted fill so the
+        // speaker chip reads as a different kind of chip from the tag chips
+        // sharing its row (they keep the neutral glass).
         var config = KCButtonStyle.glassConfiguration()
+        config.background.backgroundColor = KCDesign.accent.withAlphaComponent(0.16)
         if let speakerName {
             config.title = speakerName
             config.image = UIImage(systemName: "person.fill")
@@ -358,6 +368,17 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
 
     var testing_speakerTitle: String? {
         speakerChip.configuration?.title
+    }
+
+    /// Speaker chip carries the accent-tinted fill; tag chips keep neutral glass.
+    var testing_speakerChipHasDistinctFill: Bool {
+        speakerChip.configuration?.background.backgroundColor != nil
+    }
+
+    /// "Adicionar tags" placeholder never wraps to a second line.
+    var testing_placeholderIsSingleLine: Bool {
+        placeholderButton.titleLabel?.numberOfLines == 1
+            && placeholderButton.contentCompressionResistancePriority(for: .horizontal) == .required
     }
 
     var testing_hasAssignedSpeaker: Bool {

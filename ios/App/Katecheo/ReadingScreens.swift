@@ -4,7 +4,7 @@ import UIKit
 /// Opened from Ferramentas (Tools); `embedded` kept for compatibility / deep-link pushes.
 /// Layout mirrors the original web reading page — category card grid + plan rows.
 final class ReadingHomeViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSource, UISearchResultsUpdating, UISearchBarDelegate {
-    private let refresh = UIRefreshControl()
+    private let refresh = KCRefreshControl()
     private let emptyState = KCEmptyStateView()
     private let search = UISearchController(searchResultsController: nil)
     private var collectionView: UICollectionView!
@@ -419,7 +419,7 @@ final class ReadingPlanListViewController: UITableViewController {
         tableView.separatorStyle = .none
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 72
-        refreshControl = UIRefreshControl()
+        refreshControl = KCRefreshControl()
         refreshControl?.addTarget(self, action: #selector(reload), for: .valueChanged)
         reload()
     }

@@ -617,7 +617,7 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
     private(set) var query = ""
     private var catalogTask: Task<Void, Never>?
     private let searchController = UISearchController(searchResultsController: nil)
-    private let refresh = UIRefreshControl()
+    private let refresh = KCRefreshControl()
 
     private var isSearching: Bool {
         !FundamentosSearch.tokens(query).isEmpty
@@ -1298,7 +1298,7 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
 /// swipe deletes. Full screen like the conversation (tab bar hidden).
 final class FundamentosHistoryViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private let refresh = UIRefreshControl()
+    private let refresh = KCRefreshControl()
     private let empty = KCEmptyStateView()
     private(set) var conversations: [NativeAPIClient.FundamentosConversationSummaryDTO] = []
     private var task: Task<Void, Never>?
