@@ -32,7 +32,12 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         case deleteAccount
     }
 
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let tableView: UITableView = {
+        let table = UITableView(frame: .zero, style: .insetGrouped)
+        // Experiment 2026-12-27: short list must still rubber-band on pull.
+        table.alwaysBounceVertical = true
+        return table
+    }()
     private let refresh = UIRefreshControl()
     private var me: NativeAPIClient.MeDTO?
     private var loadError: String?
