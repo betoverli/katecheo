@@ -198,17 +198,30 @@ enum KCChrome {
         navigationController.view.backgroundColor = KCDesign.screenBackground
     }
 
-    /// Shared nav appearance: opaque fill in every scroll state (no hairline / no flash).
+    /// Shared nav appearance: the system translucent material, tinted with the app
+    /// fill. The bar stays translucent (stock iOS), so scroll content slides under
+    /// it and revealing the search bar never changes the scroll view's insets —
+    /// the old forced-opaque bar made every large-title/search transition PUSH
+    /// the layout instead (Beto, 2026-12-27).
     static func makeNavigationBarAppearance(
         background: UIColor = KCDesign.screenBackground
     ) -> UINavigationBarAppearance {
         let nav = UINavigationBarAppearance()
-        nav.configureWithOpaqueBackground()
+        nav.configureWithDefaultBackground()
+        // Tint only — the system material (backgroundEffect) stays in place, and
+        // titles / bar button items keep system colors/rendering.
         nav.backgroundColor = background
-        nav.backgroundEffect = nil
-        // Background only — titles and bar button items keep system colors/rendering.
         nav.shadowColor = .clear
         return nav
+    }
+
+    /// Scroll-edge companion: fully transparent — UIKit's own default at the top
+    /// of a scroll view, where the content itself shows through the bar.
+    static func makeScrollEdgeNavigationBarAppearance() -> UINavigationBarAppearance {
+        let edge = UINavigationBarAppearance()
+        edge.configureWithTransparentBackground()
+        edge.shadowColor = .clear
+        return edge
     }
 
     static func applyNavigationBarAppearance(
@@ -216,15 +229,19 @@ enum KCChrome {
         background: UIColor = KCDesign.screenBackground
     ) {
         let appearance = makeNavigationBarAppearance(background: background)
+        let scrollEdge = makeScrollEdgeNavigationBarAppearance()
         bar.standardAppearance = appearance
         bar.compactAppearance = appearance
-        bar.scrollEdgeAppearance = appearance
+        bar.scrollEdgeAppearance = scrollEdge
         if #available(iOS 15.0, *) {
-            bar.compactScrollEdgeAppearance = appearance
+            bar.compactScrollEdgeAppearance = scrollEdge
         }
-        bar.isTranslucent = false
-        // No bar-level barTintColor / backgroundColor: the appearance above owns the fill, and a
-        // view-level color would show through a note's per-item transparent appearance.
+        // Translucent (the UIKit default): content extends under the bar, so the
+        // adjusted content inset stays stable across large-title/search changes.
+        bar.isTranslucent = true
+        // No bar-level barTintColor / backgroundColor: the appearances above own the
+        // fill, and a view-level color would show through a note's per-item
+        // transparent appearance.
         bar.barTintColor = nil
         bar.backgroundColor = nil
     }

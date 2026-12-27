@@ -45,10 +45,11 @@ final class Build234FeedbackTests: XCTestCase {
                 equals: expected,
                 label: "note nav standard \(theme)"
             )
-            assertColor(
-                nav.navigationBar.scrollEdgeAppearance?.backgroundColor?.resolvedColor(with: traits),
-                equals: expected,
-                label: "note nav scrollEdge \(theme)"
+            // Scroll edge is transparent by design (KCChrome system default,
+            // 2026-12-27): the note's canvas shows through the bar at the top.
+            XCTAssertNil(
+                nav.navigationBar.scrollEdgeAppearance?.backgroundColor,
+                "note nav scrollEdge \(theme) must be transparent"
             )
             assertColor(
                 nav.navigationBar.compactAppearance?.backgroundColor?.resolvedColor(with: traits),
