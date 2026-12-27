@@ -64,21 +64,23 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
         tableView.estimatedRowHeight = 72
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         tableView.refreshControl = refresh
+        // Full-bleed table under the nav bar (stock layout): the status banner
+        // lives in the table header (see installBannerHeader), NOT pinned as a
+        // sibling above the table. A scroll view pinned below a custom pinned
+        // header breaks UIKit's large-title / search / refresh-control
+        // integration — during overscroll the bar expands, the pinned header
+        // desyncs (vanishes / doubles against the moving bar) and the refresh
+        // spinner lands in the gap above the content instead of the refresh area.
         view.addSubview(tableView)
         view.addSubview(emptyState)
-        view.addSubview(statusBanner)
 
         NSLayoutConstraint.activate([
-            statusBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.xxs),
-            statusBanner.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-            statusBanner.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-
-            tableView.topAnchor.constraint(equalTo: statusBanner.bottomAnchor, constant: KCDesign.Space.xxs),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            emptyState.topAnchor.constraint(equalTo: statusBanner.bottomAnchor),
+            emptyState.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             emptyState.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             emptyState.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             emptyState.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -89,7 +91,7 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
             groups = LocalSessionCache.loadGroups()
             applyFilter()
             if LocalSessionCache.showOfflineHint {
-                statusBanner.setStatus(String(localized: "Offline — mostrando grupos em cache."), kind: .warning)
+                setBannerStatus(String(localized: "Offline — mostrando grupos em cache."), kind: .warning)
             }
         }
 
@@ -99,6 +101,88 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
             name: .nativeSessionDidChange,
             object: nil
         )
+        installBannerHeader()
+    }
+
+    /// Status banner lives inside the table as `tableHeaderView` so it scrolls
+    /// with the list and the refresh control gets a native refresh area at the
+    /// true top of the table. The container is built once; reassigning
+    /// `tableHeaderView` resets the table's layout, so later calls only
+    /// reassign when the fitted height actually changes (a same-height text
+    /// swap updates in place and must never reset layout mid-refresh).
+    private var bannerHeaderContainer: UIView?
+    private var bannerTop: NSLayoutConstraint?
+    private var bannerBottom: NSLayoutConstraint?
+    private var bannerHeightZero: NSLayoutConstraint?
+    private var bannerHeightMin: NSLayoutConstraint?
+
+    private func setBannerStatus(_ text: String?, kind: KCStatusBanner.Kind = .neutral) {
+        statusBanner.setStatus(text, kind: kind)
+        installBannerHeader()
+    }
+
+    private func installBannerHeader() {
+        // Use the list/column width — never UIScreen (wrong in iPad split / Stage Manager).
+        let width = max(view.bounds.width, tableView.bounds.width, 1)
+        let header: UIView
+        if let existing = bannerHeaderContainer {
+            header = existing
+        } else {
+            header = UIView()
+            header.backgroundColor = .clear
+            bannerHeaderContainer = header
+
+            statusBanner.removeFromSuperview()
+            statusBanner.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(statusBanner)
+            let top = statusBanner.topAnchor.constraint(equalTo: header.topAnchor)
+            let bottom = statusBanner.bottomAnchor.constraint(equalTo: header.bottomAnchor)
+            let heightZero = statusBanner.heightAnchor.constraint(equalToConstant: 0)
+            let heightMin = statusBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)
+            bannerTop = top
+            bannerBottom = bottom
+            bannerHeightZero = heightZero
+            bannerHeightMin = heightMin
+            NSLayoutConstraint.activate([
+                top,
+                statusBanner.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
+                statusBanner.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
+                bottom,
+            ])
+        }
+
+        let hasText = !(statusBanner.text?.isEmpty ?? true)
+        bannerTop?.constant = hasText ? KCDesign.Space.xxs : 0
+        bannerBottom?.constant = hasText ? -KCDesign.Space.xxs : 0
+        bannerHeightZero?.isActive = !hasText
+        bannerHeightMin?.isActive = hasText
+
+        header.setNeedsLayout()
+        header.layoutIfNeeded()
+        let fitted = header.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let height = max(fitted, 0.5)
+        if tableView.tableHeaderView === header,
+           abs(header.frame.height - height) < 0.5,
+           abs(header.frame.width - width) < 0.5 {
+            return // Same size — leave the installed header (and layout) untouched.
+        }
+        header.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        tableView.tableHeaderView = header
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Keep the banner header fitted to the current column width (rotation /
+        // split resize). installBannerHeader no-ops when the size is unchanged.
+        if let header = bannerHeaderContainer,
+           tableView.bounds.width > 1,
+           abs(header.frame.width - tableView.bounds.width) > 0.5 {
+            installBannerHeader()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -124,7 +208,7 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
                 groups = []
                 applyFilter()
                 // Empty state carries the sign-in prompt — no persistent banner.
-                statusBanner.setStatus(nil)
+                setBannerStatus(nil)
                 emptyState.show(
                     symbol: "person.2",
                     title: String(localized: "Nenhum grupo ainda"),
@@ -143,11 +227,11 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
                 let force = refresh.isRefreshing
                 groups = try await NativeAPIClient.listGroups(force: force)
                 // Success: no persistent "sincronizado" banner (was leaking across screens).
-                statusBanner.setStatus(nil)
+                setBannerStatus(nil)
                 await refreshPendingActivityDots()
                 applyFilter()
             } catch NativeAPIClient.APIError.unauthorized {
-                statusBanner.setStatus(String(localized: "Sessão expirada. Entre novamente."), kind: .error)
+                setBannerStatus(String(localized: "Sessão expirada. Entre novamente."), kind: .error)
                 groups = []
                 applyFilter()
             } catch {
@@ -156,7 +240,7 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
                     groups = LocalSessionCache.loadGroups()
                 }
                 LocalSessionCache.showOfflineHint = true
-                statusBanner.setStatus(String(localized: "Offline — mostrando grupos em cache."), kind: .warning)
+                setBannerStatus(String(localized: "Offline — mostrando grupos em cache."), kind: .warning)
                 applyFilter()
             }
         }

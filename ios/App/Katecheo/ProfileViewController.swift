@@ -176,6 +176,12 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         var frame = header.frame
         frame.size.height = max(height, 120)
         frame.size.width = tableView.bounds.width
+        // This runs from viewDidLayoutSubviews — i.e. on layout passes that also
+        // fire mid-pull-to-refresh. Reassigning `tableHeaderView` resets the
+        // table's layout, so only reassign when the size actually changed;
+        // otherwise the header ghosts / snaps against the scrolling content.
+        guard abs(header.frame.height - frame.size.height) > 0.5
+            || abs(header.frame.width - frame.size.width) > 0.5 else { return }
         header.frame = frame
         tableView.tableHeaderView = header
     }

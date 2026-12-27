@@ -71,8 +71,14 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         contentHost.backgroundColor = KCDesign.screenBackground
 
-        view.addSubview(chips)
+        // Hierarchy order matters: the navigation bar tracks the FIRST scroll
+        // view in the view hierarchy for large-title / search / refresh
+        // integration. The chips view contains its own horizontal UIScrollView —
+        // if it precedes the content, the bar tracks that instead of the list
+        // below, and the chrome desyncs during overscroll (ghosting / doubling
+        // of title + search + chips). Content first, chips overlaid after.
         view.addSubview(contentHost)
+        view.addSubview(chips)
 
         NSLayoutConstraint.activate([
             chips.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.xxs),

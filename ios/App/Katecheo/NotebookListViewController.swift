@@ -82,7 +82,11 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
     /// Scrolls the list to the top so the large title is expanded (screenshot / a11y asserts).
     func testing_scrollToTopForLargeTitle() {
         assertLargeTitleChrome()
-        tableView.setContentOffset(.zero, animated: false)
+        // Full-bleed table: the true top is -adjustedContentInset.top, not .zero.
+        tableView.setContentOffset(
+            CGPoint(x: 0, y: -tableView.adjustedContentInset.top),
+            animated: false
+        )
         tableView.layoutIfNeeded()
         navigationController?.navigationBar.setNeedsLayout()
         navigationController?.navigationBar.layoutIfNeeded()
@@ -172,12 +176,16 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         tableView.estimatedRowHeight = 80
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         tableView.refreshControl = refresh
-        // Chips stay pinned under the large title so empty/filter states never hide them.
+        // Full-bleed table under the nav bar (stock layout): the chips + status
+        // banner live in the table header (see installTableHeader), NOT pinned as
+        // siblings above the table. A scroll view pinned below a custom pinned
+        // header breaks UIKit's large-title / search / refresh-control
+        // integration — during overscroll the bar expands, the pinned header
+        // desyncs (vanishes / doubles against the moving bar) and the refresh
+        // spinner lands in the gap above the content instead of the refresh area.
         view.addSubview(tableView)
         view.addSubview(emptyState)
 
-        var tableTop = view.topAnchor
-        var emptyTop = view.safeAreaLayoutGuide.topAnchor
         if group == nil {
             filterChips.allowsDeselect = true
             filterChips.configure(
@@ -192,23 +200,19 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
             filterChips.onSelect = { [weak self] id in
                 self?.handleNotebookChip(id)
             }
-            view.addSubview(filterChips)
-            NSLayoutConstraint.activate([
-                filterChips.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.xxs),
-                filterChips.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                filterChips.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            ])
-            tableTop = filterChips.bottomAnchor
-            emptyTop = filterChips.bottomAnchor
         }
 
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: tableTop, constant: group == nil ? KCDesign.Space.xxs : 0),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            emptyState.topAnchor.constraint(equalTo: emptyTop),
+            // Leave room for the header's chips row so the empty state never covers it.
+            emptyState.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor,
+                constant: group == nil ? 48 : 0
+            ),
             emptyState.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             emptyState.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             emptyState.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -383,6 +387,13 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         // the open note (by id) must stay highlighted across any relayout.
         if highlightedNoteId != nil, tableView.indexPathForSelectedRow == nil {
             restoreHighlightedSelection()
+        }
+        // Keep the table header fitted to the current column width (rotation /
+        // split resize). installTableHeader no-ops when the size is unchanged.
+        if let header = tableHeaderContainer,
+           tableView.bounds.width > 1,
+           abs(header.frame.width - tableView.bounds.width) > 0.5 {
+            installTableHeader()
         }
     }
 
@@ -580,36 +591,80 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         return String(localized: "Sem rede — mostrando cache.")
     }
 
-    /// Status banner stays in the table header; Caderno chips are pinned above the table.
+    /// Table header: filter chips (personal Caderno only) + status banner, inside
+    /// the scroll content so the header scrolls with the list and the refresh
+    /// control gets a native refresh area at the true top of the table.
+    /// The container is built once; reassigning `tableHeaderView` resets the
+    /// table's layout, so later calls only reassign when the fitted height
+    /// actually changes (a same-height banner text swap updates in place and
+    /// must never reset layout mid-refresh).
+    private var tableHeaderContainer: UIView?
+    private var headerBannerTop: NSLayoutConstraint?
+    private var headerBannerBottom: NSLayoutConstraint?
+    private var headerBannerHeightZero: NSLayoutConstraint?
+    private var headerBannerHeightMin: NSLayoutConstraint?
+
     private func installTableHeader() {
         // Use the list/column width — never UIScreen (wrong in iPad split / Stage Manager).
         let width = max(view.bounds.width, tableView.bounds.width, 1)
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 1))
-        header.backgroundColor = .clear
+        let header: UIView
+        if let existing = tableHeaderContainer {
+            header = existing
+        } else {
+            header = UIView()
+            header.backgroundColor = .clear
+            tableHeaderContainer = header
 
-        statusBanner.removeFromSuperview()
-        statusBanner.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(statusBanner)
+            var bannerTopAnchor = header.topAnchor
+            if group == nil {
+                header.addSubview(filterChips)
+                NSLayoutConstraint.activate([
+                    filterChips.topAnchor.constraint(equalTo: header.topAnchor),
+                    filterChips.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+                    filterChips.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+                ])
+                bannerTopAnchor = filterChips.bottomAnchor
+            }
+
+            statusBanner.removeFromSuperview()
+            statusBanner.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(statusBanner)
+            let top = statusBanner.topAnchor.constraint(equalTo: bannerTopAnchor)
+            let bottom = statusBanner.bottomAnchor.constraint(equalTo: header.bottomAnchor)
+            let heightZero = statusBanner.heightAnchor.constraint(equalToConstant: 0)
+            let heightMin = statusBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)
+            headerBannerTop = top
+            headerBannerBottom = bottom
+            headerBannerHeightZero = heightZero
+            headerBannerHeightMin = heightMin
+            NSLayoutConstraint.activate([
+                top,
+                statusBanner.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
+                statusBanner.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
+                bottom,
+            ])
+        }
+
         let hasText = !(statusBanner.text?.isEmpty ?? true)
-        let bannerHeight = hasText
-            ? statusBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)
-            : statusBanner.heightAnchor.constraint(equalToConstant: 0)
-        NSLayoutConstraint.activate([
-            statusBanner.topAnchor.constraint(equalTo: header.topAnchor, constant: hasText ? KCDesign.Space.xxs : 0),
-            statusBanner.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
-            statusBanner.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
-            bannerHeight,
-            statusBanner.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: hasText ? -KCDesign.Space.xxs : 0),
-        ])
+        headerBannerTop?.constant = hasText ? KCDesign.Space.xxs : 0
+        headerBannerBottom?.constant = hasText ? -KCDesign.Space.xxs : 0
+        headerBannerHeightZero?.isActive = !hasText
+        headerBannerHeightMin?.isActive = hasText
 
         header.setNeedsLayout()
         header.layoutIfNeeded()
-        let height = header.systemLayoutSizeFitting(
+        let fitted = header.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         ).height
-        header.frame = CGRect(x: 0, y: 0, width: width, height: max(height, hasText ? 1 : 0.5))
+        let height = max(fitted, 0.5)
+        if tableView.tableHeaderView === header,
+           abs(header.frame.height - height) < 0.5,
+           abs(header.frame.width - width) < 0.5 {
+            return // Same size — leave the installed header (and layout) untouched.
+        }
+        header.frame = CGRect(x: 0, y: 0, width: width, height: height)
         tableView.tableHeaderView = header
     }
 
