@@ -4,7 +4,10 @@ import UIKit
 final class GroupsListViewController: UIViewController, UITableViewDelegate, UITableViewDataSource, UISearchResultsUpdating {
     private let tableView: UITableView = {
         let style: UITableView.Style = PadChrome.isPad ? .plain : .insetGrouped
-        return UITableView(frame: .zero, style: style)
+        let table = UITableView(frame: .zero, style: style)
+        // Experiment 2026-12-27: short list (few groups) must still rubber-band on pull.
+        table.alwaysBounceVertical = true
+        return table
     }()
     private let refresh = UIRefreshControl()
     private var groups: [NativeAPIClient.GroupDTO] = []

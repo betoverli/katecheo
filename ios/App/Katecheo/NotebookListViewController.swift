@@ -6,7 +6,10 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
     /// iPad Caderno/Grupos sidebar: plain edge-to-edge rows (Notes). iPhone keeps insetGrouped.
     private let tableView: UITableView = {
         let style: UITableView.Style = PadChrome.isPad ? .plain : .insetGrouped
-        return UITableView(frame: .zero, style: style)
+        let table = UITableView(frame: .zero, style: style)
+        // Experiment 2026-12-27: short list must still rubber-band on pull.
+        table.alwaysBounceVertical = true
+        return table
     }()
     private let refresh = UIRefreshControl()
     private var notes: [NativeAPIClient.NoteDocument] = []
