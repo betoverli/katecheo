@@ -634,9 +634,15 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         navigationController?.navigationBar.prefersLargeTitles = true
         view.accessibilityIdentifier = "fundamentos.screen"
 
+        // Search installed FIRST, before any scroll surface enters the
+        // hierarchy — the exact order Caderno uses. Installing it after
+        // the scroll view + Ask bar left the bar's search placement
+        // evaluated against a hierarchy that was still changing, and the
+        // search bar stayed visible at rest instead of pull-to-reveal
+        // (Beto, build 696).
+        buildSearch()
         buildScroll()
         buildInputBar()
-        buildSearch()
 
         refresh.addAction(UIAction { [weak self] _ in self?.loadCatalog(userInitiated: true) }, for: .valueChanged)
         scrollView.refreshControl = refresh
@@ -670,6 +676,22 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = true
         definesPresentationContext = true
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // Pushed Fundamentos screens share this bar and settle it to an
+        // inline configuration on the way in (FundamentosNavBar). Restate
+        // the home's own search placement on every appearance: toggling
+        // the hide-on-scroll flag off/on forces the bar to re-run its
+        // pull-to-reveal evaluation instead of keeping whatever state
+        // the round trip left behind (search stuck visible at rest).
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .always
+        if !searchController.isActive {
+            navigationItem.hidesSearchBarWhenScrolling = false
+            navigationItem.hidesSearchBarWhenScrolling = true
+        }
     }
 
     func apply(_ newState: State) {

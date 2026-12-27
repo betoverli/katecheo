@@ -112,8 +112,20 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Re-assert the whole chrome SYNCHRONOUSLY on every appearance.
+        // This root swaps embedded children (and pushed screens come and go
+        // above it), so bar state decided elsewhere can be stale by the
+        // time the tab comes back — on build 696 the large title simply
+        // never reappeared after a tab switch (Beto). The single-VC roots
+        // (Caderno/Fundamentos) survive switches because their item is
+        // stable; here the parent must restate its own item, including
+        // which search controller the selected tool owns, before the bar
+        // lays out — not in a later Task.
+        title = String(localized: "Ferramentas")
         navigationController?.navigationBar.prefersLargeTitles = true
         navigationItem.largeTitleDisplayMode = .always
+        installSearchController(for: selectedTool)
+        navigationController?.navigationBar.setNeedsLayout()
         Task { @MainActor in
             if NativeAPIClient.hasBearer {
                 // SWR — skip network when prefs TTL still fresh.
@@ -293,9 +305,10 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
     /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
     private let refreshGate = KCRefreshGate()
     private var pendingLayoutRefresh = false
-    /// Hosts the Ferramentas type selector at the top of the grid's scroll
-    /// content when embedded (see KCToolsHeaderHosting).
-    private let toolsHeaderHost = KCCollectionToolsHeaderHost()
+    /// The Ferramentas type selector while it lives in this grid: it rides
+    /// as a compositional-layout boundary item at the top of section 0
+    /// (see KCToolsHeaderHosting / KCToolsHeaderSupplementaryView).
+    private var toolsHeaderView: UIView?
 
     private var otBooks: [NativeAPIClient.BibleBookDTO] { filtered.filter { $0.testament == "ot" } }
     private var ntBooks: [NativeAPIClient.BibleBookDTO] { filtered.filter { $0.testament == "nt" } }
@@ -329,9 +342,10 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
             }
         }
 
-        let layout = KCBookGridLayout.make(isCompact: { [weak self] in
-            self?.booksCompact ?? false
-        })
+        let layout = KCBookGridLayout.make(
+            isCompact: { [weak self] in self?.booksCompact ?? false },
+            hasToolsHeader: { [weak self] in self?.toolsHeaderView != nil }
+        )
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
@@ -344,6 +358,11 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
             KCBookSectionHeaderView.self,
             forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
             withReuseIdentifier: KCBookSectionHeaderView.reuseId
+        )
+        collectionView.register(
+            KCToolsHeaderSupplementaryView.self,
+            forSupplementaryViewOfKind: KCToolsHeaderSupplementaryView.elementKind,
+            withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId
         )
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
@@ -375,9 +394,6 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if collectionView != nil {
-            toolsHeaderHost.layout(in: collectionView)
-        }
         if pendingLayoutRefresh, collectionView.bounds.width > 1 {
             refreshCollectionLayoutIfNeeded(force: true)
         }
@@ -399,12 +415,15 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
 
     func installToolsHeader(_ header: UIView) {
         loadViewIfNeeded()
-        toolsHeaderHost.install(header, in: collectionView)
+        toolsHeaderView = header
+        collectionView.collectionViewLayout.invalidateLayout()
     }
 
     func uninstallToolsHeader(_ header: UIView) {
         guard isViewLoaded, collectionView != nil else { return }
-        toolsHeaderHost.uninstall(from: collectionView)
+        if toolsHeaderView === header { toolsHeaderView = nil }
+        header.removeFromSuperview()
+        collectionView.collectionViewLayout.invalidateLayout()
     }
 
     private func resolvedInitialBooksCompact() -> Bool {
@@ -527,6 +546,15 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
         viewForSupplementaryElementOfKind kind: String,
         at indexPath: IndexPath
     ) -> UICollectionReusableView {
+        if kind == KCToolsHeaderSupplementaryView.elementKind {
+            let host = collectionView.dequeueReusableSupplementaryView(
+                ofKind: kind,
+                withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId,
+                for: indexPath
+            ) as? KCToolsHeaderSupplementaryView ?? KCToolsHeaderSupplementaryView(frame: .zero)
+            if let toolsHeaderView { host.host(toolsHeaderView) }
+            return host
+        }
         guard let header = collectionView.dequeueReusableSupplementaryView(
             ofKind: kind,
             withReuseIdentifier: KCBookSectionHeaderView.reuseId,
