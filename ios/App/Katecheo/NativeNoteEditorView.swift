@@ -3172,6 +3172,14 @@ final class NativeNoteEditorView: UIView, UITextViewDelegate {
         tagsStrip.testing_firstArrangedIsSpeaker
     }
 
+    func testing_tagsStripSpeakerHasDistinctFill() -> Bool {
+        tagsStrip.testing_speakerChipHasDistinctFill
+    }
+
+    func testing_tagsStripPlaceholderIsSingleLine() -> Bool {
+        tagsStrip.testing_placeholderIsSingleLine
+    }
+
     func testing_tapTagsStripSpeaker() {
         tagsStrip.testing_tapSpeaker()
     }

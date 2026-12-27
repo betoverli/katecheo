@@ -77,7 +77,7 @@ enum FundamentosLessonContentStore {
 
 // MARK: - Reader screen
 
-final class FundamentosLessonReaderViewController: UIViewController, QLPreviewControllerDataSource {
+final class FundamentosLessonReaderViewController: UIViewController, QLPreviewControllerDataSource, UIScrollViewDelegate {
     let lesson: FundamentosLesson
     /// Language the text was asked in (`AppLocale.apiCode` at push time).
     let requestedLocale: String
@@ -85,6 +85,12 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
 
     private(set) var content: FundamentosLessonContent?
 
+    /// Clipping container for the header stack: its height animates between
+    /// the measured header height and 0 so the title/author block slides
+    /// away while reading (Beto: it took too much fixed space on screen).
+    private let headerContainer = UIView()
+    private var headerHeightConstraint: NSLayoutConstraint?
+    private(set) var headerCollapsed = false
     private let headerStack = UIStackView()
     private let overlineLabel = UILabel()
     private let titleLabel = UILabel()
@@ -185,6 +191,14 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         if abs((dividerHeight?.constant ?? 0) - thickness) > 0.01 {
             dividerHeight?.constant = thickness
         }
+        // Keep the expanded header height in sync with its content (notice
+        // label appearing, Dynamic Type changes) while it is visible.
+        if !headerCollapsed, headerContainer.bounds.width > 0 {
+            let natural = measuredHeaderHeight
+            if abs((headerHeightConstraint?.constant ?? 0) - natural) > 0.5 {
+                headerHeightConstraint?.constant = natural
+            }
+        }
         // Table/image attachments are measured for a fixed width; a
         // rotation or split-view resize re-measures them for the new
         // reading width.
@@ -254,11 +268,65 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
             headerStack.addArrangedSubview(sub)
         }
         headerStack.setCustomSpacing(KCDesign.Space.sm, after: noticeLabel)
-        view.addSubview(headerStack)
-        pinHorizontally(headerStack)
-        headerStack.topAnchor.constraint(
-            equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.md
-        ).isActive = true
+
+        headerContainer.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.clipsToBounds = true
+        headerContainer.backgroundColor = KCDesign.canvas
+        headerContainer.addSubview(headerStack)
+        view.addSubview(headerContainer)
+        pinHorizontally(headerContainer)
+        let height = headerContainer.heightAnchor.constraint(equalToConstant: 0)
+        headerHeightConstraint = height
+        NSLayoutConstraint.activate([
+            headerContainer.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.md
+            ),
+            height,
+            headerStack.topAnchor.constraint(equalTo: headerContainer.topAnchor),
+            headerStack.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
+            headerStack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+        ])
+    }
+
+    /// Natural height of the header stack at the current container width.
+    private var measuredHeaderHeight: CGFloat {
+        let width = max(headerContainer.bounds.width, 1)
+        let size = headerStack.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        return ceil(size.height)
+    }
+
+    /// Collapse/expand the lesson header. Scrolling down past a threshold
+    /// hides it so the text gets the whole screen; returning near the top
+    /// (or any programmatic reset) brings it back.
+    private func setHeaderCollapsed(_ collapsed: Bool, animated: Bool) {
+        guard headerCollapsed != collapsed else { return }
+        headerCollapsed = collapsed
+        let target = collapsed ? 0 : measuredHeaderHeight
+        headerHeightConstraint?.constant = target
+        headerContainer.isUserInteractionEnabled = !collapsed
+        let animations = { [weak self] in
+            self?.headerStack.alpha = collapsed ? 0 : 1
+            self?.view.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut], animations: animations)
+        } else {
+            animations()
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === bodyTextView else { return }
+        let y = scrollView.contentOffset.y
+        if y > 72 {
+            setHeaderCollapsed(true, animated: true)
+        } else if y < 16 {
+            setHeaderCollapsed(false, animated: true)
+        }
     }
 
     private func buildBody() {
@@ -281,10 +349,11 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         )
         bodyTextView.accessibilityIdentifier = "fundamentos.reader.body"
         bodyTextView.accessibilityLabel = FundamentosFormat.displayTitle(lesson)
+        bodyTextView.delegate = self
         view.addSubview(bodyTextView)
         pinHorizontally(bodyTextView)
         NSLayoutConstraint.activate([
-            bodyTextView.topAnchor.constraint(equalTo: headerStack.bottomAnchor),
+            bodyTextView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             bodyTextView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
@@ -295,7 +364,7 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         view.addSubview(stateView)
         pinHorizontally(stateView)
         NSLayoutConstraint.activate([
-            stateView.topAnchor.constraint(equalTo: headerStack.bottomAnchor),
+            stateView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             stateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
@@ -433,6 +502,21 @@ final class FundamentosLessonReaderViewController: UIViewController, QLPreviewCo
         loadViewIfNeeded()
         content = nil
         showState(.error)
+    }
+
+    /// Test seam: current header container height (0 when collapsed).
+    var testing_headerHeight: CGFloat {
+        loadViewIfNeeded()
+        view.layoutIfNeeded()
+        return headerContainer.bounds.height
+    }
+
+    /// Test seam: drive the collapse logic as a scroll would.
+    func testing_scrollBody(toOffsetY y: CGFloat) {
+        loadViewIfNeeded()
+        bodyTextView.contentOffset = CGPoint(x: 0, y: y)
+        scrollViewDidScroll(bodyTextView)
+        view.layoutIfNeeded()
     }
 
     // MARK: Rendering
@@ -1113,10 +1197,19 @@ final class FundamentosTableView: UIView {
         scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(scroll)
 
+        // Grid lines are the content view showing through the 1pt gaps
+        // between cells. Use the app's own separator token (a faint warm
+        // white in dark mode) — the system `UIColor.separator` rendered as
+        // bright, uneven lines on the warm dark canvas — and snap every
+        // cell to pixel boundaries so fractional offsets from the
+        // proportional column stretch don't anti-alias into double lines
+        // that appear to cut across rows in dark mode.
+        let scale = max(UIScreen.main.scale, 1)
+        func snap(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
         let content = UIView(
-            frame: CGRect(x: 0, y: 0, width: layout.contentWidth, height: layout.totalHeight)
+            frame: CGRect(x: 0, y: 0, width: snap(layout.contentWidth), height: snap(layout.totalHeight))
         )
-        content.backgroundColor = UIColor.separator
+        content.backgroundColor = KCDesign.separator
         scroll.addSubview(content)
         scroll.contentSize = content.frame.size
 
@@ -1129,10 +1222,12 @@ final class FundamentosTableView: UIView {
                 let width = row.count == 1 && columns > 1
                     ? layout.contentWidth
                     : layout.columnWidths[colIndex]
-                let cellView = UIView(frame: CGRect(x: x, y: y, width: width, height: rowHeight))
+                let cellView = UIView(frame: CGRect(
+                    x: snap(x), y: snap(y), width: snap(width), height: snap(rowHeight)
+                ))
                 cellView.backgroundColor = isHeader
                     ? UIColor(red: 0.35, green: 0.44, blue: 0.16, alpha: 1)
-                    : (rowIndex % 2 == 0 ? UIColor.secondarySystemBackground : UIColor.tertiarySystemBackground)
+                    : (rowIndex % 2 == 0 ? KCDesign.surface : KCDesign.screenBackground)
                 let textView = FundamentosAnswerTextView()
                 textView.attributedText = layout.cellTexts[rowIndex][colIndex]
                 textView.onOpenRef = attachment.onOpenRef

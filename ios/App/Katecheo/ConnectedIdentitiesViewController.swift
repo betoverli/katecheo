@@ -3,7 +3,7 @@ import UIKit
 /// Perfil → Conta → Contas conectadas.
 final class ConnectedIdentitiesViewController: UIViewController, UITableViewDelegate, UITableViewDataSource {
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private let refresh = UIRefreshControl()
+    private let refresh = KCRefreshControl()
     private var identities: [ConnectedIdentityDTO] = ConnectedIdentitiesLogic.orderedIdentities([])
     private var minPasswordLength = NativeEmailAuthForm.minPasswordLength
     private var loadError: String?

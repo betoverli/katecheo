@@ -795,6 +795,38 @@ final class FundamentosScreenTests: XCTestCase {
     }
 
 
+    func testReader_headerCollapsesOnScrollDownAndReturnsAtTop() throws {
+        let catalog = try decodeCatalog()
+        let lesson = catalog.cycles[0].lessons[0]
+        var content = Self.lessonContent()
+        // Long body so the scroll offset is never clamped back to the top.
+        content.paragraphs = (0..<80).map { i in
+            .init(text: "Parágrafo \(i) do corpo da lição, com texto suficiente para rolar.",
+                  page: 1, heading: false)
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let reader = FundamentosLessonReaderViewController(lesson: lesson, locale: "pt")
+        reader.testing_disableAutoState = true
+        window.rootViewController = reader
+        window.makeKeyAndVisible()
+        reader.testing_show(content: content)
+        reader.view.layoutIfNeeded()
+
+        XCTAssertFalse(reader.headerCollapsed)
+        XCTAssertGreaterThan(reader.testing_headerHeight, 40)
+
+        reader.testing_scrollBody(toOffsetY: 240)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue(reader.headerCollapsed, "scrolling down hides the title/author header")
+        XCTAssertEqual(reader.testing_headerHeight, 0, accuracy: 0.5)
+
+        reader.testing_scrollBody(toOffsetY: 0)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertFalse(reader.headerCollapsed, "returning to the top brings the header back")
+        XCTAssertGreaterThan(reader.testing_headerHeight, 40)
+        window.isHidden = true
+    }
+
     func testReader_formattedBlocksRenderPillsQuoteAndHighlights() throws {
         var content = Self.lessonContent()
         content.blocks = [

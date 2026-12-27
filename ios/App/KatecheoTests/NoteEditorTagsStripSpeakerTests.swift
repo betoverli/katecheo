@@ -41,6 +41,13 @@ final class NoteEditorTagsStripSpeakerTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testSpeakerChip_hasDistinctFill_andPlaceholderStaysSingleLine() {
+        XCTAssertTrue(editor.testing_tagsStripSpeakerHasDistinctFill(),
+                      "speaker chip is tinted so it differs from the tag chips in its row")
+        XCTAssertTrue(editor.testing_tagsStripPlaceholderIsSingleLine(),
+                      "\"Adicionar tags\" placeholder never wraps onto two lines")
+    }
+
     func testEmptySpeakerChip_showsLocalizedSpeakerLabel_andLeadsStrip() {
         XCTAssertFalse(editor.testing_tagsStripHasAssignedSpeaker())
         XCTAssertEqual(editor.testing_tagsStripSpeakerTitle(), String(localized: "Speaker"))
