@@ -634,7 +634,7 @@ final class ThemesHomeViewController: UITableViewController, UISearchResultsUpda
             navigationItem.searchController = search
             navigationItem.hidesSearchBarWhenScrolling = true
         }
-        refreshControl = KCRefreshControl()
+        refreshControl = UIRefreshControl()
         refreshControl?.tintColor = KCDesign.accent
         refreshControl?.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
         NotificationCenter.default.addObserver(
@@ -1024,7 +1024,7 @@ final class MyCollectionsViewController: UITableViewController {
         emptyState.translatesAutoresizingMaskIntoConstraints = true
         emptyState.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         tableView.backgroundView = emptyState
-        refreshControl = KCRefreshControl()
+        refreshControl = UIRefreshControl()
         refreshControl?.tintColor = KCDesign.accent
         refreshControl?.addTarget(self, action: #selector(reload), for: .valueChanged)
         // Paint signed-out empty state immediately so sheet snapshots aren't blank beige.

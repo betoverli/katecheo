@@ -35,7 +35,7 @@ final class FriendsActivityViewController: UITableViewController, UISearchResult
         tableView.register(KCThemedTableViewCell.self, forCellReuseIdentifier: "friend")
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 52
-        refreshControl = KCRefreshControl()
+        refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(pullRefresh), for: .valueChanged)
 
         search.searchResultsUpdater = self

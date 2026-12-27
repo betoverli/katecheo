@@ -3,7 +3,7 @@ import UIKit
 /// Native Notification Center — paged inbox with day grouping, mark-read, and deep-link open.
 final class NotificationsCenterViewController: UIViewController, UITableViewDelegate, UITableViewDataSource {
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private let refresh = KCRefreshControl()
+    private let refresh = UIRefreshControl()
     private let emptyState = KCEmptyStateView()
     private let viewModel = NotificationsCenterViewModel()
     private var markAllButton: UIBarButtonItem?

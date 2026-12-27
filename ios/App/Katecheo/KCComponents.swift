@@ -233,77 +233,13 @@ enum KCButtonStyle {
 
 // MARK: - Pull-to-refresh
 
-/// Refresh control used by the tab roots and their lists. The app is
-/// cache-first, so a pull usually resolves in a few milliseconds and the
-/// stock control ended the refresh instantly: the scroll inset collapsed
-/// while the user's finger was still pulling and the screen visibly
-/// jumped (Beto: "o pull está muito imediato… fica dando saltos na tela").
-/// This control keeps the spinner up for a minimum visible duration, so
-/// the inset collapses once, smoothly, after the gesture is over.
-/// `endRefreshing()` call sites keep working unchanged.
-final class KCRefreshControl: UIRefreshControl {
-    static let minimumVisibleDuration: TimeInterval = 0.8
-
-    private var refreshBeganAt: Date?
-    private var pendingEnd: DispatchWorkItem?
-
-    override init() {
-        super.init()
-        addTarget(self, action: #selector(kcValueChanged), for: .valueChanged)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    @objc private func kcValueChanged() {
-        pendingEnd?.cancel()
-        pendingEnd = nil
-        refreshBeganAt = Date()
-    }
-
-    override func beginRefreshing() {
-        if !isRefreshing { refreshBeganAt = Date() }
-        super.beginRefreshing()
-    }
-
-    override func endRefreshing() {
-        guard isRefreshing else {
-            pendingEnd?.cancel()
-            pendingEnd = nil
-            super.endRefreshing()
-            return
-        }
-        let elapsed = refreshBeganAt.map { Date().timeIntervalSince($0) } ?? Self.minimumVisibleDuration
-        let remaining = Self.minimumVisibleDuration - elapsed
-        guard remaining > 0 else {
-            finishEnd()
-            return
-        }
-        guard pendingEnd == nil else { return }
-        let work = DispatchWorkItem { [weak self] in
-            self?.completeDeferredEnd()
-        }
-        pendingEnd = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
-    }
-
-    private func completeDeferredEnd() {
-        pendingEnd = nil
-        refreshBeganAt = nil
-        super.endRefreshing()
-    }
-
-    private func finishEnd() {
-        pendingEnd?.cancel()
-        pendingEnd = nil
-        refreshBeganAt = nil
-        super.endRefreshing()
-    }
-
-    // MARK: Testing hooks
-
-    var testing_isEndDeferred: Bool { pendingEnd != nil }
-}
+/// Pull-to-refresh is the stock `UIRefreshControl` everywhere — no subclass,
+/// no timers. A previous custom control deferred `endRefreshing()` by 0.8s
+/// after the load had already finished, which decoupled the top-inset
+/// collapse from the gesture: the data reloaded instantly under the finger,
+/// the spinner hung, then the inset (and the nav search bar driven by it)
+/// snapped shut instead of settling with the rubber-band. Stock behavior:
+/// the refresh ends when the load actually finishes.
 
 // MARK: - Refined list rows
 
