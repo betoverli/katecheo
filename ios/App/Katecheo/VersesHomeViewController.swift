@@ -297,7 +297,7 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
             forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
             withReuseIdentifier: KCBookSectionHeaderView.reuseId
         )
-        let refresh = KCRefreshControl()
+        let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         collectionView.refreshControl = refresh
 

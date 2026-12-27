@@ -33,7 +33,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     }
 
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private let refresh = KCRefreshControl()
+    private let refresh = UIRefreshControl()
     private var me: NativeAPIClient.MeDTO?
     private var loadError: String?
     private let headerStack = UIStackView()

@@ -8,7 +8,7 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         let style: UITableView.Style = PadChrome.isPad ? .plain : .insetGrouped
         return UITableView(frame: .zero, style: style)
     }()
-    private let refresh = KCRefreshControl()
+    private let refresh = UIRefreshControl()
     private var notes: [NativeAPIClient.NoteDocument] = []
     private var filtered: [NativeAPIClient.NoteDocument] = []
     private var groupCards: [NativeAPIClient.GroupNoteCardDTO] = []
