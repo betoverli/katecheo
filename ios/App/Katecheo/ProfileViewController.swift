@@ -39,6 +39,8 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         return table
     }()
     private let refresh = UIRefreshControl()
+    /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
+    private let refreshGate = KCRefreshGate()
     private var me: NativeAPIClient.MeDTO?
     private var loadError: String?
     private let headerStack = UIStackView()
@@ -197,8 +199,11 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     }
 
     @objc private func reload() {
-        Task { @MainActor in
-            defer { refresh.endRefreshing() }
+        refreshGate.run { [weak self] token in
+            guard let self else { return }
+            defer {
+                if refreshGate.isCurrent(token) { refresh.endRefreshing() }
+            }
             guard NativeAPIClient.hasBearer else {
                 me = nil
                 loadError = nil

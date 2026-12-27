@@ -28,6 +28,17 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
     private static let lastToolKey = "katecheo.ferramentas.lastTool"
 
     private let chips = KCFilterChipsView()
+    /// Collapsible container for the type selector: on the other tab roots
+    /// the header (chips / banner) scrolls with the content, but here the
+    /// selector used to stay pinned above the embedded tools (board item 7).
+    /// The container's height collapses as the visible tool scrolls down —
+    /// the same pattern and thresholds as the lesson reader's header.
+    private let chipsContainer = UIView()
+    private var chipsHeightConstraint: NSLayoutConstraint?
+    private var chipsCollapsed = false
+    private var scrollObservation: NSKeyValueObservation?
+    /// Selector bar height (KCFilterChipsView's fixed height).
+    private static let chipsBarHeight: CGFloat = 44
     private let contentHost = UIView()
     private var prefs: NativeAPIClient.PrefsDTO?
     private var selectedTool: Tool = .books
@@ -71,6 +82,10 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         contentHost.backgroundColor = KCDesign.screenBackground
 
+        chipsContainer.translatesAutoresizingMaskIntoConstraints = false
+        chipsContainer.clipsToBounds = true
+        chips.translatesAutoresizingMaskIntoConstraints = false
+
         // Hierarchy order matters: the navigation bar tracks the FIRST scroll
         // view in the view hierarchy for large-title / search / refresh
         // integration. The chips view contains its own horizontal UIScrollView —
@@ -78,14 +93,23 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         // below, and the chrome desyncs during overscroll (ghosting / doubling
         // of title + search + chips). Content first, chips overlaid after.
         view.addSubview(contentHost)
-        view.addSubview(chips)
+        view.addSubview(chipsContainer)
+        chipsContainer.addSubview(chips)
+
+        let chipsHeight = chipsContainer.heightAnchor.constraint(equalToConstant: Self.chipsBarHeight)
+        chipsHeightConstraint = chipsHeight
 
         NSLayoutConstraint.activate([
-            chips.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.xxs),
-            chips.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            chips.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            chipsContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.xxs),
+            chipsContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            chipsContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            chipsHeight,
 
-            contentHost.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: KCDesign.Space.xxs),
+            chips.topAnchor.constraint(equalTo: chipsContainer.topAnchor),
+            chips.leadingAnchor.constraint(equalTo: chipsContainer.leadingAnchor),
+            chips.trailingAnchor.constraint(equalTo: chipsContainer.trailingAnchor),
+
+            contentHost.topAnchor.constraint(equalTo: chipsContainer.bottomAnchor, constant: KCDesign.Space.xxs),
             contentHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             contentHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -98,6 +122,10 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         selectTool(initial, animated: false)
 
         _ = KCGlassMaterial.sdkHasLiquidGlass()
+    }
+
+    deinit {
+        scrollObservation?.invalidate()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -183,11 +211,58 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
                 self.readingVC.reloadFromParent()
             }
             self.installSearchController(for: tool)
+            self.observeScrollView(for: tool)
         }
         if animated {
             UIView.transition(with: contentHost, duration: 0.22, options: [.transitionCrossDissolve, .allowUserInteraction], animations: apply)
         } else {
             apply()
+        }
+    }
+
+    // MARK: - Type selector collapse (board item 7)
+
+    /// The visible tool's scroll view — observed so the selector bar
+    /// collapses on scroll down and returns near the top, like the other
+    /// tab roots' headers (and the lesson reader's, same 72/16 thresholds
+    /// measured from the content's top edge).
+    private func activeScrollView(for tool: Tool) -> UIScrollView {
+        switch tool {
+        case .books: return booksVC.toolsScrollView
+        case .themes: return themesVC.tableView
+        case .lists: return listsVC.tableView
+        case .reading: return readingVC.toolsScrollView
+        }
+    }
+
+    private func observeScrollView(for tool: Tool) {
+        scrollObservation?.invalidate()
+        setChipsCollapsed(false, animated: false)
+        let scrollView = activeScrollView(for: tool)
+        scrollObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] sv, _ in
+            guard let self else { return }
+            let distanceFromTop = sv.contentOffset.y + sv.adjustedContentInset.top
+            if distanceFromTop > 72 {
+                setChipsCollapsed(true)
+            } else if distanceFromTop < 16 {
+                setChipsCollapsed(false)
+            }
+        }
+    }
+
+    private func setChipsCollapsed(_ collapsed: Bool, animated: Bool = true) {
+        guard chipsCollapsed != collapsed else { return }
+        chipsCollapsed = collapsed
+        chipsHeightConstraint?.constant = collapsed ? 0 : Self.chipsBarHeight
+        chipsContainer.isUserInteractionEnabled = !collapsed
+        let animations = { [weak self] in
+            self?.chips.alpha = collapsed ? 0 : 1
+            self?.view.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: animations)
+        } else {
+            animations()
         }
     }
 
@@ -253,6 +328,8 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
     private var prefs: NativeAPIClient.PrefsDTO?
     private var booksCompact = false
     private var booksLoadToken = 0
+    /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
+    private let refreshGate = KCRefreshGate()
     private var pendingLayoutRefresh = false
 
     private var otBooks: [NativeAPIClient.BibleBookDTO] { filtered.filter { $0.testament == "ot" } }
@@ -350,6 +427,10 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
         reload()
     }
 
+    /// Scroll view the Ferramentas parent observes to collapse its type
+    /// selector as the content scrolls, like the other tab roots' headers.
+    var toolsScrollView: UIScrollView { collectionView }
+
     private func resolvedInitialBooksCompact() -> Bool {
         if let prefs { return prefs.booksCompact }
         if UserDefaults.standard.object(forKey: "katecheo.booksCompact") != nil {
@@ -381,10 +462,18 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
     }
 
     @objc private func reload() {
-        booksLoadToken += 1
-        let token = booksLoadToken
-        Task { @MainActor in
-            defer { collectionView.refreshControl?.endRefreshing() }
+        // Through the refresh gate: the parent's appear and this screen's own
+        // viewWillAppear both call reload — unguarded, the first task's defer
+        // ended the spinner while the second load was still running (flicker).
+        refreshGate.run { [weak self] gateToken in
+            guard let self else { return }
+            booksLoadToken += 1
+            let token = booksLoadToken
+            defer {
+                if token == booksLoadToken, refreshGate.isCurrent(gateToken) {
+                    collectionView.refreshControl?.endRefreshing()
+                }
+            }
             do {
                 let forceNetwork = collectionView.refreshControl?.isRefreshing == true
                 // Instant paint from disk / prior day cache before any network.

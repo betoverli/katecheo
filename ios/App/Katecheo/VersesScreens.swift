@@ -592,6 +592,8 @@ final class VerseActionsViewController: UITableViewController {
 final class ThemesHomeViewController: UITableViewController, UISearchResultsUpdating, UISearchBarDelegate {
     private var prefs: NativeAPIClient.PrefsDTO?
     private let embedded: Bool
+    /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
+    private let refreshGate = KCRefreshGate()
     private var categories: [NativeAPIClient.CategoryCardDTO] = []
     private var themes: [NativeAPIClient.ThemeCardDTO] = []
     private var kind = "index"
@@ -732,8 +734,11 @@ final class ThemesHomeViewController: UITableViewController, UISearchResultsUpda
     }
 
     private func reload(forceNetwork: Bool) {
-        Task { @MainActor in
-            defer { refreshControl?.endRefreshing() }
+        refreshGate.run { [weak self] token in
+            guard let self else { return }
+            defer {
+                if refreshGate.isCurrent(token) { refreshControl?.endRefreshing() }
+            }
             let q = (search.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             do {
                 let result = try await NativeAPIClient.fetchThemes(
@@ -992,6 +997,8 @@ final class ThemeDetailViewController: UITableViewController {
 
 final class MyCollectionsViewController: UITableViewController {
     private let embedded: Bool
+    /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
+    private let refreshGate = KCRefreshGate()
     private var collections: [NativeAPIClient.UserCollectionDTO] = []
     private var didPromptSignIn = false
     private let emptyState = KCEmptyStateView()
@@ -1057,8 +1064,11 @@ final class MyCollectionsViewController: UITableViewController {
     }
 
     @objc private func reload() {
-        Task { @MainActor in
-            defer { refreshControl?.endRefreshing() }
+        refreshGate.run { [weak self] token in
+            guard let self else { return }
+            defer {
+                if refreshGate.isCurrent(token) { refreshControl?.endRefreshing() }
+            }
             guard NativeAPIClient.hasBearer else {
                 collections = []
                 tableView.reloadData()

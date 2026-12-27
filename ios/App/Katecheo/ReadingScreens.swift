@@ -5,6 +5,8 @@ import UIKit
 /// Layout mirrors the original web reading page — category card grid + plan rows.
 final class ReadingHomeViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSource, UISearchResultsUpdating, UISearchBarDelegate {
     private let refresh = UIRefreshControl()
+    /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
+    private let refreshGate = KCRefreshGate()
     private let emptyState = KCEmptyStateView()
     private let search = UISearchController(searchResultsController: nil)
     private var collectionView: UICollectionView!
@@ -107,6 +109,10 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
         reload(forceNetwork: false)
     }
 
+    /// Scroll view the Ferramentas parent observes to collapse its type
+    /// selector as the content scrolls, like the other tab roots' headers.
+    var toolsScrollView: UIScrollView { collectionView }
+
     /// Parent Tools search forwards here when Leitura is selected.
     func applyParentSearchQuery(_ query: String) {
         search.searchBar.text = query
@@ -128,8 +134,14 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
     }
 
     private func reload(forceNetwork: Bool) {
-        Task { @MainActor in
-            defer { refresh.endRefreshing() }
+        // Through the refresh gate: pull, parent appear, catalog-change
+        // notifications and search callbacks used to race unguarded Tasks —
+        // the first to finish ended the spinner mid-load (flicker).
+        refreshGate.run { [weak self] token in
+            guard let self else { return }
+            defer {
+                if refreshGate.isCurrent(token) { refresh.endRefreshing() }
+            }
             let q = (search.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             searching = !q.isEmpty
             do {

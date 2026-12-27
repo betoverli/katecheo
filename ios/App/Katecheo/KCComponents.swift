@@ -241,6 +241,57 @@ enum KCButtonStyle {
 /// snapped shut instead of settling with the rubber-band. Stock behavior:
 /// the refresh ends when the load actually finishes.
 
+/// Serializes a screen's load/refresh cycles so one pull produces exactly
+/// one refresh cycle. List screens used to spawn an unguarded `Task` per
+/// reload invocation — and reload has many triggers (pull `.valueChanged`,
+/// `viewWillAppear`, a parent's `reloadFromParent`, session / note / catalog
+/// notifications, search callbacks), several of which routinely fire while
+/// another load is still in flight. Every task carried its own
+/// `defer { endRefreshing() }`, so the first (often cache-fast) task to
+/// finish killed the spinner mid-load, the surviving task repainted after
+/// the top inset had already collapsed, and a later trigger started the
+/// whole thing over — the spinner visibly flickered on Caderno and
+/// Ferramentas. The gate runs one cycle at a time, coalesces extra
+/// invocations into a single trailing run (latest wins), and hands each
+/// cycle a generation token: a screen ends its refresh control only when
+/// its cycle is still the latest requested. Result: the spinner begins
+/// once, spins steadily, and ends once, when the load actually finishes.
+@MainActor
+final class KCRefreshGate {
+    private var latestGeneration = 0
+    private var inFlight = false
+    private var pending: (generation: Int, work: @MainActor (Int) async -> Void)?
+
+    /// True when `generation` is the most recently requested cycle — the
+    /// only one allowed to end the refresh control.
+    func isCurrent(_ generation: Int) -> Bool { generation == latestGeneration }
+
+    /// Runs `work` now when idle; while a cycle is in flight the call is
+    /// coalesced into one trailing run (a newer call replaces an older
+    /// pending one). The closure receives its cycle's generation token.
+    /// `nonisolated` so reload entry points reached from any thread (e.g.
+    /// NotificationCenter selectors) can call it directly — the hop to the
+    /// main actor happens inside, and cycles are ordered by arrival there.
+    nonisolated func run(_ work: @escaping @MainActor (Int) async -> Void) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            latestGeneration += 1
+            let generation = latestGeneration
+            if inFlight {
+                pending = (generation, work)
+                return
+            }
+            inFlight = true
+            await work(generation)
+            while let next = pending {
+                pending = nil
+                await next.work(next.generation)
+            }
+            inFlight = false
+        }
+    }
+}
+
 // MARK: - Refined list rows
 
 /// Note row with warm spine accent, title, subtitle and optional tags.

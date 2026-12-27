@@ -12,6 +12,8 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
         return table
     }()
     private let refresh = UIRefreshControl()
+    /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
+    private let refreshGate = KCRefreshGate()
     private var notes: [NativeAPIClient.NoteDocument] = []
     private var filtered: [NativeAPIClient.NoteDocument] = []
     private var groupCards: [NativeAPIClient.GroupNoteCardDTO] = []
@@ -423,11 +425,17 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
     }
 
     @objc private func reload() {
-        reloadGeneration &+= 1
-        let generation = reloadGeneration
-        Task { @MainActor in
+        // Through the refresh gate: overlapping triggers (pull, viewWillAppear,
+        // session / note notifications) coalesce into one trailing run instead
+        // of racing Tasks whose defers could end the spinner mid-load — the
+        // flicker Beto reported on build 691. Only the latest requested cycle
+        // (gate token + local generation) ends the refresh control, once.
+        refreshGate.run { [weak self] gateToken in
+            guard let self else { return }
+            reloadGeneration &+= 1
+            let generation = reloadGeneration
             defer {
-                if generation == reloadGeneration {
+                if generation == reloadGeneration, refreshGate.isCurrent(gateToken) {
                     refresh.endRefreshing()
                 }
             }
