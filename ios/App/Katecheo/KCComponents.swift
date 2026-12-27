@@ -281,13 +281,16 @@ final class KCRefreshControl: UIRefreshControl {
         }
         guard pendingEnd == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.pendingEnd = nil
-            self.refreshBeganAt = nil
-            super.endRefreshing()
+            self?.completeDeferredEnd()
         }
         pendingEnd = work
         DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+    }
+
+    private func completeDeferredEnd() {
+        pendingEnd = nil
+        refreshBeganAt = nil
+        super.endRefreshing()
     }
 
     private func finishEnd() {
