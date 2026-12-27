@@ -66,6 +66,7 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
         placeholderButton.translatesAutoresizingMaskIntoConstraints = false
         var placeholderConfig = UIButton.Configuration.plain()
         placeholderConfig.title = String(localized: "Adicionar tags")
+        placeholderConfig.titleLineBreakMode = .byClipping
         placeholderConfig.baseForegroundColor = .tertiaryLabel
         placeholderConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 8)
         placeholderConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -377,7 +378,7 @@ final class NoteEditorTagsStrip: UIView, UITextFieldDelegate, UIScrollViewDelega
 
     /// "Adicionar tags" placeholder never wraps to a second line.
     var testing_placeholderIsSingleLine: Bool {
-        placeholderButton.titleLabel?.numberOfLines == 1
+        placeholderButton.configuration?.titleLineBreakMode == .byClipping
             && placeholderButton.contentCompressionResistancePriority(for: .horizontal) == .required
     }
 

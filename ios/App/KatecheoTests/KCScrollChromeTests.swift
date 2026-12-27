@@ -27,7 +27,15 @@ final class KCScrollChromeTests: XCTestCase {
 
     @MainActor
     func testRefreshControl_defersEndUntilMinimumDuration() {
+        // UIRefreshControl only tracks refreshing state once attached to a
+        // scroll view in a window, so host it like the real screens do.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let scroll = UIScrollView(frame: window.bounds)
+        scroll.contentSize = CGSize(width: 390, height: 2000)
         let control = KCRefreshControl()
+        scroll.refreshControl = control
+        window.addSubview(scroll)
+        window.makeKeyAndVisible()
         control.beginRefreshing()
         XCTAssertTrue(control.isRefreshing)
         control.endRefreshing()
@@ -40,6 +48,7 @@ final class KCScrollChromeTests: XCTestCase {
             done.fulfill()
         }
         wait(for: [done], timeout: 3)
+        window.isHidden = true
     }
 
     func testTabBarClearance_zeroWhenNoTabBar() {
