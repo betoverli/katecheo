@@ -951,6 +951,9 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
 final class FundamentosConversationViewController: FundamentosBaseViewController {
     enum TurnState: Equatable {
         case loading
+        /// Provisional answer text, still being generated (no sources yet; the
+        /// validated final answer replaces it when the stream completes).
+        case streaming(String)
         case answer(NativeAPIClient.FundamentosAnswerDTO)
         case limitReached(limit: Int?)
         case failed
@@ -978,6 +981,7 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
     override var isBusy: Bool {
         if loadState == .loading { return true }
         if case .loading? = turns.last?.state { return true }
+        if case .streaming(_)? = turns.last?.state { return true }
         return false
     }
 
@@ -1098,7 +1102,12 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
 
     private func send(_ question: String, allowRestart: Bool) async {
         do {
-            let result = try await NativeAPIClient.askFundamentos(question: question, conversationId: conversationId)
+            let result = try await NativeAPIClient.askFundamentosStreaming(
+                question: question,
+                conversationId: conversationId,
+                onProvisional: { [weak self] text in self?.showProvisional(text) },
+                onReset: { [weak self] in self?.clearProvisional() }
+            )
             guard !Task.isCancelled else { return }
             switch result {
             case .answer(let dto):
@@ -1125,6 +1134,47 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
         turns[turns.count - 1].state = state
         render()
         scrollToLatestQuestion(animated: true)
+    }
+
+    /// Provisional streamed text: patch the visible label in place when it is
+    /// already on screen (a full render per delta would be wasteful); the first
+    /// delta and any state change go through render().
+    private func showProvisional(_ text: String) {
+        guard !turns.isEmpty, !Task.isCancelled else { return }
+        var wasStreaming = false
+        if case .streaming(_) = turns[turns.count - 1].state { wasStreaming = true }
+        turns[turns.count - 1].state = .streaming(text)
+        if wasStreaming, let streamingLabel = findStreamingLabel() {
+            streamingLabel.text = text
+        } else {
+            render()
+        }
+    }
+
+    /// A server retry is replacing the answer: back to the loading row.
+    private func clearProvisional() {
+        guard !turns.isEmpty, !Task.isCancelled else { return }
+        turns[turns.count - 1].state = .loading
+        render()
+    }
+
+    private func findStreamingLabel() -> UILabel? {
+        func search(_ view: UIView) -> UILabel? {
+            if let found = view as? UILabel, found.accessibilityIdentifier == "fundamentos.streaming" { return found }
+            for sub in view.subviews {
+                if let found = search(sub) { return found }
+            }
+            return nil
+        }
+        return search(contentStack)
+    }
+
+    private func makeStreamingView(_ text: String) -> UIView {
+        let card = makeCard()
+        let body = label(text, font: KCDesign.body())
+        body.accessibilityIdentifier = "fundamentos.streaming"
+        pin(body, in: card)
+        return card
     }
 
     // MARK: - Rendering
@@ -1156,6 +1206,8 @@ final class FundamentosConversationViewController: FundamentosBaseViewController
             switch turn.state {
             case .loading:
                 contentStack.addArrangedSubview(makeLoadingRow())
+            case .streaming(let text):
+                contentStack.addArrangedSubview(makeStreamingView(text))
             case .answer(let dto):
                 if dto.covered {
                     anyAnswer = true

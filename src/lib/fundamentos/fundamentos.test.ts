@@ -14,6 +14,7 @@ import { blocksFromPdfPages, cellRectsFromOperatorList, imagePlacementsFromOpera
 import { findAnswerBibleRefs } from "./refs.ts";
 import { applyBlockTranslations, BLOCK_TRANSLATE_CACHE_PREFIX, blockTranslationSegments, decodeTranslatedSpans, encodeSpansForTranslation } from "./translate-blocks.ts";
 import { planBatches, sourceHash, translateSegments, validateTranslations, type TranslateDeps } from "./translate.ts";
+import { encodeAskStreamEvent, parseAskStreamEvent, provisionalAnswerText, type FundAskStreamEvent } from "./ask-stream.ts";
 
 const lesson = (n: number, extra: Partial<FundLesson> = {}): FundLesson => ({
   lessonKey: `L${n}`, number: n, title: `Lição ${n}`, slug: `l-${n}`, cycleNumber: 1, cycleTitle: "Ciclo", author: null,
@@ -137,6 +138,46 @@ describe("fundamentos strict grounding", () => {
     const r = dropUncitedSentences("A piedade difere do conceito popular de pena. Ela é devoção a Deus [1]. Veja Salmo 4:3 [1].\n\nFrase solta sem nenhuma fonte aqui no fim.");
     assert.equal(r.text, "Ela é devoção a Deus [1]. Veja Salmo 4:3 [1].");
     assert.equal(r.dropped, 2);
+  });
+});
+
+describe("fundamentos ask streaming protocol", () => {
+  it("round-trips NDJSON events and rejects malformed lines", () => {
+    const events: FundAskStreamEvent[] = [
+      { type: "delta", text: "A piedade " },
+      { type: "reset" },
+      { type: "final", status: 200, body: { ok: true, covered: true, answer: "…" } },
+      { type: "error", error: "ai_unavailable" },
+    ];
+    for (const e of events) {
+      const line = encodeAskStreamEvent(e);
+      assert.ok(line.endsWith("\n"));
+      assert.deepEqual(parseAskStreamEvent(line.trim()), e);
+    }
+    assert.equal(parseAskStreamEvent("not json"), null);
+    assert.equal(parseAskStreamEvent('{"type":"delta"}'), null);
+    assert.equal(parseAskStreamEvent('{"type":"final","status":200}'), null);
+    assert.equal(parseAskStreamEvent('{"type":"bogus"}'), null);
+  });
+
+  it("strips complete and half-typed citation markers from provisional text", () => {
+    assert.equal(provisionalAnswerText("A piedade é devoção [S1]."), "A piedade é devoção.");
+    assert.equal(provisionalAnswerText("Duas fontes [S2, S4] sustentam."), "Duas fontes sustentam.");
+    assert.equal(provisionalAnswerText("Texto crescendo [S"), "Texto crescendo");
+    assert.equal(provisionalAnswerText("Texto crescendo [S1"), "Texto crescendo");
+    assert.equal(provisionalAnswerText("Texto crescendo [S1, S"), "Texto crescendo");
+    assert.equal(provisionalAnswerText("Sem marcas, texto limpo."), "Sem marcas, texto limpo.");
+  });
+
+  it("keeps provisional text append-only as the raw answer grows", () => {
+    const raw = "A piedade é devoção a Deus [S1]. Ela se exercita na oração [S2, S3] e na leitura.";
+    let emitted = "";
+    for (let i = 4; i <= raw.length; i += 4) {
+      const display = provisionalAnswerText(raw.slice(0, i)).trim();
+      assert.ok(display.startsWith(emitted) || display === emitted, `step ${i}: ${JSON.stringify(display)} vs ${JSON.stringify(emitted)}`);
+      if (display) emitted = display;
+    }
+    assert.equal(provisionalAnswerText(raw), "A piedade é devoção a Deus. Ela se exercita na oração e na leitura.");
   });
 });
 

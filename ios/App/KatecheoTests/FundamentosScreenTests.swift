@@ -225,6 +225,31 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertEqual(detail.turns.map(\.response.covered), [true, false])
     }
 
+    func testAskStreamLineParsing() throws {
+        XCTAssertEqual(
+            NativeAPIClient.parseFundamentosStreamLine(#"{"type":"delta","text":"A piedade "}"#),
+            .delta("A piedade ")
+        )
+        XCTAssertEqual(NativeAPIClient.parseFundamentosStreamLine(#"{"type":"reset"}"#), .reset)
+        XCTAssertEqual(
+            NativeAPIClient.parseFundamentosStreamLine(#"{"type":"error","error":"ai_unavailable"}"#),
+            .error("ai_unavailable")
+        )
+        let final = NativeAPIClient.parseFundamentosStreamLine(
+            #"{"type":"final","status":200,"body":{"ok":true,"covered":true,"answer":"Fé é confiança [1].","lessons":[],"suggestions":[],"bibleRefs":[]}}"#
+        )
+        guard case .final(let status, let bodyData) = final else { return XCTFail("expected final event") }
+        XCTAssertEqual(status, 200)
+        // The final event's body decodes exactly like the classic response.
+        guard case .answer(let dto) = try NativeAPIClient.decodeFundamentosResponse(status: status, data: bodyData) else {
+            return XCTFail("expected answer")
+        }
+        XCTAssertEqual(dto.answer, "Fé é confiança [1].")
+        XCTAssertNil(NativeAPIClient.parseFundamentosStreamLine("not json"))
+        XCTAssertNil(NativeAPIClient.parseFundamentosStreamLine(#"{"type":"delta"}"#))
+        XCTAssertNil(NativeAPIClient.parseFundamentosStreamLine(#"{"type":"bogus"}"#))
+    }
+
     func testChipTitles_andTimestamps() {
         XCTAssertEqual(FundamentosViewController.timestamp(754), "12:34")
         XCTAssertEqual(FundamentosViewController.timestamp(3725), "1:02:05")
