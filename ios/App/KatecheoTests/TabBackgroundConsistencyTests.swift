@@ -35,10 +35,13 @@ final class TabBackgroundConsistencyTests: XCTestCase {
         )
     }
 
-    func testNavigationBarAppearance_usesScreenBackgroundInEveryState() {
+    func testNavigationBarAppearance_translucentMaterial_screenTint_transparentScrollEdge() {
+        // Stock-iOS chrome (Beto, 2026-12-27): translucent material bar tinted
+        // with the app fill; scroll edge fully transparent so content slides
+        // under the bar and search reveal never pushes the layout.
         let appearance = KCChrome.makeNavigationBarAppearance()
         XCTAssertEqual(appearance.backgroundColor, KCDesign.screenBackground)
-        XCTAssertNil(appearance.backgroundEffect)
+        XCTAssertNotNil(appearance.backgroundEffect, "system material must stay — the bar is translucent now")
         // UIKit may normalize `.clear` to nil — either means no hairline shadow.
         if let shadow = appearance.shadowColor {
             var alpha: CGFloat = 1
@@ -49,9 +52,12 @@ final class TabBackgroundConsistencyTests: XCTestCase {
         let bar = UINavigationBar()
         KCChrome.applyNavigationBarAppearance(to: bar)
         XCTAssertEqual(bar.standardAppearance.backgroundColor, KCDesign.screenBackground)
-        XCTAssertEqual(bar.scrollEdgeAppearance?.backgroundColor, KCDesign.screenBackground)
         XCTAssertEqual(bar.compactAppearance?.backgroundColor, KCDesign.screenBackground)
-        XCTAssertFalse(bar.isTranslucent)
+        XCTAssertNil(
+            bar.scrollEdgeAppearance?.backgroundColor,
+            "scroll edge must be transparent (UIKit default), not an opaque fill"
+        )
+        XCTAssertTrue(bar.isTranslucent)
     }
 
     func testRootTabs_lightAndDark_shareScreenBackground_andWriteArtifacts() throws {
@@ -107,10 +113,11 @@ final class TabBackgroundConsistencyTests: XCTestCase {
                     equals: expected,
                     label: "\(name) \(theme) nav.standard"
                 )
-                assertColor(
-                    nav.navigationBar.scrollEdgeAppearance?.backgroundColor?.resolvedColor(with: nav.traitCollection),
-                    equals: expected,
-                    label: "\(name) \(theme) nav.scrollEdge"
+                // Scroll edge is transparent by design (system default): the bar
+                // shows the screen fill behind it instead of painting its own.
+                XCTAssertNil(
+                    nav.navigationBar.scrollEdgeAppearance?.backgroundColor,
+                    "\(name) \(theme) nav.scrollEdge must be transparent"
                 )
 
                 if let table = root.view.subviews.compactMap({ $0 as? UITableView }).first {
