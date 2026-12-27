@@ -3,10 +3,13 @@ import UIKit
 /// Native Leitura: browse plans, track days, share invites.
 /// Opened from Ferramentas (Tools); `embedded` kept for compatibility / deep-link pushes.
 /// Layout mirrors the original web reading page — category card grid + plan rows.
-final class ReadingHomeViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSource, UISearchResultsUpdating, UISearchBarDelegate {
+final class ReadingHomeViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSource, UISearchResultsUpdating, UISearchBarDelegate, KCToolsHeaderHosting {
     private let refresh = UIRefreshControl()
     /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
     private let refreshGate = KCRefreshGate()
+    /// Hosts the Ferramentas type selector at the top of the grid's scroll
+    /// content when embedded (see KCToolsHeaderHosting).
+    private let toolsHeaderHost = KCCollectionToolsHeaderHost()
     private let emptyState = KCEmptyStateView()
     private let search = UISearchController(searchResultsController: nil)
     private var collectionView: UICollectionView!
@@ -109,9 +112,24 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
         reload(forceNetwork: false)
     }
 
-    /// Scroll view the Ferramentas parent observes to collapse its type
-    /// selector as the content scrolls, like the other tab roots' headers.
-    var toolsScrollView: UIScrollView { collectionView }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if collectionView != nil {
+            toolsHeaderHost.layout(in: collectionView)
+        }
+    }
+
+    // MARK: - KCToolsHeaderHosting
+
+    func installToolsHeader(_ header: UIView) {
+        loadViewIfNeeded()
+        toolsHeaderHost.install(header, in: collectionView)
+    }
+
+    func uninstallToolsHeader(_ header: UIView) {
+        guard isViewLoaded, collectionView != nil else { return }
+        toolsHeaderHost.uninstall(from: collectionView)
+    }
 
     /// Parent Tools search forwards here when Leitura is selected.
     func applyParentSearchQuery(_ query: String) {

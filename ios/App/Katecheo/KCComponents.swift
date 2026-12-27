@@ -292,6 +292,137 @@ final class KCRefreshGate {
     }
 }
 
+// MARK: - In-content header hosts (Ferramentas type selector)
+
+/// Hosts a header view inside a table's scroll content as `tableHeaderView`
+/// — the Fundamentos/Perfil pattern: the header scrolls with the list (never
+/// a pinned sibling above it), the container is built once, and
+/// `tableHeaderView` is only reassigned when the fitted size actually
+/// changes. Reassigning resets the table's layout, so it must never happen
+/// on a same-size layout pass (that is what used to ghost/snap mid-gesture).
+final class KCTableToolsHeaderHost {
+    private let container = UIView()
+    private(set) var installedHeader: UIView?
+
+    func install(_ header: UIView, in tableView: UITableView) {
+        if installedHeader === header {
+            refit(in: tableView)
+            return
+        }
+        uninstall(from: tableView)
+        installedHeader = header
+        header.removeFromSuperview()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(header)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: container.topAnchor),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            header.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        refit(in: tableView)
+    }
+
+    func uninstall(from tableView: UITableView) {
+        guard installedHeader != nil else { return }
+        installedHeader?.removeFromSuperview()
+        installedHeader = nil
+        if tableView.tableHeaderView === container {
+            tableView.tableHeaderView = nil
+        }
+    }
+
+    /// Reassigns `tableHeaderView` only on a real size change (rotation /
+    /// split resize); a no-op while the size is unchanged.
+    func refit(in tableView: UITableView) {
+        guard installedHeader != nil else { return }
+        let width = max(tableView.bounds.width, 1)
+        container.frame = CGRect(x: 0, y: 0, width: width, height: container.frame.height)
+        container.setNeedsLayout()
+        container.layoutIfNeeded()
+        let height = container.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        if tableView.tableHeaderView === container,
+           abs(container.frame.height - height) <= 0.5,
+           abs(container.frame.width - width) <= 0.5
+        {
+            return
+        }
+        container.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        tableView.tableHeaderView = container
+    }
+}
+
+/// Hosts a header view at the top of a collection view's scroll content:
+/// the header sits in the content's own coordinate space, in the negative-y
+/// region opened by an equal top content inset, so it scrolls with the
+/// content exactly like a `tableHeaderView` — no pinning, no offset-driven
+/// collapse animation.
+final class KCCollectionToolsHeaderHost {
+    private let container = UIView()
+    private(set) var installedHeader: UIView?
+    private var headerHeight: CGFloat = 0
+
+    func install(_ header: UIView, in scrollView: UIScrollView) {
+        if installedHeader === header {
+            layout(in: scrollView)
+            return
+        }
+        uninstall(from: scrollView)
+        installedHeader = header
+        header.removeFromSuperview()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(header)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: container.topAnchor),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            header.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        let width = max(scrollView.bounds.width, 1)
+        container.frame = CGRect(x: 0, y: 0, width: width, height: container.frame.height)
+        container.setNeedsLayout()
+        container.layoutIfNeeded()
+        headerHeight = container.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        scrollView.addSubview(container)
+        scrollView.contentInset.top += headerHeight
+        scrollView.verticalScrollIndicatorInsets.top += headerHeight
+        layout(in: scrollView)
+    }
+
+    /// Keeps the header frame glued to the top of the content area; only
+    /// writes the frame when it actually changed (width resize).
+    func layout(in scrollView: UIScrollView) {
+        guard installedHeader != nil else { return }
+        let frame = CGRect(
+            x: 0,
+            y: -headerHeight,
+            width: max(scrollView.bounds.width, 1),
+            height: headerHeight
+        )
+        if container.frame != frame {
+            container.frame = frame
+        }
+    }
+
+    func uninstall(from scrollView: UIScrollView) {
+        guard installedHeader != nil else { return }
+        installedHeader?.removeFromSuperview()
+        installedHeader = nil
+        container.removeFromSuperview()
+        scrollView.contentInset.top -= headerHeight
+        scrollView.verticalScrollIndicatorInsets.top -= headerHeight
+        headerHeight = 0
+    }
+}
+
 // MARK: - Refined list rows
 
 /// Note row with warm spine accent, title, subtitle and optional tags.
