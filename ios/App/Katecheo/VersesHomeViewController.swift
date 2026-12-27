@@ -1,5 +1,14 @@
 import UIKit
 
+/// A Ferramentas tool that can host the shared type selector inside its own
+/// scroll content — the Fundamentos pattern: an in-content header that
+/// scrolls with the list, never a pinned sibling above it and never a
+/// custom collapse animation.
+protocol KCToolsHeaderHosting: AnyObject {
+    func installToolsHeader(_ header: UIView)
+    func uninstallToolsHeader(_ header: UIView)
+}
+
 /// Ferramentas (Tools) tab: shared pills switch embedded content in place.
 /// Opens on the last-used pill (UserDefaults) or Livros by default — no cards hub.
 final class VersesHomeViewController: UIViewController, UISearchResultsUpdating {
@@ -28,17 +37,12 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
     private static let lastToolKey = "katecheo.ferramentas.lastTool"
 
     private let chips = KCFilterChipsView()
-    /// Collapsible container for the type selector: on the other tab roots
-    /// the header (chips / banner) scrolls with the content, but here the
-    /// selector used to stay pinned above the embedded tools (board item 7).
-    /// The container's height collapses as the visible tool scrolls down —
-    /// the same pattern and thresholds as the lesson reader's header.
-    private let chipsContainer = UIView()
-    private var chipsHeightConstraint: NSLayoutConstraint?
-    private var chipsCollapsed = false
-    private var scrollObservation: NSKeyValueObservation?
-    /// Selector bar height (KCFilterChipsView's fixed height).
-    private static let chipsBarHeight: CGFloat = 44
+    /// Which tool currently hosts `chips` inside its scroll content. The
+    /// selector is reparented to the visible tool on every switch — it is
+    /// never pinned above the content (Beto, 2026-12-27: Ferramentas must
+    /// behave like the Fundamentos tab, where in-content headers simply
+    /// scroll with the list).
+    private var chipsInstalledIn: Tool?
     private let contentHost = UIView()
     private var prefs: NativeAPIClient.PrefsDTO?
     private var selectedTool: Tool = .books
@@ -82,34 +86,16 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         contentHost.translatesAutoresizingMaskIntoConstraints = false
         contentHost.backgroundColor = KCDesign.screenBackground
 
-        chipsContainer.translatesAutoresizingMaskIntoConstraints = false
-        chipsContainer.clipsToBounds = true
-        chips.translatesAutoresizingMaskIntoConstraints = false
-
-        // Hierarchy order matters: the navigation bar tracks the FIRST scroll
-        // view in the view hierarchy for large-title / search / refresh
-        // integration. The chips view contains its own horizontal UIScrollView —
-        // if it precedes the content, the bar tracks that instead of the list
-        // below, and the chrome desyncs during overscroll (ghosting / doubling
-        // of title + search + chips). Content first, chips overlaid after.
+        // Full-bleed content under the (translucent) nav bar, exactly like
+        // the Fundamentos root's scroll view: the embedded tool's list owns
+        // the whole screen and the bar tracks it. The type selector is NOT
+        // in this hierarchy — it lives inside the visible tool's scroll
+        // content (see moveChips), so the first scroll view the bar meets
+        // is the tool's own list.
         view.addSubview(contentHost)
-        view.addSubview(chipsContainer)
-        chipsContainer.addSubview(chips)
-
-        let chipsHeight = chipsContainer.heightAnchor.constraint(equalToConstant: Self.chipsBarHeight)
-        chipsHeightConstraint = chipsHeight
 
         NSLayoutConstraint.activate([
-            chipsContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.xxs),
-            chipsContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            chipsContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            chipsHeight,
-
-            chips.topAnchor.constraint(equalTo: chipsContainer.topAnchor),
-            chips.leadingAnchor.constraint(equalTo: chipsContainer.leadingAnchor),
-            chips.trailingAnchor.constraint(equalTo: chipsContainer.trailingAnchor),
-
-            contentHost.topAnchor.constraint(equalTo: chipsContainer.bottomAnchor, constant: KCDesign.Space.xxs),
+            contentHost.topAnchor.constraint(equalTo: view.topAnchor),
             contentHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             contentHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -122,10 +108,6 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         selectTool(initial, animated: false)
 
         _ = KCGlassMaterial.sdkHasLiquidGlass()
-    }
-
-    deinit {
-        scrollObservation?.invalidate()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -211,7 +193,7 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
                 self.readingVC.reloadFromParent()
             }
             self.installSearchController(for: tool)
-            self.observeScrollView(for: tool)
+            self.moveChips(to: tool)
         }
         if animated {
             UIView.transition(with: contentHost, duration: 0.22, options: [.transitionCrossDissolve, .allowUserInteraction], animations: apply)
@@ -220,50 +202,30 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         }
     }
 
-    // MARK: - Type selector collapse (board item 7)
+    // MARK: - Type selector placement (board item 7)
 
-    /// The visible tool's scroll view — observed so the selector bar
-    /// collapses on scroll down and returns near the top, like the other
-    /// tab roots' headers (and the lesson reader's, same 72/16 thresholds
-    /// measured from the content's top edge).
-    private func activeScrollView(for tool: Tool) -> UIScrollView {
+    /// The selector lives inside the visible tool's scroll content, exactly
+    /// like the in-content headers on the Fundamentos root: it scrolls away
+    /// with the list and is back at the top — no pinned sibling, no KVO
+    /// collapse animation (Beto, 2026-12-27: "deixar como a aba
+    /// Fundamentos"). Switching tools reparents the one shared chips view
+    /// into the newly visible tool's header slot.
+    private func headerHost(for tool: Tool) -> KCToolsHeaderHosting {
         switch tool {
-        case .books: return booksVC.toolsScrollView
-        case .themes: return themesVC.tableView
-        case .lists: return listsVC.tableView
-        case .reading: return readingVC.toolsScrollView
+        case .books: return booksVC
+        case .themes: return themesVC
+        case .lists: return listsVC
+        case .reading: return readingVC
         }
     }
 
-    private func observeScrollView(for tool: Tool) {
-        scrollObservation?.invalidate()
-        setChipsCollapsed(false, animated: false)
-        let scrollView = activeScrollView(for: tool)
-        scrollObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] sv, _ in
-            guard let self else { return }
-            let distanceFromTop = sv.contentOffset.y + sv.adjustedContentInset.top
-            if distanceFromTop > 72 {
-                setChipsCollapsed(true)
-            } else if distanceFromTop < 16 {
-                setChipsCollapsed(false)
-            }
+    private func moveChips(to tool: Tool) {
+        guard chipsInstalledIn != tool else { return }
+        if let current = chipsInstalledIn {
+            headerHost(for: current).uninstallToolsHeader(chips)
         }
-    }
-
-    private func setChipsCollapsed(_ collapsed: Bool, animated: Bool = true) {
-        guard chipsCollapsed != collapsed else { return }
-        chipsCollapsed = collapsed
-        chipsHeightConstraint?.constant = collapsed ? 0 : Self.chipsBarHeight
-        chipsContainer.isUserInteractionEnabled = !collapsed
-        let animations = { [weak self] in
-            self?.chips.alpha = collapsed ? 0 : 1
-            self?.view.layoutIfNeeded()
-        }
-        if animated {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: animations)
-        } else {
-            animations()
-        }
+        headerHost(for: tool).installToolsHeader(chips)
+        chipsInstalledIn = tool
     }
 
     private func refreshSelectedEmbedded() {
@@ -317,7 +279,7 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
 // MARK: - Books grid (formerly Versículos home content)
 
 /// Book picker with OT/NT sections and Siglas/Nomes toggle on the OT header.
-final class BooksHomeViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSource {
+final class BooksHomeViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDataSource, KCToolsHeaderHosting {
     private let modeToggle = KCModeToggle()
     private let emptyState = KCEmptyStateView()
     private var collectionView: UICollectionView!
@@ -331,6 +293,9 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
     /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
     private let refreshGate = KCRefreshGate()
     private var pendingLayoutRefresh = false
+    /// Hosts the Ferramentas type selector at the top of the grid's scroll
+    /// content when embedded (see KCToolsHeaderHosting).
+    private let toolsHeaderHost = KCCollectionToolsHeaderHost()
 
     private var otBooks: [NativeAPIClient.BibleBookDTO] { filtered.filter { $0.testament == "ot" } }
     private var ntBooks: [NativeAPIClient.BibleBookDTO] { filtered.filter { $0.testament == "nt" } }
@@ -410,6 +375,9 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if collectionView != nil {
+            toolsHeaderHost.layout(in: collectionView)
+        }
         if pendingLayoutRefresh, collectionView.bounds.width > 1 {
             refreshCollectionLayoutIfNeeded(force: true)
         }
@@ -427,9 +395,17 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
         reload()
     }
 
-    /// Scroll view the Ferramentas parent observes to collapse its type
-    /// selector as the content scrolls, like the other tab roots' headers.
-    var toolsScrollView: UIScrollView { collectionView }
+    // MARK: - KCToolsHeaderHosting
+
+    func installToolsHeader(_ header: UIView) {
+        loadViewIfNeeded()
+        toolsHeaderHost.install(header, in: collectionView)
+    }
+
+    func uninstallToolsHeader(_ header: UIView) {
+        guard isViewLoaded, collectionView != nil else { return }
+        toolsHeaderHost.uninstall(from: collectionView)
+    }
 
     private func resolvedInitialBooksCompact() -> Bool {
         if let prefs { return prefs.booksCompact }

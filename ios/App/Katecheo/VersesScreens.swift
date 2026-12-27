@@ -589,11 +589,14 @@ final class VerseActionsViewController: UITableViewController {
 
 // MARK: - Themes (built-in collections)
 
-final class ThemesHomeViewController: UITableViewController, UISearchResultsUpdating, UISearchBarDelegate {
+final class ThemesHomeViewController: UITableViewController, UISearchResultsUpdating, UISearchBarDelegate, KCToolsHeaderHosting {
     private var prefs: NativeAPIClient.PrefsDTO?
     private let embedded: Bool
     /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
     private let refreshGate = KCRefreshGate()
+    /// Hosts the Ferramentas type selector in the table header when embedded
+    /// (see KCToolsHeaderHosting).
+    private let toolsHeaderHost = KCTableToolsHeaderHost()
     private var categories: [NativeAPIClient.CategoryCardDTO] = []
     private var themes: [NativeAPIClient.ThemeCardDTO] = []
     private var kind = "index"
@@ -719,6 +722,23 @@ final class ThemesHomeViewController: UITableViewController, UISearchResultsUpda
     func reloadFromParent() {
         // Cache-first — no appear poll. Push / version / pull-to-refresh force network.
         reload(forceNetwork: false)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        toolsHeaderHost.refit(in: tableView)
+    }
+
+    // MARK: - KCToolsHeaderHosting
+
+    func installToolsHeader(_ header: UIView) {
+        loadViewIfNeeded()
+        toolsHeaderHost.install(header, in: tableView)
+    }
+
+    func uninstallToolsHeader(_ header: UIView) {
+        guard isViewLoaded else { return }
+        toolsHeaderHost.uninstall(from: tableView)
     }
 
     /// Parent Tools search forwards here when Temas is selected.
@@ -995,10 +1015,13 @@ final class ThemeDetailViewController: UITableViewController {
 
 // MARK: - User collections ("Minhas listas")
 
-final class MyCollectionsViewController: UITableViewController {
+final class MyCollectionsViewController: UITableViewController, KCToolsHeaderHosting {
     private let embedded: Bool
     /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
     private let refreshGate = KCRefreshGate()
+    /// Hosts the Ferramentas type selector in the table header when embedded
+    /// (see KCToolsHeaderHosting).
+    private let toolsHeaderHost = KCTableToolsHeaderHost()
     private var collections: [NativeAPIClient.UserCollectionDTO] = []
     private var didPromptSignIn = false
     private let emptyState = KCEmptyStateView()
@@ -1043,9 +1066,22 @@ final class MyCollectionsViewController: UITableViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         kcApplyTabBarScrollClearanceIfNeeded()
+        toolsHeaderHost.refit(in: tableView)
         if let bg = tableView.backgroundView {
             bg.frame = tableView.bounds
         }
+    }
+
+    // MARK: - KCToolsHeaderHosting
+
+    func installToolsHeader(_ header: UIView) {
+        loadViewIfNeeded()
+        toolsHeaderHost.install(header, in: tableView)
+    }
+
+    func uninstallToolsHeader(_ header: UIView) {
+        guard isViewLoaded else { return }
+        toolsHeaderHost.uninstall(from: tableView)
     }
 
     override func viewWillAppear(_ animated: Bool) {

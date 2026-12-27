@@ -17,14 +17,6 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
     private let search = UISearchController(searchResultsController: nil)
     private let emptyState = KCEmptyStateView()
     private let statusBanner = KCStatusBanner()
-    /// Fixed header (status banner) pinned above the table — NOT part of the
-    /// scroll content. Built once in `installPinnedHeader`.
-    private let pinnedHeader: UIView = {
-        let header = UIView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        header.backgroundColor = .clear
-        return header
-    }()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -77,28 +69,23 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
         tableView.estimatedRowHeight = 72
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         tableView.refreshControl = refresh
-        // Status banner lives in a header PINNED above the table (see
-        // installPinnedHeader), not inside the scroll content: as a table
-        // header it travelled with the overscroll, which Beto rejected
-        // (2026-12-27). Pinning is safe again now that KCChrome keeps the nav
-        // bar translucent — the desync of the first pinned attempt came from
-        // the forced-opaque bar, not from the pinning itself.
-        view.addSubview(pinnedHeader)
+        // Full-bleed table under the nav bar (stock layout): the status banner
+        // lives in the table header (see installBannerHeader), NOT pinned as a
+        // sibling above the table. A scroll view pinned below a custom pinned
+        // header breaks UIKit's large-title / search / refresh-control
+        // integration — during overscroll the bar expands, the pinned header
+        // desyncs (vanishes / doubles against the moving bar) and the refresh
+        // spinner lands in the gap above the content instead of the refresh area.
         view.addSubview(tableView)
         view.addSubview(emptyState)
-        installPinnedHeader()
 
         NSLayoutConstraint.activate([
-            pinnedHeader.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            pinnedHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            pinnedHeader.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-
-            tableView.topAnchor.constraint(equalTo: pinnedHeader.bottomAnchor),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            emptyState.topAnchor.constraint(equalTo: pinnedHeader.bottomAnchor),
+            emptyState.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             emptyState.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             emptyState.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             emptyState.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -119,17 +106,16 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
             name: .nativeSessionDidChange,
             object: nil
         )
+        installBannerHeader()
     }
 
-    /// Pinned header content: the status banner, inside the sibling
-    /// `pinnedHeader` above the table. Built exactly once; the only later
-    /// mutation is the banner's collapse constraints when its text
-    /// appears/clears (updatePinnedHeader) — never rebuilt, re-fitted or
-    /// reassigned on layout passes, which is what used to reset the table
-    /// mid-gesture when the banner lived in `tableHeaderView`. (No
-    /// viewDidLayoutSubviews hook either: the pinned header is pure Auto
-    /// Layout and resizes itself on rotation / split changes.)
-    private var pinnedHeaderInstalled = false
+    /// Status banner lives inside the table as `tableHeaderView` so it scrolls
+    /// with the list and the refresh control gets a native refresh area at the
+    /// true top of the table. The container is built once; reassigning
+    /// `tableHeaderView` resets the table's layout, so later calls only
+    /// reassign when the fitted height actually changes (a same-height text
+    /// swap updates in place and must never reset layout mid-refresh).
+    private var bannerHeaderContainer: UIView?
     private var bannerTop: NSLayoutConstraint?
     private var bannerBottom: NSLayoutConstraint?
     private var bannerHeightZero: NSLayoutConstraint?
@@ -137,41 +123,71 @@ final class GroupsListViewController: UIViewController, UITableViewDelegate, UIT
 
     private func setBannerStatus(_ text: String?, kind: KCStatusBanner.Kind = .neutral) {
         statusBanner.setStatus(text, kind: kind)
-        updatePinnedHeader()
+        installBannerHeader()
     }
 
-    private func installPinnedHeader() {
-        guard !pinnedHeaderInstalled else { return }
-        pinnedHeaderInstalled = true
+    private func installBannerHeader() {
+        // Use the list/column width — never UIScreen (wrong in iPad split / Stage Manager).
+        let width = max(view.bounds.width, tableView.bounds.width, 1)
+        let header: UIView
+        if let existing = bannerHeaderContainer {
+            header = existing
+        } else {
+            header = UIView()
+            header.backgroundColor = .clear
+            bannerHeaderContainer = header
 
-        statusBanner.removeFromSuperview()
-        pinnedHeader.addSubview(statusBanner)
-        let top = statusBanner.topAnchor.constraint(equalTo: pinnedHeader.topAnchor)
-        let bottom = statusBanner.bottomAnchor.constraint(equalTo: pinnedHeader.bottomAnchor)
-        let heightZero = statusBanner.heightAnchor.constraint(equalToConstant: 0)
-        let heightMin = statusBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)
-        bannerTop = top
-        bannerBottom = bottom
-        bannerHeightZero = heightZero
-        bannerHeightMin = heightMin
-        NSLayoutConstraint.activate([
-            top,
-            statusBanner.leadingAnchor.constraint(equalTo: pinnedHeader.layoutMarginsGuide.leadingAnchor),
-            statusBanner.trailingAnchor.constraint(equalTo: pinnedHeader.layoutMarginsGuide.trailingAnchor),
-            bottom,
-        ])
-        updatePinnedHeader()
-    }
+            statusBanner.removeFromSuperview()
+            statusBanner.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(statusBanner)
+            let top = statusBanner.topAnchor.constraint(equalTo: header.topAnchor)
+            let bottom = statusBanner.bottomAnchor.constraint(equalTo: header.bottomAnchor)
+            let heightZero = statusBanner.heightAnchor.constraint(equalToConstant: 0)
+            let heightMin = statusBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)
+            bannerTop = top
+            bannerBottom = bottom
+            bannerHeightZero = heightZero
+            bannerHeightMin = heightMin
+            NSLayoutConstraint.activate([
+                top,
+                statusBanner.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
+                statusBanner.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
+                bottom,
+            ])
+        }
 
-    /// Banner collapse only: padding + height constraints follow whether the
-    /// banner has text. No hierarchy or frame changes — Auto Layout sizes the
-    /// pinned header (and moves the table) on its own.
-    private func updatePinnedHeader() {
         let hasText = !(statusBanner.text?.isEmpty ?? true)
         bannerTop?.constant = hasText ? KCDesign.Space.xxs : 0
         bannerBottom?.constant = hasText ? -KCDesign.Space.xxs : 0
         bannerHeightZero?.isActive = !hasText
         bannerHeightMin?.isActive = hasText
+
+        header.setNeedsLayout()
+        header.layoutIfNeeded()
+        let fitted = header.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let height = max(fitted, 0.5)
+        if tableView.tableHeaderView === header,
+           abs(header.frame.height - height) < 0.5,
+           abs(header.frame.width - width) < 0.5 {
+            return // Same size — leave the installed header (and layout) untouched.
+        }
+        header.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        tableView.tableHeaderView = header
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Keep the banner header fitted to the current column width (rotation /
+        // split resize). installBannerHeader no-ops when the size is unchanged.
+        if let header = bannerHeaderContainer,
+           tableView.bounds.width > 1,
+           abs(header.frame.width - tableView.bounds.width) > 0.5 {
+            installBannerHeader()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
