@@ -3,7 +3,7 @@
  * Flow: embed question → hybrid retrieval (pgvector + Portuguese FTS, RRF) → group per lesson →
  * relevance gate → model answers ONLY from labeled excerpts → validate citations → refuse otherwise.
  */
-import { generateText, Output } from "ai";
+import { generateText, NoOutputGeneratedError, Output, streamText } from "ai";
 import { z } from "zod";
 import type { Sql } from "@/lib/db";
 import type { Locale } from "@/lib/bible/books";
@@ -28,6 +28,7 @@ import { formatPassageById } from "@/lib/bible/passage";
 import { expandPrompt, expandSystemPrompt, fallbackStandalone, historyBlock, MAX_VARIANTS, mergeMaxSimilarity, recentTurns, resolveAnswerLanguage, guessLanguage, sanitizeExpansion, type AnswerLang, type FundTurn } from "./conversation";
 import { applyLiveDedup, liveDedupApplies, liveDedupThreshold, type LiveEditedMatch } from "./live-dedup";
 import { hasVectorColumn, lessonsByKeys, sourcesByIds, toVectorLiteral, type LessonRow, type SourceRow } from "./store.server";
+import { provisionalAnswerText, type FundAskStreamSink } from "./ask-stream";
 
 export type FundSourceChip = {
   kind: SourceKind;
@@ -96,29 +97,40 @@ async function retrieve(sql: Sql, queries: string[]): Promise<RetrievedChunk[]> 
   const byId = new Map<number, ChunkRow>();
   const lists: number[][] = [];
   const simLists: Array<Array<{ id: number; sim: number }>> = [];
-  for (const queryVec of vectors) {
-    const vec = toVectorLiteral(queryVec);
-    const rows = await sql<ChunkRow>`
-      select c.id, c.source_id, c.lesson_key, s.kind, c.body, c.page, c.t_start, c.ord,
-             1 - (c.embedding <=> ${vec}::vector) as sim
-      from fund_chunks c join fund_sources s on s.id = c.source_id
-      where c.embedding is not null and s.kind = any(${kinds})
-      order by c.embedding <=> ${vec}::vector
-      limit 30`;
+  // The per-query searches are independent (RRF fusion happens afterwards, in
+  // the original list order), so run them concurrently instead of one round
+  // trip at a time — this was ~0.5–2.5 s of strictly sequential Neon latency.
+  const vectorRows = await Promise.all(
+    vectors.map((queryVec) => {
+      const vec = toVectorLiteral(queryVec);
+      return sql<ChunkRow>`
+        select c.id, c.source_id, c.lesson_key, s.kind, c.body, c.page, c.t_start, c.ord,
+               1 - (c.embedding <=> ${vec}::vector) as sim
+        from fund_chunks c join fund_sources s on s.id = c.source_id
+        where c.embedding is not null and s.kind = any(${kinds})
+        order by c.embedding <=> ${vec}::vector
+        limit 30`;
+    }),
+  );
+  for (const rows of vectorRows) {
     rows.forEach((r) => byId.set(r.id, r));
     simLists.push(rows.map((r) => ({ id: r.id, sim: Number(r.sim) })));
     lists.push(rows.map((r) => r.id));
   }
   const sims = mergeMaxSimilarity(simLists);
   const lexicalTop = new Set<number>();
-  for (const query of queries) {
-    const fts = await sql<ChunkRow>`
-      with q as (select nullif(replace(plainto_tsquery('portuguese', ${query})::text, '&', '|'), '') as t)
-      select c.id, c.source_id, c.lesson_key, s.kind, c.body, c.page, c.t_start, c.ord
-      from fund_chunks c join fund_sources s on s.id = c.source_id, q
-      where q.t is not null and c.tsv @@ q.t::tsquery and s.kind = any(${kinds})
-      order by ts_rank_cd(c.tsv, q.t::tsquery) desc
-      limit 20`;
+  const ftsRows = await Promise.all(
+    queries.map(
+      (query) => sql<ChunkRow>`
+        with q as (select nullif(replace(plainto_tsquery('portuguese', ${query})::text, '&', '|'), '') as t)
+        select c.id, c.source_id, c.lesson_key, s.kind, c.body, c.page, c.t_start, c.ord
+        from fund_chunks c join fund_sources s on s.id = c.source_id, q
+        where q.t is not null and c.tsv @@ q.t::tsquery and s.kind = any(${kinds})
+        order by ts_rank_cd(c.tsv, q.t::tsquery) desc
+        limit 20`,
+    ),
+  );
+  for (const fts of ftsRows) {
     fts.forEach((r) => {
       if (!byId.has(r.id)) byId.set(r.id, r);
     });
@@ -457,7 +469,7 @@ export async function askFundamentos(
   sql: Sql,
   rawQuestion: string,
   appLocale: Locale,
-  opts: { debug?: boolean; history?: FundTurn[] } = {},
+  opts: { debug?: boolean; history?: FundTurn[]; stream?: FundAskStreamSink } = {},
 ): Promise<FundAskResponse> {
   const question = rawQuestion.trim().slice(0, fundConfig.maxQuestionChars);
   const history = recentTurns(opts.history ?? []);
@@ -517,15 +529,85 @@ export async function askFundamentos(
     answer: z.string().describe("resposta com marcas [S#] ao fim de cada frase; vazio somente se a pergunta estiver fora do conteúdo"),
   });
   const excerpts = excerptBlock(labeled, lessons);
-  const generate = (h: FundTurn[]) =>
-    generateText({
+  type AnswerOutput = z.infer<typeof schema>;
+  type AnswerCall = { output: AnswerOutput | undefined; usage: { inputTokens: number; outputTokens: number } };
+  const thinkingOption =
+    fundConfig.thinkingBudget !== null
+      ? { providerOptions: { google: { thinkingConfig: { thinkingBudget: fundConfig.thinkingBudget } } } }
+      : {};
+  /**
+   * One answer-model call. Without `opts.stream` this is the classic
+   * generateText. With a stream sink it uses streamText and forwards the
+   * growing answer (markers stripped) as provisional deltas; any attempt
+   * after the first starts with onReset so the client discards the previous
+   * attempt's text. The returned output is the same complete structured
+   * object either way — grounding/citation validation below runs on it
+   * unchanged, and only the validated result is ever treated as final.
+   */
+  let streamAttempts = 0;
+  const callAnswerModel = async (args: { system: string; prompt: string; maxRetries: number }): Promise<AnswerCall> => {
+    if (!opts.stream) {
+      const r = await generateText({
+        model: fundConfig.chatModel,
+        system: args.system,
+        prompt: args.prompt,
+        output: Output.object({ schema }),
+        temperature: 0.1,
+        maxRetries: args.maxRetries,
+        ...thinkingOption,
+      });
+      return {
+        output: r.output as AnswerOutput | undefined,
+        usage: { inputTokens: r.usage?.inputTokens ?? 0, outputTokens: r.usage?.outputTokens ?? 0 },
+      };
+    }
+    if (streamAttempts > 0) opts.stream.onReset();
+    streamAttempts += 1;
+    const r = streamText({
       model: fundConfig.chatModel,
-      system: systemPrompt(locale),
-      prompt: answerPrompt(excerpts, question, standaloneQuestion, h, queries),
+      system: args.system,
+      prompt: args.prompt,
       output: Output.object({ schema }),
       temperature: 0.1,
+      maxRetries: args.maxRetries,
+      ...thinkingOption,
+    });
+    let emitted = "";
+    try {
+      for await (const partial of r.partialOutputStream) {
+        const raw = typeof partial?.answer === "string" ? partial.answer : "";
+        if (!raw) continue;
+        const display = provisionalAnswerText(raw).trim();
+        if (!display || display === emitted) continue;
+        if (display.startsWith(emitted)) {
+          opts.stream.onDelta(display.slice(emitted.length));
+          emitted = display;
+        } else {
+          // Provisional text rewrote itself (whitespace/marker cleanup):
+          // restart it rather than sending a corrupt suffix.
+          opts.stream.onReset();
+          opts.stream.onDelta(display);
+          emitted = display;
+        }
+      }
+    } catch {
+      // Surfaced by the output promise below (same failure as generateText).
+    }
+    let output: AnswerOutput | undefined;
+    try {
+      output = (await r.output) as AnswerOutput;
+    } catch (error) {
+      if (!(error instanceof NoOutputGeneratedError)) throw error;
+      output = undefined;
+    }
+    const usage = await r.usage;
+    return { output, usage: { inputTokens: usage?.inputTokens ?? 0, outputTokens: usage?.outputTokens ?? 0 } };
+  };
+  const generate = (h: FundTurn[]) =>
+    callAnswerModel({
+      system: systemPrompt(locale),
+      prompt: answerPrompt(excerpts, question, standaloneQuestion, h, queries),
       maxRetries: 2,
-      ...(fundConfig.thinkingBudget !== null ? { providerOptions: { google: { thinkingConfig: { thinkingBudget: fundConfig.thinkingBudget } } } } : {}),
     });
   let result = await generate(history);
   const usage = { inputTokens: result.usage?.inputTokens ?? 0, outputTokens: result.usage?.outputTokens ?? 0 };
@@ -550,14 +632,10 @@ export async function askFundamentos(
   if (looksLikeNoInfoAnswer(out.answer)) return refuse("model_not_covered", usage);
   // Still narrating the source after the guards ("O material desaconselha…")? Ask once for a rewrite.
   if (hasLessonNarration(stripLessonNarration(out.answer).text)) {
-    const again = await generateText({
-      model: fundConfig.chatModel,
+    const again = await callAnswerModel({
       system: `${systemPrompt(locale)}\n13. ATENÇÃO: a resposta anterior citava a fonte como sujeito («o material…», «o texto…»). Reescreva afirmando o ensino diretamente, sem mencionar material, texto, apostila, lição nem trechos.`,
       prompt: answerPrompt(excerpts, question, standaloneQuestion, history, queries),
-      output: Output.object({ schema }),
-      temperature: 0.1,
       maxRetries: 1,
-      ...(fundConfig.thinkingBudget !== null ? { providerOptions: { google: { thinkingConfig: { thinkingBudget: fundConfig.thinkingBudget } } } } : {}),
     });
     usage.inputTokens += again.usage?.inputTokens ?? 0;
     usage.outputTokens += again.usage?.outputTokens ?? 0;
@@ -572,14 +650,10 @@ export async function askFundamentos(
   const bodyLang = (t: string) => guessLanguage(t.replace(/\n+\s*(?:Referências|References|Referencias):[^\n]*$/u, "").replace(/"[^"]*"/g, " "));
   if (locale !== "pt" && out.answer.trim() && bodyLang(out.answer) === "pt") {
     try {
-      const again = await generateText({
-        model: fundConfig.chatModel,
+      const again = await callAnswerModel({
         system: `${systemPrompt(locale)}\n14. ATENÇÃO: a resposta anterior saiu em português. Escreva TODA a resposta em ${LANG_NAME[locale]}, traduzindo a paráfrase; só citações literais entre aspas podem ficar em português.`,
         prompt: answerPrompt(excerpts, question, standaloneQuestion, history, queries),
-        output: Output.object({ schema }),
-        temperature: 0.1,
         maxRetries: 1,
-        ...(fundConfig.thinkingBudget !== null ? { providerOptions: { google: { thinkingConfig: { thinkingBudget: fundConfig.thinkingBudget } } } } : {}),
       });
       usage.inputTokens += again.usage?.inputTokens ?? 0;
       usage.outputTokens += again.usage?.outputTokens ?? 0;

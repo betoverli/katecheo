@@ -4,6 +4,7 @@ import { getSql, type Sql } from "@/lib/db";
 import type { Locale } from "@/lib/bible/books";
 import { consumeQuota, peekQuota } from "@/lib/rate-limit";
 import { askFundamentos } from "@/lib/fundamentos/ask.server";
+import { encodeAskStreamEvent, type FundAskStreamEvent, type FundAskStreamSink } from "@/lib/fundamentos/ask-stream";
 import { fundConfig } from "@/lib/fundamentos/config";
 import { conversationTitle } from "@/lib/fundamentos/conversation";
 import { logUnanswered } from "@/lib/fundamentos/unanswered.server";
@@ -38,6 +39,13 @@ export const fundamentosAskSchema = z.object({
   locale: z.string().max(32).optional(),
   /** null/absent = new conversation (created on the first answered question). */
   conversationId: fundConversationIdSchema.nullable().optional(),
+  /**
+   * Opt-in NDJSON streaming (see fundamentos/ask-stream.ts): the answer text is
+   * delivered provisionally as it is generated and the classic JSON body arrives
+   * in a closing `final` event. Absent/false = the classic single-JSON response,
+   * so older app builds keep working unchanged.
+   */
+  stream: z.boolean().optional(),
 });
 
 export function normalizeFundLocale(raw: string | undefined | null): Locale {
@@ -55,37 +63,59 @@ export async function fundamentosStatusForUser(userId: string) {
   return { ok: true as const, limit, remaining: q.remaining, resetAt: q.resetAt };
 }
 
+type ConversePrep = {
+  existing: Awaited<ReturnType<typeof findConversation>>;
+  quota: { remaining: number; resetAt: string | null };
+  locale: Locale;
+};
+
 /**
- * Ask inside a conversation. The server keeps the turns: the app sends only `conversationId`
- * + the new question. Quota is per question. `opts.quota=false` + `debug` is used by the admin
- * route for preview verification only.
+ * Everything that must settle BEFORE an answer can start — and before a
+ * stream can open, so conversation/quota failures stay plain HTTP errors
+ * (404/429 JSON) in both response modes.
  */
-export async function converseForUser(
+async function prepareConverse(
   sql: Sql,
   userId: string,
   payload: z.infer<typeof fundamentosAskSchema>,
-  opts: { quota?: boolean; debug?: boolean } = {},
-): Promise<{ status: number; body: unknown }> {
+  opts: { quota?: boolean },
+): Promise<{ error: { status: number; body: unknown } } | { prep: ConversePrep }> {
   const limit = fundConfig.dailyLimit;
-  let existing: Awaited<ReturnType<typeof findConversation>> = null;
+  let existing: ConversePrep["existing"] = null;
   if (payload.conversationId) {
     existing = await findConversation(sql, userId, payload.conversationId);
-    if (!existing) return { status: 404, body: { ok: false, error: "conversation_not_found" } };
+    if (!existing) return { error: { status: 404, body: { ok: false, error: "conversation_not_found" } } };
   }
-  let quota: { remaining: number; resetAt: string | null } = { remaining: limit, resetAt: null };
+  let quota: ConversePrep["quota"] = { remaining: limit, resetAt: null };
   if (opts.quota !== false) {
     const q = await consumeQuota(quotaKey(userId), limit, DAY_MS);
     quota = { remaining: q.remaining, resetAt: q.resetAt };
     if (!q.allowed) {
-      return { status: 429, body: { ok: false, error: "daily_limit", limit, remaining: 0, resetAt: q.resetAt } };
+      return { error: { status: 429, body: { ok: false, error: "daily_limit", limit, remaining: 0, resetAt: q.resetAt } } };
     }
   }
-  const locale = normalizeFundLocale(payload.locale);
+  return { prep: { existing, quota, locale: normalizeFundLocale(payload.locale) } };
+}
+
+/** Ask + persist + shape the response body. Shared by the classic and streamed paths. */
+async function runConverse(
+  sql: Sql,
+  userId: string,
+  payload: z.infer<typeof fundamentosAskSchema>,
+  prep: ConversePrep,
+  opts: { debug?: boolean; stream?: FundAskStreamSink } = {},
+): Promise<{ status: number; body: unknown }> {
+  const limit = fundConfig.dailyLimit;
+  const { existing, quota, locale } = prep;
   const started = Date.now();
   try {
     const history = existing ? await loadTurns(sql, existing.id) : [];
     // Diagnostics are always computed (refusal log) but only returned to the admin route.
-    const { debug, ...result } = await askFundamentos(sql, payload.question, locale, { history, debug: true });
+    const { debug, ...result } = await askFundamentos(sql, payload.question, locale, {
+      history,
+      debug: true,
+      ...(opts.stream ? { stream: opts.stream } : {}),
+    });
     if (!result.covered) {
       await logUnanswered(sql, {
         question: payload.question.trim(),
@@ -122,11 +152,84 @@ export async function converseForUser(
   }
 }
 
+/**
+ * Ask inside a conversation. The server keeps the turns: the app sends only `conversationId`
+ * + the new question. Quota is per question. `opts.quota=false` + `debug` is used by the admin
+ * route for preview verification only.
+ */
+export async function converseForUser(
+  sql: Sql,
+  userId: string,
+  payload: z.infer<typeof fundamentosAskSchema>,
+  opts: { quota?: boolean; debug?: boolean } = {},
+): Promise<{ status: number; body: unknown }> {
+  const prepared = await prepareConverse(sql, userId, payload, opts);
+  if ("error" in prepared) return prepared.error;
+  return runConverse(sql, userId, payload, prepared.prep, opts);
+}
+
+/**
+ * Streamed ask (`stream: true`): same conversation/quota/persistence as
+ * converseForUser, but the answer text is pushed as NDJSON delta events while
+ * it is generated and the classic response body closes the stream in a
+ * `final` event. Pre-stream failures (unknown conversation, quota) resolve
+ * as the usual `{ status, body }` so the HTTP layer can answer plain JSON.
+ */
+export async function converseForUserStreamed(
+  sql: Sql,
+  userId: string,
+  payload: z.infer<typeof fundamentosAskSchema>,
+): Promise<{ status: number; body: unknown } | { stream: ReadableStream<Uint8Array> }> {
+  const prepared = await prepareConverse(sql, userId, payload, {});
+  if ("error" in prepared) return prepared.error;
+  const { prep } = prepared;
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (event: FundAskStreamEvent) => {
+        try {
+          controller.enqueue(encoder.encode(encodeAskStreamEvent(event)));
+        } catch {
+          // Client disconnected; the ask still finishes and is persisted.
+        }
+      };
+      void (async () => {
+        try {
+          const outcome = await runConverse(sql, userId, payload, prep, {
+            stream: {
+              onDelta: (text) => send({ type: "delta", text }),
+              onReset: () => send({ type: "reset" }),
+            },
+          });
+          send({ type: "final", status: outcome.status, body: outcome.body });
+        } catch (error) {
+          console.error("[fundamentos] ask stream failed", error);
+          send({ type: "error", error: "ai_unavailable" });
+        } finally {
+          try {
+            controller.close();
+          } catch {
+            // Already closed/cancelled.
+          }
+        }
+      })();
+    },
+  });
+  return { stream };
+}
+
 export async function askFundamentosForUser(
   userId: string,
   payload: z.infer<typeof fundamentosAskSchema>,
 ): Promise<{ status: number; body: unknown }> {
   return converseForUser(await getSql(), userId, payload);
+}
+
+export async function askFundamentosStreamForUser(
+  userId: string,
+  payload: z.infer<typeof fundamentosAskSchema>,
+): Promise<{ status: number; body: unknown } | { stream: ReadableStream<Uint8Array> }> {
+  return converseForUserStreamed(await getSql(), userId, payload);
 }
 
 export async function listFundConversationsForUser(userId: string) {

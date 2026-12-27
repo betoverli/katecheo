@@ -2676,6 +2676,97 @@ extension NativeAPIClient {
         return try decodeFundamentosResponse(status: status, data: data)
     }
 
+    /// One line of the streamed ask protocol (NDJSON; see server `ask-stream.ts`).
+    enum FundamentosStreamEvent: Equatable {
+        /// Next slice of the provisional answer text (citation markers stripped).
+        case delta(String)
+        /// A retry is replacing the answer: discard the provisional text.
+        case reset
+        /// Authoritative result: the classic response body, after citation validation.
+        case final(status: Int, body: Data)
+        case error(String)
+    }
+
+    static func parseFundamentosStreamLine(_ line: String) -> FundamentosStreamEvent? {
+        guard let data = line.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = obj["type"] as? String
+        else { return nil }
+        switch type {
+        case "delta":
+            guard let text = obj["text"] as? String else { return nil }
+            return .delta(text)
+        case "reset":
+            return .reset
+        case "final":
+            guard let status = obj["status"] as? Int, let body = obj["body"],
+                  let bodyData = try? JSONSerialization.data(withJSONObject: body)
+            else { return nil }
+            return .final(status: status, body: bodyData)
+        case "error":
+            guard let error = obj["error"] as? String else { return nil }
+            return .error(error)
+        default:
+            return nil
+        }
+    }
+
+    /// Streaming variant of `askFundamentos`: provisional answer text arrives via
+    /// `onProvisional` as it is generated; the returned result is the server's
+    /// validated final answer (identical to the classic call). Falls back to the
+    /// classic whole-body decode whenever the response is not NDJSON — an older
+    /// server ignores `stream: true` and answers plain JSON, and pre-stream
+    /// errors (401/404/429) are plain JSON in both modes. A stream that closes
+    /// without the final event throws instead of re-asking (quota is already spent).
+    static func askFundamentosStreaming(
+        question: String,
+        conversationId: String? = nil,
+        locale: String = AppLocale.apiCode,
+        onProvisional: @escaping @MainActor (String) -> Void,
+        onReset: @escaping @MainActor () -> Void
+    ) async throws -> FundamentosAskResult {
+        var payload: [String: Any] = ["question": question, "locale": locale, "stream": true]
+        if let conversationId { payload["conversationId"] = conversationId }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        var request = try authorizedRequest(path: "api/native/v1/fundamentos/ask", method: "POST", body: body)
+        request.timeoutInterval = 60
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await session.bytes(for: request)
+        } catch {
+            _ = AppSite.considerFallback(after: error, for: request.url)
+            throw error
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        let status = http.statusCode
+        let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? ""
+        guard status == 200, contentType.contains("ndjson") else {
+            var data = Data()
+            for try await byte in bytes { data.append(byte) }
+            try throwIfUnauthorized(status)
+            return try decodeFundamentosResponse(status: status, data: data)
+        }
+        var provisional = ""
+        for try await line in bytes.lines {
+            guard let event = parseFundamentosStreamLine(line) else { continue }
+            switch event {
+            case .delta(let text):
+                provisional += text
+                await onProvisional(provisional)
+            case .reset:
+                provisional = ""
+                await onReset()
+            case .final(let finalStatus, let bodyData):
+                try throwIfUnauthorized(finalStatus)
+                return try decodeFundamentosResponse(status: finalStatus, data: bodyData)
+            case .error(let code):
+                throw APIError.http(502, code)
+            }
+        }
+        throw APIError.invalidResponse
+    }
+
     private struct FundamentosConversationListDTO: Decodable {
         var conversations: [FundamentosConversationSummaryDTO]
     }

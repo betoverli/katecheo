@@ -955,6 +955,23 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
       }
       const payload = await readAndParse(request, fundApi.fundamentosAskSchema, respond);
       if (payload instanceof Response) return payload;
+      if (payload.stream) {
+        // Opt-in NDJSON streaming: provisional answer deltas, then a `final`
+        // event carrying the classic response body. Pre-stream failures
+        // (unknown conversation, daily limit) stay plain JSON errors.
+        const streamed = await fundApi.askFundamentosStreamForUser(user.id, payload);
+        if ("stream" in streamed) {
+          return new Response(streamed.stream, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/x-ndjson; charset=utf-8",
+              "Cache-Control": "no-store",
+              ...corsHeadersFor(request),
+            },
+          });
+        }
+        return respond(streamed.body, streamed.status, { "Cache-Control": "no-store" });
+      }
       const result = await fundApi.askFundamentosForUser(user.id, payload);
       return respond(result.body, result.status, { "Cache-Control": "no-store" });
     }

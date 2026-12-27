@@ -8,11 +8,28 @@ export function toVectorLiteral(v: number[]): string {
   return `[${v.map((x) => (Number.isFinite(x) ? Number(x.toFixed(6)) : 0)).join(",")}]`;
 }
 
-export async function hasVectorColumn(sql: Sql): Promise<boolean> {
-  const rows = await sql<{ n: number }>`
-    select count(*)::int as n from information_schema.columns
-    where table_name = 'fund_chunks' and column_name = 'embedding'`;
-  return Number(rows[0]?.n ?? 0) > 0;
+/**
+ * Cached per Sql instance: the schema does not change while a process is running,
+ * and the ask path used to pay this information_schema round trip on every
+ * question (twice when live dedup applied). A failed check is evicted so the
+ * next call retries instead of pinning the failure.
+ */
+const vectorColumnBySql = new WeakMap<object, Promise<boolean>>();
+
+export function hasVectorColumn(sql: Sql): Promise<boolean> {
+  const cached = vectorColumnBySql.get(sql);
+  if (cached) return cached;
+  const pending = (async () => {
+    const rows = await sql<{ n: number }>`
+      select count(*)::int as n from information_schema.columns
+      where table_name = 'fund_chunks' and column_name = 'embedding'`;
+    return Number(rows[0]?.n ?? 0) > 0;
+  })().catch((error: unknown) => {
+    vectorColumnBySql.delete(sql);
+    throw error;
+  });
+  vectorColumnBySql.set(sql, pending);
+  return pending;
 }
 
 export async function upsertLessons(sql: Sql, lessons: FundLesson[]): Promise<number> {
