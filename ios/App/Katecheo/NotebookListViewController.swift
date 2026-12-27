@@ -658,7 +658,14 @@ final class NotebookListViewController: UIViewController, UITableViewDelegate, U
 
         let hasText = !(statusBanner.text?.isEmpty ?? true)
         headerBannerTop?.constant = hasText ? KCDesign.Space.xxs : 0
-        headerBannerBottom?.constant = hasText ? -KCDesign.Space.xxs : 0
+        // Breathing room before the first list card: Fundamentos separates
+        // its header elements from the content below by Space.md (16) —
+        // the stack spacing of its content stack. The chips (and banner)
+        // used to end flush with the header's bottom edge, so the first
+        // card started almost touching the chips row (Beto, build 696).
+        headerBannerBottom?.constant = hasText
+            ? -(KCDesign.Space.xxs + KCDesign.Space.md)
+            : -KCDesign.Space.md
         headerBannerHeightZero?.isActive = !hasText
         headerBannerHeightMin?.isActive = hasText
 

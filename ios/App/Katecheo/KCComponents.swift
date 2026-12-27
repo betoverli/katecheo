@@ -356,70 +356,43 @@ final class KCTableToolsHeaderHost {
     }
 }
 
-/// Hosts a header view at the top of a collection view's scroll content:
-/// the header sits in the content's own coordinate space, in the negative-y
-/// region opened by an equal top content inset, so it scrolls with the
-/// content exactly like a `tableHeaderView` — no pinning, no offset-driven
-/// collapse animation.
-final class KCCollectionToolsHeaderHost {
-    private let container = UIView()
-    private(set) var installedHeader: UIView?
-    private var headerHeight: CGFloat = 0
+/// Hosts the Ferramentas type selector as a real compositional-layout
+/// boundary supplementary item at the top of section 0 — the collection
+/// view's equivalent of `tableHeaderView`: the layout itself reserves the
+/// space, the header scrolls with the content, and nothing touches
+/// `contentInset` by hand. The previous host hand-mutated
+/// `contentInset.top` and glued a subview at y = -headerHeight in content
+/// coordinates; outside UIKit's inset adjustment that desynced the nav
+/// bar's large-title / search tracking (selector colliding with the
+/// revealed search bar, EXPLORAR label riding over the chips — Beto,
+/// build 696).
+final class KCToolsHeaderSupplementaryView: UICollectionReusableView {
+    static let elementKind = "kc.toolsHeader"
+    static let reuseId = "KCToolsHeaderSupplementaryView"
 
-    func install(_ header: UIView, in scrollView: UIScrollView) {
-        if installedHeader === header {
-            layout(in: scrollView)
-            return
-        }
-        uninstall(from: scrollView)
-        installedHeader = header
+    /// The boundary item for section 0 (chips-height strip at the top).
+    static func layoutItem() -> NSCollectionLayoutBoundarySupplementaryItem {
+        NSCollectionLayoutBoundarySupplementaryItem(
+            layoutSize: NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1),
+                heightDimension: .absolute(KCFilterChipsView.height)
+            ),
+            elementKind: elementKind,
+            alignment: .top
+        )
+    }
+
+    /// Embeds `header` full-bleed; the layout item reserves its height.
+    func host(_ header: UIView) {
         header.removeFromSuperview()
         header.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(header)
+        addSubview(header)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: container.topAnchor),
-            header.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            header.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        let width = max(scrollView.bounds.width, 1)
-        container.frame = CGRect(x: 0, y: 0, width: width, height: container.frame.height)
-        container.setNeedsLayout()
-        container.layoutIfNeeded()
-        headerHeight = container.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-        scrollView.addSubview(container)
-        scrollView.contentInset.top += headerHeight
-        scrollView.verticalScrollIndicatorInsets.top += headerHeight
-        layout(in: scrollView)
-    }
-
-    /// Keeps the header frame glued to the top of the content area; only
-    /// writes the frame when it actually changed (width resize).
-    func layout(in scrollView: UIScrollView) {
-        guard installedHeader != nil else { return }
-        let frame = CGRect(
-            x: 0,
-            y: -headerHeight,
-            width: max(scrollView.bounds.width, 1),
-            height: headerHeight
-        )
-        if container.frame != frame {
-            container.frame = frame
-        }
-    }
-
-    func uninstall(from scrollView: UIScrollView) {
-        guard installedHeader != nil else { return }
-        installedHeader?.removeFromSuperview()
-        installedHeader = nil
-        container.removeFromSuperview()
-        scrollView.contentInset.top -= headerHeight
-        scrollView.verticalScrollIndicatorInsets.top -= headerHeight
-        headerHeight = 0
     }
 }
 
@@ -1034,6 +1007,9 @@ struct KCFilterChip: Equatable {
 /// Shared pill row under large titles (Caderno + Ferramentas).
 /// Unselected pills show only the icon; the selected pill expands to icon + name.
 final class KCFilterChipsView: UIView {
+    /// Fixed strip height (also the Ferramentas tools-header layout height).
+    static let height: CGFloat = 44
+
     /// Called with the newly selected id, or `nil` when the selection was cleared.
     var onSelect: ((String?) -> Void)?
     /// When true, tapping the selected pill clears selection (default / all).
@@ -1067,7 +1043,7 @@ final class KCFilterChipsView: UIView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(equalToConstant: 44),
+            heightAnchor.constraint(equalToConstant: Self.height),
 
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
@@ -1453,7 +1429,10 @@ final class KCBookSectionHeaderView: UICollectionReusableView {
 enum KCBookGridLayout {
     /// Compositional layout matching Versículos Siglas/Nomes grids.
     /// Pass a provider so Siglas/Nomes toggles can `invalidateLayout()` without rebuilding.
-    static func make(isCompact: @escaping () -> Bool) -> UICollectionViewCompositionalLayout {
+    static func make(
+        isCompact: @escaping () -> Bool,
+        hasToolsHeader: @escaping () -> Bool = { false }
+    ) -> UICollectionViewCompositionalLayout {
         UICollectionViewCompositionalLayout { sectionIndex, env in
             let compact = isCompact()
             let width = env.container.effectiveContentSize.width
@@ -1483,7 +1462,13 @@ enum KCBookGridLayout {
                 elementKind: UICollectionView.elementKindSectionHeader,
                 alignment: .top
             )
-            section.boundarySupplementaryItems = [header]
+            // Ferramentas: the type selector rides as the first boundary
+            // item of section 0 (above the OT/NT header) when installed.
+            if sectionIndex == 0, hasToolsHeader() {
+                section.boundarySupplementaryItems = [KCToolsHeaderSupplementaryView.layoutItem(), header]
+            } else {
+                section.boundarySupplementaryItems = [header]
+            }
             return section
         }
     }

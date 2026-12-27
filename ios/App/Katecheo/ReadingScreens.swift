@@ -7,9 +7,10 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
     private let refresh = UIRefreshControl()
     /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
     private let refreshGate = KCRefreshGate()
-    /// Hosts the Ferramentas type selector at the top of the grid's scroll
-    /// content when embedded (see KCToolsHeaderHosting).
-    private let toolsHeaderHost = KCCollectionToolsHeaderHost()
+    /// The Ferramentas type selector while it lives in this grid: it rides
+    /// as a compositional-layout boundary item at the top of section 0
+    /// (see KCToolsHeaderHosting / KCToolsHeaderSupplementaryView).
+    private var toolsHeaderView: UIView?
     private let emptyState = KCEmptyStateView()
     private let search = UISearchController(searchResultsController: nil)
     private var collectionView: UICollectionView!
@@ -70,6 +71,11 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
             forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
             withReuseIdentifier: KCReadingSectionHeader.reuseId
         )
+        collectionView.register(
+            KCToolsHeaderSupplementaryView.self,
+            forSupplementaryViewOfKind: KCToolsHeaderSupplementaryView.elementKind,
+            withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId
+        )
         refresh.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
         collectionView.refreshControl = refresh
         view.addSubview(collectionView)
@@ -112,23 +118,19 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
         reload(forceNetwork: false)
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        if collectionView != nil {
-            toolsHeaderHost.layout(in: collectionView)
-        }
-    }
-
     // MARK: - KCToolsHeaderHosting
 
     func installToolsHeader(_ header: UIView) {
         loadViewIfNeeded()
-        toolsHeaderHost.install(header, in: collectionView)
+        toolsHeaderView = header
+        collectionView.collectionViewLayout.invalidateLayout()
     }
 
     func uninstallToolsHeader(_ header: UIView) {
         guard isViewLoaded, collectionView != nil else { return }
-        toolsHeaderHost.uninstall(from: collectionView)
+        if toolsHeaderView === header { toolsHeaderView = nil }
+        header.removeFromSuperview()
+        collectionView.collectionViewLayout.invalidateLayout()
     }
 
     /// Parent Tools search forwards here when Leitura is selected.
@@ -259,12 +261,19 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
             guard let self, let kind = self.sectionKind(sectionIndex) else {
                 return Self.listSection(height: 56)
             }
+            let section: NSCollectionLayoutSection
             switch kind {
             case .browse, .searchCategories:
-                return Self.categoryGridSection(env: env)
+                section = Self.categoryGridSection(env: env)
             case .mine, .searchPlans, .all:
-                return Self.listSection(height: kind == .all ? 64 : 60)
+                section = Self.listSection(height: kind == .all ? 64 : 60)
             }
+            // Ferramentas: the type selector rides as the first boundary
+            // item of section 0 (above the section label) when installed.
+            if sectionIndex == 0, self.toolsHeaderView != nil {
+                section.boundarySupplementaryItems.insert(KCToolsHeaderSupplementaryView.layoutItem(), at: 0)
+            }
+            return section
         }
     }
 
@@ -328,6 +337,15 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
         viewForSupplementaryElementOfKind kind: String,
         at indexPath: IndexPath
     ) -> UICollectionReusableView {
+        if kind == KCToolsHeaderSupplementaryView.elementKind {
+            let host = collectionView.dequeueReusableSupplementaryView(
+                ofKind: kind,
+                withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId,
+                for: indexPath
+            ) as? KCToolsHeaderSupplementaryView ?? KCToolsHeaderSupplementaryView(frame: .zero)
+            if let toolsHeaderView { host.host(toolsHeaderView) }
+            return host
+        }
         guard let header = collectionView.dequeueReusableSupplementaryView(
             ofKind: kind,
             withReuseIdentifier: KCReadingSectionHeader.reuseId,
