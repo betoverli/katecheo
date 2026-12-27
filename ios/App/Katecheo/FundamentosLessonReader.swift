@@ -77,7 +77,7 @@ enum FundamentosLessonContentStore {
 
 // MARK: - Reader screen
 
-final class FundamentosLessonReaderViewController: UIViewController, QLPreviewControllerDataSource, UIScrollViewDelegate {
+final class FundamentosLessonReaderViewController: UIViewController, QLPreviewControllerDataSource, UITextViewDelegate {
     let lesson: FundamentosLesson
     /// Language the text was asked in (`AppLocale.apiCode` at push time).
     let requestedLocale: String
