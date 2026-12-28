@@ -101,10 +101,12 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
             contentHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
-        embedChild(booksVC)
-        embedChild(themesVC)
-        embedChild(listsVC)
-        embedChild(readingVC)
+        // Only the selected tool is embedded (see attach/detach): the nav
+        // bar derives large-title collapse and search hiding from ONE
+        // tracked scroll view, and four permanently-embedded children put
+        // four competing scroll views in the hierarchy — three of them
+        // frozen inside hidden views — which desynced the bar from the
+        // visible list on every prior build.
         selectTool(initial, animated: false)
 
         _ = KCGlassMaterial.sdkHasLiquidGlass()
@@ -164,7 +166,24 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
         UserDefaults.standard.set(tool.rawValue, forKey: Self.lastToolKey)
     }
 
-    private func embedChild(_ child: UIViewController) {
+    /// The tool currently embedded in `contentHost`. Exactly one child is
+    /// in the hierarchy at a time, so the visible tool's scroll view is the
+    /// ONLY scroll view under this root — the same structure as the
+    /// single-VC tab roots (Caderno/Fundamentos), whose nav bars track
+    /// their lists correctly.
+    private var attachedTool: Tool?
+
+    private func child(for tool: Tool) -> UIViewController {
+        switch tool {
+        case .books: return booksVC
+        case .themes: return themesVC
+        case .lists: return listsVC
+        case .reading: return readingVC
+        }
+    }
+
+    private func attach(_ tool: Tool) {
+        let child = child(for: tool)
         addChild(child)
         child.view.translatesAutoresizingMaskIntoConstraints = false
         contentHost.addSubview(child.view)
@@ -175,33 +194,39 @@ final class VersesHomeViewController: UIViewController, UISearchResultsUpdating 
             child.view.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
         ])
         child.didMove(toParent: self)
-        child.view.isHidden = true
+        attachedTool = tool
     }
 
-    private func hideEmbeddedTools() {
-        booksVC.view.isHidden = true
-        themesVC.view.isHidden = true
-        listsVC.view.isHidden = true
-        readingVC.view.isHidden = true
+    private func detach(_ tool: Tool) {
+        // The shared chips view lives inside the outgoing tool's scroll
+        // content — pull it out before the hierarchy goes away.
+        if chipsInstalledIn == tool {
+            headerHost(for: tool).uninstallToolsHeader(chips)
+            chipsInstalledIn = nil
+        }
+        let child = child(for: tool)
+        child.willMove(toParent: nil)
+        child.view.removeFromSuperview()
+        child.removeFromParent()
+        attachedTool = nil
     }
 
     private func selectTool(_ tool: Tool, animated: Bool) {
         selectedTool = tool
         persistTool(tool)
         let apply = {
-            self.hideEmbeddedTools()
+            if self.attachedTool != tool {
+                if let old = self.attachedTool { self.detach(old) }
+                self.attach(tool)
+            }
             switch tool {
             case .books:
-                self.booksVC.view.isHidden = false
                 self.booksVC.reloadFromParent()
             case .themes:
-                self.themesVC.view.isHidden = false
                 self.themesVC.reloadFromParent()
             case .lists:
-                self.listsVC.view.isHidden = false
                 self.listsVC.reloadFromParent()
             case .reading:
-                self.readingVC.view.isHidden = false
                 self.readingVC.reloadFromParent()
             }
             self.installSearchController(for: tool)
