@@ -641,6 +641,10 @@ final class FundamentosScreenTests: XCTestCase {
             for id in ["fundamentos.lesson.read", "fundamentos.lesson.pdf", "fundamentos.lesson.share", "fundamentos.lesson.video", "fundamentos.lesson.live", "fundamentos.lesson.ask"] {
                 XCTAssertNotNil(Self.find(id, in: lesson.view), id)
             }
+            // The "Página da lição" (fundamentos.me) action was removed from the
+            // lesson material section as redundant; the grid replaced the pill list.
+            XCTAssertNil(Self.find("fundamentos.lesson.page", in: lesson.view))
+            XCTAssertNotNil(Self.find("fundamentos.lesson.materialGrid", in: lesson.view))
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             let image = try XCTUnwrap(Self.render(tabs.view, size: size))
             XCTAssertTrue(Self.hasVisiblePixels(image))
