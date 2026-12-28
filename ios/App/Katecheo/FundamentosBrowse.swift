@@ -692,6 +692,89 @@ final class FundamentosCycleCardView: UIView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 }
 
+/// Material action card: icon well, title, optional subtitle — the same card
+/// language as the Fundamentos cycle cards, for the lesson detail grid.
+final class FundamentosMaterialCardView: UIView {
+    private(set) var accessibilitySummary = ""
+    private let titleText: String
+    private let iconView = UIImageView()
+    private let subtitleLabel = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+
+    init(title: String, subtitle: String?, symbol: String) {
+        titleText = title
+        super.init(frame: .zero)
+        let well = UIView()
+        well.backgroundColor = KCDesign.groupedBackground
+        well.layer.cornerRadius = KCDesign.Radius.sm
+        well.layer.cornerCurve = .continuous
+        well.translatesAutoresizingMaskIntoConstraints = false
+        iconView.image = UIImage(systemName: symbol)
+        iconView.tintColor = KCDesign.accent
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(iconView)
+        spinner.color = KCDesign.accent
+        spinner.hidesWhenStopped = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(spinner)
+
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = KCDesign.preferred(.subheadline, weight: .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 3
+
+        subtitleLabel.font = KCDesign.caption()
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.textColor = .secondaryLabel
+        subtitleLabel.numberOfLines = 2
+        setSubtitle(subtitle)
+
+        let stack = UIStackView(arrangedSubviews: [well, titleLabel, subtitleLabel])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.alignment = .leading
+        stack.setCustomSpacing(KCDesign.Space.sm, after: well)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            well.widthAnchor.constraint(equalToConstant: 40),
+            well.heightAnchor.constraint(equalToConstant: 40),
+            iconView.centerXAnchor.constraint(equalTo: well.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 20),
+            iconView.heightAnchor.constraint(equalToConstant: 20),
+            spinner.centerXAnchor.constraint(equalTo: well.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func setSubtitle(_ text: String?) {
+        subtitleLabel.text = text
+        subtitleLabel.isHidden = (text ?? "").isEmpty
+        accessibilitySummary = [titleText, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    /// PDF download state: the spinner takes the icon's place inside the well.
+    func setBusy(_ busy: Bool) {
+        if busy {
+            iconView.isHidden = true
+            spinner.startAnimating()
+        } else {
+            spinner.stopAnimating()
+            iconView.isHidden = false
+        }
+    }
+}
+
 /// Lesson card: cover thumbnail, "Lição N" overline, title, teacher, availability badges.
 final class FundamentosLessonCardView: UIView {
     private(set) var accessibilitySummary = ""
@@ -990,8 +1073,9 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
 
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
-    private var pdfButton: UIButton?
-    private var shareButton: UIButton?
+    private var pdfCard: FundamentosCardControl?
+    private var pdfCardContent: FundamentosMaterialCardView?
+    private var shareCard: FundamentosCardControl?
     private var previewURL: URL?
     private var pdfTask: Task<Void, Never>?
 
@@ -1117,25 +1201,29 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             id: "fundamentos.lesson.read"
         ) { [weak self] in self?.openReader() })
 
-        // Secondary actions live in a 2-column grid of compact tiles so the
+        // Secondary actions live in a grid of the same cards the Fundamentos
+        // home uses (FundamentosCardControl + cycle-card content), so the
         // section takes far less vertical space than the old pill list.
-        var tiles: [UIButton] = []
+        var tiles: [UIView] = []
         if lesson.pdfUrl != nil {
-            let pdf = makeTile(
+            let pdfContent = FundamentosMaterialCardView(
                 title: FundamentosL10n.s("Ver apostila (PDF)"),
                 subtitle: FundamentosL10n.s("Abrir, salvar ou compartilhar"),
-                symbol: "doc.richtext",
-                id: "fundamentos.lesson.pdf"
-            ) { [weak self] in self?.openPDF() }
-            pdfButton = pdf
+                symbol: "doc.richtext"
+            )
+            let pdf = FundamentosCardControl(content: pdfContent) { [weak self] in self?.openPDF() }
+            pdf.accessibilityLabel = pdfContent.accessibilitySummary
+            pdf.accessibilityIdentifier = "fundamentos.lesson.pdf"
+            pdfCard = pdf
+            pdfCardContent = pdfContent
             tiles.append(pdf)
-            let share = makeTile(
+            let share = makeMaterialCard(
                 title: FundamentosL10n.s("Compartilhar PDF"),
                 subtitle: nil,
                 symbol: "square.and.arrow.up",
                 id: "fundamentos.lesson.share"
             ) { [weak self] in self?.sharePDF() }
-            shareButton = share
+            shareCard = share
             tiles.append(share)
         } else {
             let none = label(FundamentosL10n.s("Esta lição ainda não tem apostila em PDF."), font: KCDesign.caption(), color: .secondaryLabel)
@@ -1144,7 +1232,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
         }
 
         if let video = lesson.source("edited"), let url = URL(string: video.url) {
-            tiles.append(makeTile(
+            tiles.append(makeMaterialCard(
                 title: FundamentosL10n.s("Assistir ao vídeo"),
                 subtitle: FundamentosFormat.duration(video.durationS),
                 symbol: "play.rectangle",
@@ -1152,7 +1240,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             ) { [weak self] in self?.open(url) })
         }
         if let live = lesson.source("live"), let url = URL(string: live.url) {
-            tiles.append(makeTile(
+            tiles.append(makeMaterialCard(
                 title: FundamentosL10n.s("Assistir à live"),
                 subtitle: FundamentosFormat.duration(live.durationS),
                 symbol: "dot.radiowaves.left.and.right",
@@ -1160,21 +1248,25 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             ) { [weak self] in self?.open(url) })
         }
         if let spotify = NativeAPIClient.fundamentosAssetURL(lesson.spotifyUrl) {
-            tiles.append(makeTile(
+            tiles.append(makeMaterialCard(
                 title: FundamentosL10n.s("Ouvir no Spotify"),
                 subtitle: nil,
                 symbol: "headphones",
                 id: "fundamentos.lesson.spotify"
             ) { [weak self] in self?.open(spotify) })
         }
-        tiles.append(makeTile(
+        tiles.append(makeMaterialCard(
             title: FundamentosL10n.s("Perguntar sobre esta lição"),
             subtitle: nil,
             symbol: "sparkle.magnifyingglass",
             id: "fundamentos.lesson.ask"
         ) { [weak self] in self?.ask() })
         if !tiles.isEmpty {
-            stack.addArrangedSubview(makeGrid(tiles))
+            stack.addArrangedSubview(FundamentosCardGrid.make(
+                cards: tiles,
+                columns: FundamentosCardGrid.columns(for: view),
+                id: "fundamentos.lesson.materialGrid"
+            ))
         }
 
         let credit = label(
@@ -1219,68 +1311,21 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
         return button
     }
 
-    /// Compact grid tile: icon on top, title and subtitle centered below it.
-    /// Titles/subtitles wrap to two lines so long pt/en/es labels never truncate.
-    private func makeTile(
+    /// Secondary actions reuse the Fundamentos home card pattern end to end:
+    /// FundamentosMaterialCardView content (cycle-card metrics) inside the
+    /// FundamentosCardControl shell, laid out by FundamentosCardGrid.
+    private func makeMaterialCard(
         title: String,
         subtitle: String?,
         symbol: String,
         id: String,
         action: @escaping () -> Void
-    ) -> UIButton {
-        var config = KCButtonStyle.glassConfiguration()
-        config.title = title
-        config.subtitle = subtitle
-        config.image = UIImage(systemName: symbol)
-        config.imagePadding = KCDesign.Space.xs
-        config.imagePlacement = .top
-        config.titleAlignment = .center
-        config.titleLineBreakMode = .byWordWrapping
-        config.subtitleLineBreakMode = .byWordWrapping
-        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 10)
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .title3)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = KCDesign.preferred(.subheadline, weight: .semibold)
-            return out
-        }
-        config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = KCDesign.caption()
-            return out
-        }
-        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
-        button.titleLabel?.numberOfLines = 2
-        button.titleLabel?.textAlignment = .center
-        button.subtitleLabel?.numberOfLines = 2
-        button.subtitleLabel?.textAlignment = .center
-        button.accessibilityIdentifier = id
-        return button
-    }
-
-    /// Two-column grid: rows of two tiles at equal width and height; an odd
-    /// last tile keeps its half-width cell via an empty spacer, so conditional
-    /// actions (video/live/Spotify) reflow without gaps or stretching.
-    private func makeGrid(_ tiles: [UIButton]) -> UIStackView {
-        let grid = UIStackView()
-        grid.axis = .vertical
-        grid.spacing = KCDesign.Space.sm
-        grid.accessibilityIdentifier = "fundamentos.lesson.materialGrid"
-        for start in stride(from: 0, to: tiles.count, by: 2) {
-            let row = UIStackView()
-            row.axis = .horizontal
-            row.spacing = KCDesign.Space.sm
-            row.distribution = .fillEqually
-            row.alignment = .fill
-            row.addArrangedSubview(tiles[start])
-            if start + 1 < tiles.count {
-                row.addArrangedSubview(tiles[start + 1])
-            } else {
-                row.addArrangedSubview(UIView())
-            }
-            grid.addArrangedSubview(row)
-        }
-        return grid
+    ) -> FundamentosCardControl {
+        let content = FundamentosMaterialCardView(title: title, subtitle: subtitle, symbol: symbol)
+        let card = FundamentosCardControl(content: content, action: action)
+        card.accessibilityLabel = content.accessibilitySummary
+        card.accessibilityIdentifier = id
+        return card
     }
 
     // MARK: Actions
@@ -1321,12 +1366,10 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
     }
 
     private func setPDFBusy(_ busy: Bool) {
-        guard let pdfButton, var config = pdfButton.configuration else { return }
-        config.showsActivityIndicator = busy
-        config.subtitle = busy ? FundamentosL10n.s("Baixando apostila…") : FundamentosL10n.s("Abrir, salvar ou compartilhar")
-        pdfButton.configuration = config
-        pdfButton.isEnabled = !busy
-        shareButton?.isEnabled = !busy
+        pdfCardContent?.setBusy(busy)
+        pdfCardContent?.setSubtitle(busy ? FundamentosL10n.s("Baixando apostila…") : FundamentosL10n.s("Abrir, salvar ou compartilhar"))
+        pdfCard?.isEnabled = !busy
+        shareCard?.isEnabled = !busy
     }
 
     private func withPDF(_ then: @escaping (URL) -> Void) {
@@ -1370,8 +1413,8 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             guard let self else { return }
             let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             if let popover = activity.popoverPresentationController {
-                popover.sourceView = self.shareButton ?? self.view
-                popover.sourceRect = (self.shareButton ?? self.view).bounds
+                popover.sourceView = self.shareCard ?? self.view
+                popover.sourceRect = (self.shareCard ?? self.view).bounds
             }
             self.present(activity, animated: true)
         }
