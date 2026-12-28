@@ -331,9 +331,14 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
     private let refreshGate = KCRefreshGate()
     private var pendingLayoutRefresh = false
     /// The Ferramentas type selector while it lives in this grid: it rides
-    /// as a compositional-layout boundary item at the top of section 0
-    /// (see KCToolsHeaderHosting / KCToolsHeaderSupplementaryView).
+    /// in the top slot of the combined section-0 boundary header
+    /// (see KCToolsHeaderHosting / KCToolsCombinedHeaderView).
     private var toolsHeaderView: UIView?
+    /// This screen's own OT header row (label + Siglas/Nomes toggle),
+    /// hosted in the combined header's bottom slot while the selector is
+    /// installed — a dedicated instance, so no dequeued header from a
+    /// previous tool can show through.
+    private let otSectionHeaderView = KCBookSectionHeaderView()
 
     private var otBooks: [NativeAPIClient.BibleBookDTO] { filtered.filter { $0.testament == "ot" } }
     private var ntBooks: [NativeAPIClient.BibleBookDTO] { filtered.filter { $0.testament == "nt" } }
@@ -385,9 +390,9 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
             withReuseIdentifier: KCBookSectionHeaderView.reuseId
         )
         collectionView.register(
-            KCToolsHeaderSupplementaryView.self,
-            forSupplementaryViewOfKind: KCToolsHeaderSupplementaryView.elementKind,
-            withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId
+            KCToolsCombinedHeaderView.self,
+            forSupplementaryViewOfKind: KCToolsCombinedHeaderView.elementKind,
+            withReuseIdentifier: KCToolsCombinedHeaderView.reuseId
         )
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
@@ -571,13 +576,18 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
         viewForSupplementaryElementOfKind kind: String,
         at indexPath: IndexPath
     ) -> UICollectionReusableView {
-        if kind == KCToolsHeaderSupplementaryView.elementKind {
+        if kind == KCToolsCombinedHeaderView.elementKind {
             let host = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind,
-                withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId,
+                withReuseIdentifier: KCToolsCombinedHeaderView.reuseId,
                 for: indexPath
-            ) as? KCToolsHeaderSupplementaryView ?? KCToolsHeaderSupplementaryView(frame: .zero)
-            if let toolsHeaderView { host.host(toolsHeaderView) }
+            ) as? KCToolsCombinedHeaderView ?? KCToolsCombinedHeaderView(frame: .zero)
+            if let toolsHeaderView { host.hostChips(toolsHeaderView) }
+            otSectionHeaderView.configure(
+                title: String(localized: "Antigo Testamento"),
+                trailing: modeToggle
+            )
+            host.hostSectionHeader(otSectionHeaderView)
             return host
         }
         guard let header = collectionView.dequeueReusableSupplementaryView(

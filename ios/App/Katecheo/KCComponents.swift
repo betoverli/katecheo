@@ -356,42 +356,86 @@ final class KCTableToolsHeaderHost {
     }
 }
 
-/// Hosts the Ferramentas type selector as a real compositional-layout
-/// boundary supplementary item at the top of section 0 — the collection
-/// view's equivalent of `tableHeaderView`: the layout itself reserves the
-/// space, the header scrolls with the content, and nothing touches
-/// `contentInset` by hand. The previous host hand-mutated
-/// `contentInset.top` and glued a subview at y = -headerHeight in content
-/// coordinates; outside UIKit's inset adjustment that desynced the nav
-/// bar's large-title / search tracking (selector colliding with the
-/// revealed search bar, EXPLORAR label riding over the chips — Beto,
-/// build 696).
-final class KCToolsHeaderSupplementaryView: UICollectionReusableView {
-    static let elementKind = "kc.toolsHeader"
-    static let reuseId = "KCToolsHeaderSupplementaryView"
+/// Hosts the Ferramentas type selector AND the first section's header as
+/// ONE compositional-layout boundary supplementary item at the top of
+/// section 0 — the collection view's equivalent of `tableHeaderView`: the
+/// layout reserves the combined height, the header scrolls with the
+/// content, and nothing touches `contentInset` by hand.
+///
+/// Why combined: PR #179 shipped the chips as their own boundary item
+/// next to the section's `elementKindSectionHeader` item. Two `.top`
+/// boundary items on one section are positioned on top of each other at
+/// the section's top edge instead of stacking, so the section label (and
+/// the Livros Siglas/Nomes toggle) rendered underneath the chips strip —
+/// Beto, build 698: "os botões estão por baixo do nome da seção". One
+/// item, one view, two stacked slots: chips on top, section header
+/// below, order guaranteed by plain Auto Layout inside the view.
+final class KCToolsCombinedHeaderView: UICollectionReusableView {
+    static let elementKind = "kc.toolsCombinedHeader"
+    static let reuseId = "KCToolsCombinedHeaderView"
 
-    /// The boundary item for section 0 (chips-height strip at the top).
-    static func layoutItem() -> NSCollectionLayoutBoundarySupplementaryItem {
+    /// The single boundary item for section 0: chips strip + that
+    /// section's own header height, reserved as one block.
+    static func layoutItem(sectionHeaderHeight: CGFloat) -> NSCollectionLayoutBoundarySupplementaryItem {
         NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
-                heightDimension: .absolute(KCFilterChipsView.height)
+                heightDimension: .absolute(KCFilterChipsView.height + sectionHeaderHeight)
             ),
             elementKind: elementKind,
             alignment: .top
         )
     }
 
-    /// Embeds `header` full-bleed; the layout item reserves its height.
-    func host(_ header: UIView) {
-        header.removeFromSuperview()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(header)
+    private let chipsHost = UIView()
+    private let sectionHost = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        chipsHost.translatesAutoresizingMaskIntoConstraints = false
+        sectionHost.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chipsHost)
+        addSubview(sectionHost)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.bottomAnchor.constraint(equalTo: bottomAnchor),
+            chipsHost.topAnchor.constraint(equalTo: topAnchor),
+            chipsHost.leadingAnchor.constraint(equalTo: leadingAnchor),
+            chipsHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chipsHost.heightAnchor.constraint(equalToConstant: KCFilterChipsView.height),
+
+            sectionHost.topAnchor.constraint(equalTo: chipsHost.bottomAnchor),
+            sectionHost.leadingAnchor.constraint(equalTo: leadingAnchor),
+            sectionHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            sectionHost.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Embeds the shared type selector in the top slot.
+    func hostChips(_ header: UIView) {
+        embed(header, in: chipsHost)
+    }
+
+    /// Embeds the owning screen's section-0 header view in the bottom
+    /// slot (below the chips, above the section's items).
+    func hostSectionHeader(_ view: UIView) {
+        embed(view, in: sectionHost)
+    }
+
+    private func embed(_ view: UIView, in host: UIView) {
+        // The hosted views are single shared instances owned by the view
+        // controllers (the selector is reparented between tools); always
+        // re-embed so a recycled combined header can never show a stale
+        // copy left in a previous host.
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: host.topAnchor),
+            view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: host.bottomAnchor),
         ])
     }
 }
@@ -1462,10 +1506,15 @@ enum KCBookGridLayout {
                 elementKind: UICollectionView.elementKindSectionHeader,
                 alignment: .top
             )
-            // Ferramentas: the type selector rides as the first boundary
-            // item of section 0 (above the OT/NT header) when installed.
+            // Ferramentas: when the type selector is installed, section 0
+            // gets ONE combined boundary item (chips + this section's
+            // header in a single view). Two `.top` boundary items overlap
+            // at the section's top edge instead of stacking — the header
+            // label rendered underneath the chips (Beto, build 698).
             if sectionIndex == 0, hasToolsHeader() {
-                section.boundarySupplementaryItems = [KCToolsHeaderSupplementaryView.layoutItem(), header]
+                section.boundarySupplementaryItems = [
+                    KCToolsCombinedHeaderView.layoutItem(sectionHeaderHeight: headerHeight)
+                ]
             } else {
                 section.boundarySupplementaryItems = [header]
             }
