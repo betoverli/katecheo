@@ -261,6 +261,10 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
         return nil
     }
 
+    /// Horizontal inset of the category-grid section — also the combined
+    /// header's chips bleed for grid sections (list sections inset by 0).
+    private static let categoryGridHorizontalInset: CGFloat = 10
+
     private func makeLayout() -> UICollectionViewCompositionalLayout {
         UICollectionViewCompositionalLayout { [weak self] sectionIndex, env in
             guard let self, let kind = self.sectionKind(sectionIndex) else {
@@ -297,7 +301,7 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
             subitems: [item]
         )
         let section = NSCollectionLayoutSection(group: group)
-        section.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 8, trailing: 10)
+        section.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: categoryGridHorizontalInset, bottom: 8, trailing: categoryGridHorizontalInset)
         section.boundarySupplementaryItems = [Self.sectionHeader()]
         return section
     }
@@ -353,6 +357,13 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
                 withReuseIdentifier: KCToolsCombinedHeaderView.reuseId,
                 for: indexPath
             ) as? KCToolsCombinedHeaderView ?? KCToolsCombinedHeaderView(frame: .zero)
+            // Chips slot bleeds to the screen edge on grid sections (their
+            // 10pt inset would otherwise push the selector right of the
+            // Caderno line); list sections are already full-width.
+            switch sectionKind(indexPath.section) {
+            case .browse, .searchCategories: host.setChipsBleed(Self.categoryGridHorizontalInset)
+            default: host.setChipsBleed(0)
+            }
             if let toolsHeaderView { host.hostChips(toolsHeaderView) }
             switch sectionKind(indexPath.section) {
             case .mine: toolsSectionHeaderView.configure(String(localized: "Meus planos"))

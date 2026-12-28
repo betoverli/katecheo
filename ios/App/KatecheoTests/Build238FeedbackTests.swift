@@ -167,6 +167,94 @@ final class Build238FeedbackTests: XCTestCase {
         window.isHidden = true
     }
 
+    // MARK: - 5b) Ferramentas selector alignment (build 700 feedback)
+
+    /// The Ferramentas selector is the same KCFilterChipsView as Caderno's
+    /// filter strip: chips must stay packed at the leading edge (first chip
+    /// on the strip's 16pt inset line, natural widths, stack spacing
+    /// between them) no matter how wide the strip is — a strip granted
+    /// slack width must not stretch or center the row (the trailing
+    /// spacer absorbs the slack instead).
+    func testFilterChips_packAtLeadingEdge_atAnyStripWidth() {
+        func makeStrip() -> KCFilterChipsView {
+            let strip = KCFilterChipsView()
+            strip.configure(
+                chips: [
+                    KCFilterChip(id: "books", title: "Livros", systemImage: "book"),
+                    KCFilterChip(id: "themes", title: "Temas", systemImage: "tag"),
+                    KCFilterChip(id: "lists", title: "Listas", systemImage: "bookmark"),
+                    KCFilterChip(id: "reading", title: "Leitura", systemImage: "calendar"),
+                ],
+                selectedId: "books"
+            )
+            return strip
+        }
+        func chipRects(in strip: KCFilterChipsView) -> [CGRect] {
+            guard let scroll = strip.subviews.first as? UIScrollView,
+                  let stack = scroll.subviews.first as? UIStackView
+            else { return [] }
+            // Resting position: content settled against the leading inset,
+            // as when the tab first appears.
+            scroll.contentOffset = CGPoint(x: -scroll.contentInset.left, y: 0)
+            strip.layoutIfNeeded()
+            return stack.arrangedSubviews.compactMap { $0 as? UIButton }
+                .map { $0.convert($0.bounds, to: strip) }
+        }
+        func install(_ strip: KCFilterChipsView, width: CGFloat, y: CGFloat, in window: UIWindow) {
+            window.addSubview(strip)
+            NSLayoutConstraint.activate([
+                strip.leadingAnchor.constraint(equalTo: window.leadingAnchor),
+                strip.topAnchor.constraint(equalTo: window.topAnchor, constant: y),
+                strip.widthAnchor.constraint(equalToConstant: width),
+            ])
+            window.layoutIfNeeded()
+        }
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 430, height: 844))
+        window.makeKeyAndVisible()
+
+        // Reference: a strip narrower than the packed chips, so the row
+        // must overflow and the chips are necessarily packed at their
+        // natural widths from the leading inset.
+        let reference = makeStrip()
+        install(reference, width: 320, y: 80, in: window)
+        let referenceRects = chipRects(in: reference)
+
+        // The same strip stretched to a wide phone width.
+        let wide = makeStrip()
+        install(wide, width: 430, y: 200, in: window)
+        let wideRects = chipRects(in: wide)
+
+        XCTAssertEqual(referenceRects.count, 4)
+        XCTAssertEqual(wideRects.count, 4)
+        XCTAssertEqual(referenceRects.first?.minX ?? -1, KCDesign.Space.md, accuracy: 1)
+        for (packed, stretched) in zip(referenceRects, wideRects) {
+            XCTAssertEqual(stretched.minX, packed.minX, accuracy: 1, "chip must not drift right when the strip widens")
+            XCTAssertEqual(stretched.width, packed.width, accuracy: 1, "chip must not stretch when the strip widens")
+        }
+        window.isHidden = true
+    }
+
+    /// The combined Ferramentas header bleeds ONLY the chips slot out by
+    /// the section inset, so the selector's first chip lands on the same
+    /// 16pt leading line as Caderno's strip; the section label slot keeps
+    /// the section's inset.
+    func testToolsCombinedHeader_chipsBleedToScreenEdge() {
+        let host = KCToolsCombinedHeaderView(frame: CGRect(x: 0, y: 0, width: 366, height: 88))
+        let chips = UIView()
+        host.hostChips(chips)
+        host.layoutIfNeeded()
+        var rect = chips.convert(chips.bounds, to: host)
+        XCTAssertEqual(rect.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(rect.width, 366, accuracy: 0.5)
+
+        host.setChipsBleed(KCBookGridLayout.sectionHorizontalInset)
+        host.layoutIfNeeded()
+        rect = chips.convert(chips.bounds, to: host)
+        XCTAssertEqual(rect.minX, -KCBookGridLayout.sectionHorizontalInset, accuracy: 0.5)
+        XCTAssertEqual(rect.width, 366 + 2 * KCBookGridLayout.sectionHorizontalInset, accuracy: 0.5)
+    }
+
     // MARK: - 6) Activity dots
 
     func testActivityStore_visibilityHeuristicStillDoesNotInventGrants() {

@@ -2170,14 +2170,17 @@ enum NativeAPIClient {
         force: Bool = false
     ) async throws -> ThemesIndexResponseProxy {
         let isIndex = categoryId == nil && themeId == nil && (query == nil || query?.isEmpty == true)
+        // One locale for the request AND its disk cache key — the payload's
+        // names are localized, so the cache must never cross languages.
+        let locale = AppLocale.apiCode
         if isIndex, !force,
-           let cached = NativeSWR.loadThemesPayload(),
+           let cached = NativeSWR.loadThemesPayload(locale: locale),
            let decoded = try? JSONDecoder().decode(ThemesIndexResponse.self, from: cached)
         {
             NativeSWR.markFetched(.themesCatalog, value: true)
             return themesProxy(from: decoded)
         }
-        var items: [URLQueryItem] = [URLQueryItem(name: "locale", value: AppLocale.apiCode)]
+        var items: [URLQueryItem] = [URLQueryItem(name: "locale", value: locale)]
         if let categoryId { items.append(URLQueryItem(name: "category", value: categoryId)) }
         if let themeId { items.append(URLQueryItem(name: "id", value: themeId)) }
         if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
@@ -2190,7 +2193,7 @@ enum NativeAPIClient {
             throw APIError.decoding
         }
         if isIndex {
-            NativeSWR.saveThemesPayload(data)
+            NativeSWR.saveThemesPayload(data, locale: locale)
             NativeSWR.markFetched(.themesCatalog, value: true)
         }
         return themesProxy(from: decoded)
@@ -2421,14 +2424,16 @@ enum NativeAPIClient {
         force: Bool = false
     ) async throws -> PlansIndexProxy {
         let isIndex = categoryId == nil && planId == nil && day == nil && (query == nil || query?.isEmpty == true)
+        // Same locale keying as the themes catalog — names are localized.
+        let locale = AppLocale.apiCode
         if isIndex, !force,
-           let cached = NativeSWR.loadReadingPayload(),
+           let cached = NativeSWR.loadReadingPayload(locale: locale),
            let decoded = try? JSONDecoder().decode(PlansIndexResponse.self, from: cached)
         {
             NativeSWR.markFetched(.readingCatalog, value: true)
             return plansProxy(from: decoded)
         }
-        var items: [URLQueryItem] = [URLQueryItem(name: "locale", value: AppLocale.apiCode)]
+        var items: [URLQueryItem] = [URLQueryItem(name: "locale", value: locale)]
         if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
         if let categoryId { items.append(URLQueryItem(name: "category", value: categoryId)) }
         if let planId { items.append(URLQueryItem(name: "id", value: planId)) }
@@ -2442,7 +2447,7 @@ enum NativeAPIClient {
             throw APIError.decoding
         }
         if isIndex {
-            NativeSWR.saveReadingPayload(data)
+            NativeSWR.saveReadingPayload(data, locale: locale)
             NativeSWR.markFetched(.readingCatalog, value: true)
         }
         return plansProxy(from: decoded)

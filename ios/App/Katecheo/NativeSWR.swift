@@ -472,20 +472,36 @@ enum NativeSWR {
 
     // MARK: Themes / Reading catalog disk
 
-    static func saveThemesPayload(_ data: Data) {
-        try? data.write(to: swrDirectory.appendingPathComponent("themes-index-v1.json"), options: .atomic)
+    /// Catalog payloads are keyed by locale, exactly like the bible-books
+    /// cache (`bible-<locale>-v1.json`): the payload's display names are
+    /// localized server-side, so an unkeyed file serves one language's
+    /// names under every other app language — the Temas categories stayed
+    /// in English with the app in Portuguese because the permanent disk
+    /// payload had been fetched under `en` (Beto, build 700).
+    static func saveThemesPayload(_ data: Data, locale: String) {
+        try? data.write(to: swrDirectory.appendingPathComponent("themes-\(locale)-v1.json"), options: .atomic)
     }
 
-    static func loadThemesPayload() -> Data? {
-        try? Data(contentsOf: swrDirectory.appendingPathComponent("themes-index-v1.json"))
+    static func loadThemesPayload(locale: String) -> Data? {
+        try? Data(contentsOf: swrDirectory.appendingPathComponent("themes-\(locale)-v1.json"))
     }
 
-    static func saveReadingPayload(_ data: Data) {
-        try? data.write(to: swrDirectory.appendingPathComponent("reading-index-v1.json"), options: .atomic)
+    static func saveReadingPayload(_ data: Data, locale: String) {
+        try? data.write(to: swrDirectory.appendingPathComponent("reading-\(locale)-v1.json"), options: .atomic)
     }
 
-    static func loadReadingPayload() -> Data? {
-        try? Data(contentsOf: swrDirectory.appendingPathComponent("reading-index-v1.json"))
+    static func loadReadingPayload(locale: String) -> Data? {
+        try? Data(contentsOf: swrDirectory.appendingPathComponent("reading-\(locale)-v1.json"))
+    }
+
+    /// Removes every SWR file whose name starts with `prefix` (all locales
+    /// of a catalog, plus the pre-keying legacy file).
+    private static func removeSwrFiles(withPrefix prefix: String) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: swrDirectory, includingPropertiesForKeys: nil) else { return }
+        for url in files where url.lastPathComponent.hasPrefix(prefix) {
+            try? fm.removeItem(at: url)
+        }
     }
 
     static var storedThemesVersion: String? {
@@ -500,13 +516,13 @@ enum NativeSWR {
 
     static func invalidateThemesCatalog() {
         invalidate(.themesCatalog)
-        try? FileManager.default.removeItem(at: swrDirectory.appendingPathComponent("themes-index-v1.json"))
+        removeSwrFiles(withPrefix: "themes-")
         // Keep storedThemesVersion — silent push clears payload; version check owns the etag.
     }
 
     static func invalidateReadingCatalog() {
         invalidate(.readingCatalog)
-        try? FileManager.default.removeItem(at: swrDirectory.appendingPathComponent("reading-index-v1.json"))
+        removeSwrFiles(withPrefix: "reading-")
     }
 
     static func saveAuthProvidersJSON(_ data: Data) {
