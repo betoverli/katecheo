@@ -643,8 +643,11 @@ final class FundamentosScreenTests: XCTestCase {
             }
             // The "Página da lição" (fundamentos.me) action was removed from the
             // lesson material section as redundant; the grid replaced the pill list.
+            // The grid reuses the Fundamentos home card pattern (card control
+            // shell + cycle-card content), not custom rounded pill buttons.
             XCTAssertNil(Self.find("fundamentos.lesson.page", in: lesson.view))
             XCTAssertNotNil(Self.find("fundamentos.lesson.materialGrid", in: lesson.view))
+            XCTAssertTrue(Self.find("fundamentos.lesson.pdf", in: lesson.view) is FundamentosCardControl)
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             let image = try XCTUnwrap(Self.render(tabs.view, size: size))
             XCTAssertTrue(Self.hasVisiblePixels(image))
@@ -657,7 +660,7 @@ final class FundamentosScreenTests: XCTestCase {
                 XCTAssertNil(Self.find("fundamentos.lesson.pdf", in: noPdf.view))
 
                 // "Ask about this lesson" opens a conversation with the question bar pre-filled.
-                let ask = try XCTUnwrap(Self.find("fundamentos.lesson.ask", in: lesson.view) as? UIButton)
+                let ask = try XCTUnwrap(Self.find("fundamentos.lesson.ask", in: lesson.view) as? FundamentosCardControl)
                 ask.sendActions(for: .touchUpInside)
                 RunLoop.current.run(until: Date().addingTimeInterval(1.0))
                 let conversation = try XCTUnwrap(nav.topViewController as? FundamentosConversationViewController)
