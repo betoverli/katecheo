@@ -1117,23 +1117,26 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             id: "fundamentos.lesson.read"
         ) { [weak self] in self?.openReader() })
 
+        // Secondary actions live in a 2-column grid of compact tiles so the
+        // section takes far less vertical space than the old pill list.
+        var tiles: [UIButton] = []
         if lesson.pdfUrl != nil {
-            let pdf = makeAction(
+            let pdf = makeTile(
                 title: FundamentosL10n.s("Ver apostila (PDF)"),
                 subtitle: FundamentosL10n.s("Abrir, salvar ou compartilhar"),
                 symbol: "doc.richtext",
                 id: "fundamentos.lesson.pdf"
             ) { [weak self] in self?.openPDF() }
             pdfButton = pdf
-            stack.addArrangedSubview(pdf)
-            let share = makeAction(
+            tiles.append(pdf)
+            let share = makeTile(
                 title: FundamentosL10n.s("Compartilhar PDF"),
                 subtitle: nil,
                 symbol: "square.and.arrow.up",
                 id: "fundamentos.lesson.share"
             ) { [weak self] in self?.sharePDF() }
             shareButton = share
-            stack.addArrangedSubview(share)
+            tiles.append(share)
         } else {
             let none = label(FundamentosL10n.s("Esta lição ainda não tem apostila em PDF."), font: KCDesign.caption(), color: .secondaryLabel)
             none.accessibilityIdentifier = "fundamentos.lesson.noPdf"
@@ -1141,7 +1144,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
         }
 
         if let video = lesson.source("edited"), let url = URL(string: video.url) {
-            stack.addArrangedSubview(makeAction(
+            tiles.append(makeTile(
                 title: FundamentosL10n.s("Assistir ao vídeo"),
                 subtitle: FundamentosFormat.duration(video.durationS),
                 symbol: "play.rectangle",
@@ -1149,7 +1152,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             ) { [weak self] in self?.open(url) })
         }
         if let live = lesson.source("live"), let url = URL(string: live.url) {
-            stack.addArrangedSubview(makeAction(
+            tiles.append(makeTile(
                 title: FundamentosL10n.s("Assistir à live"),
                 subtitle: FundamentosFormat.duration(live.durationS),
                 symbol: "dot.radiowaves.left.and.right",
@@ -1157,26 +1160,21 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             ) { [weak self] in self?.open(url) })
         }
         if let spotify = NativeAPIClient.fundamentosAssetURL(lesson.spotifyUrl) {
-            stack.addArrangedSubview(makeAction(
+            tiles.append(makeTile(
                 title: FundamentosL10n.s("Ouvir no Spotify"),
                 subtitle: nil,
                 symbol: "headphones",
                 id: "fundamentos.lesson.spotify"
             ) { [weak self] in self?.open(spotify) })
         }
-        stack.addArrangedSubview(makeAction(
+        tiles.append(makeTile(
             title: FundamentosL10n.s("Perguntar sobre esta lição"),
             subtitle: nil,
             symbol: "sparkle.magnifyingglass",
             id: "fundamentos.lesson.ask"
         ) { [weak self] in self?.ask() })
-        if let page = NativeAPIClient.fundamentosAssetURL(lesson.pageUrl) {
-            stack.addArrangedSubview(makeAction(
-                title: FundamentosL10n.s("Página da lição"),
-                subtitle: "fundamentos.me",
-                symbol: "safari",
-                id: "fundamentos.lesson.page"
-            ) { [weak self] in self?.open(page) })
+        if !tiles.isEmpty {
+            stack.addArrangedSubview(makeGrid(tiles))
         }
 
         let credit = label(
@@ -1219,6 +1217,70 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
         button.contentHorizontalAlignment = .leading
         button.accessibilityIdentifier = id
         return button
+    }
+
+    /// Compact grid tile: icon on top, title and subtitle centered below it.
+    /// Titles/subtitles wrap to two lines so long pt/en/es labels never truncate.
+    private func makeTile(
+        title: String,
+        subtitle: String?,
+        symbol: String,
+        id: String,
+        action: @escaping () -> Void
+    ) -> UIButton {
+        var config = KCButtonStyle.glassConfiguration()
+        config.title = title
+        config.subtitle = subtitle
+        config.image = UIImage(systemName: symbol)
+        config.imagePadding = KCDesign.Space.xs
+        config.imagePlacement = .top
+        config.titleAlignment = .center
+        config.titleLineBreakMode = .byWordWrapping
+        config.subtitleLineBreakMode = .byWordWrapping
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 10)
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .title3)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = KCDesign.preferred(.subheadline, weight: .semibold)
+            return out
+        }
+        config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = KCDesign.caption()
+            return out
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        button.titleLabel?.numberOfLines = 2
+        button.titleLabel?.textAlignment = .center
+        button.subtitleLabel?.numberOfLines = 2
+        button.subtitleLabel?.textAlignment = .center
+        button.accessibilityIdentifier = id
+        return button
+    }
+
+    /// Two-column grid: rows of two tiles at equal width and height; an odd
+    /// last tile keeps its half-width cell via an empty spacer, so conditional
+    /// actions (video/live/Spotify) reflow without gaps or stretching.
+    private func makeGrid(_ tiles: [UIButton]) -> UIStackView {
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.spacing = KCDesign.Space.sm
+        grid.accessibilityIdentifier = "fundamentos.lesson.materialGrid"
+        for start in stride(from: 0, to: tiles.count, by: 2) {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = KCDesign.Space.sm
+            row.distribution = .fillEqually
+            row.alignment = .fill
+            row.addArrangedSubview(tiles[start])
+            if start + 1 < tiles.count {
+                row.addArrangedSubview(tiles[start + 1])
+            } else {
+                row.addArrangedSubview(UIView())
+            }
+            grid.addArrangedSubview(row)
+        }
+        return grid
     }
 
     // MARK: Actions
