@@ -8,9 +8,14 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
     /// Serializes reload cycles (see KCRefreshGate) — one refresh per pull.
     private let refreshGate = KCRefreshGate()
     /// The Ferramentas type selector while it lives in this grid: it rides
-    /// as a compositional-layout boundary item at the top of section 0
-    /// (see KCToolsHeaderHosting / KCToolsHeaderSupplementaryView).
+    /// in the top slot of the combined section-0 boundary header
+    /// (see KCToolsHeaderHosting / KCToolsCombinedHeaderView).
     private var toolsHeaderView: UIView?
+    /// This screen's own section-0 header label, hosted in the combined
+    /// header's bottom slot while the selector is installed — a dedicated
+    /// instance, so no dequeued header from a previous tool can show
+    /// through.
+    private let toolsSectionHeaderView = KCReadingSectionHeader()
     private let emptyState = KCEmptyStateView()
     private let search = UISearchController(searchResultsController: nil)
     private var collectionView: UICollectionView!
@@ -72,9 +77,9 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
             withReuseIdentifier: KCReadingSectionHeader.reuseId
         )
         collectionView.register(
-            KCToolsHeaderSupplementaryView.self,
-            forSupplementaryViewOfKind: KCToolsHeaderSupplementaryView.elementKind,
-            withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId
+            KCToolsCombinedHeaderView.self,
+            forSupplementaryViewOfKind: KCToolsCombinedHeaderView.elementKind,
+            withReuseIdentifier: KCToolsCombinedHeaderView.reuseId
         )
         refresh.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
         collectionView.refreshControl = refresh
@@ -268,10 +273,15 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
             case .mine, .searchPlans, .all:
                 section = Self.listSection(height: kind == .all ? 64 : 60)
             }
-            // Ferramentas: the type selector rides as the first boundary
-            // item of section 0 (above the section label) when installed.
+            // Ferramentas: when the type selector is installed, section 0
+            // gets ONE combined boundary item (chips + this section's
+            // label in a single view). Two `.top` boundary items overlap
+            // at the section's top edge instead of stacking — the label
+            // rendered underneath the chips (Beto, build 698).
             if sectionIndex == 0, self.toolsHeaderView != nil {
-                section.boundarySupplementaryItems.insert(KCToolsHeaderSupplementaryView.layoutItem(), at: 0)
+                section.boundarySupplementaryItems = [
+                    KCToolsCombinedHeaderView.layoutItem(sectionHeaderHeight: 28)
+                ]
             }
             return section
         }
@@ -337,13 +347,21 @@ final class ReadingHomeViewController: UIViewController, UICollectionViewDelegat
         viewForSupplementaryElementOfKind kind: String,
         at indexPath: IndexPath
     ) -> UICollectionReusableView {
-        if kind == KCToolsHeaderSupplementaryView.elementKind {
+        if kind == KCToolsCombinedHeaderView.elementKind {
             let host = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind,
-                withReuseIdentifier: KCToolsHeaderSupplementaryView.reuseId,
+                withReuseIdentifier: KCToolsCombinedHeaderView.reuseId,
                 for: indexPath
-            ) as? KCToolsHeaderSupplementaryView ?? KCToolsHeaderSupplementaryView(frame: .zero)
-            if let toolsHeaderView { host.host(toolsHeaderView) }
+            ) as? KCToolsCombinedHeaderView ?? KCToolsCombinedHeaderView(frame: .zero)
+            if let toolsHeaderView { host.hostChips(toolsHeaderView) }
+            switch sectionKind(indexPath.section) {
+            case .mine: toolsSectionHeaderView.configure(String(localized: "Meus planos"))
+            case .browse: toolsSectionHeaderView.configure(String(localized: "Explorar"))
+            case .searchCategories: toolsSectionHeaderView.configure(String(localized: "Categorias"))
+            case .searchPlans: toolsSectionHeaderView.configure(String(localized: "Planos"))
+            case .all, .none: toolsSectionHeaderView.configure(nil)
+            }
+            host.hostSectionHeader(toolsSectionHeaderView)
             return host
         }
         guard let header = collectionView.dequeueReusableSupplementaryView(
