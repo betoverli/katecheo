@@ -582,6 +582,9 @@ final class BooksHomeViewController: UIViewController, UICollectionViewDelegate,
                 withReuseIdentifier: KCToolsCombinedHeaderView.reuseId,
                 for: indexPath
             ) as? KCToolsCombinedHeaderView ?? KCToolsCombinedHeaderView(frame: .zero)
+            // Chips slot bleeds to the screen edge so the selector's first
+            // chip aligns with Caderno's strip (16pt), not sectionInset+16.
+            host.setChipsBleed(KCBookGridLayout.sectionHorizontalInset)
             if let toolsHeaderView { host.hostChips(toolsHeaderView) }
             otSectionHeaderView.configure(
                 title: String(localized: "Antigo Testamento"),

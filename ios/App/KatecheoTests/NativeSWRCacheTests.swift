@@ -141,6 +141,30 @@ final class NativeSWRCacheTests: XCTestCase {
         XCTAssertEqual(NativeSWR.probeCount(containing: "/api/native/v1/plans"), 0)
     }
 
+    /// Catalog payloads carry server-localized names, so the disk cache is
+    /// keyed by locale like the bible-books cache: a payload fetched under
+    /// one language must never be served under another (Beto, build 700:
+    /// Temas categories in English with the app in Portuguese, because the
+    /// old unkeyed permanent payload had been fetched under `en`).
+    func testThemesCatalog_diskCache_isKeyedByLocale() {
+        let payload = Data(Self.themesPayload.utf8)
+        NativeSWR.saveThemesPayload(payload, locale: "en")
+        XCTAssertEqual(NativeSWR.loadThemesPayload(locale: "en"), payload)
+        XCTAssertNil(NativeSWR.loadThemesPayload(locale: "pt"))
+        XCTAssertNil(NativeSWR.loadThemesPayload(locale: "es"))
+        NativeSWR.invalidateThemesCatalog()
+        XCTAssertNil(NativeSWR.loadThemesPayload(locale: "en"), "invalidate clears every locale")
+    }
+
+    func testReadingCatalog_diskCache_isKeyedByLocale() {
+        let payload = Data(Self.plansPayload.utf8)
+        NativeSWR.saveReadingPayload(payload, locale: "en")
+        XCTAssertEqual(NativeSWR.loadReadingPayload(locale: "en"), payload)
+        XCTAssertNil(NativeSWR.loadReadingPayload(locale: "pt"))
+        NativeSWR.invalidateReadingCatalog()
+        XCTAssertNil(NativeSWR.loadReadingPayload(locale: "en"), "invalidate clears every locale")
+    }
+
     // MARK: - Single note short TTL
 
     func testGetNote_shortTTL_skipsRepeat() async throws {

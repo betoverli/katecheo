@@ -389,6 +389,8 @@ final class KCToolsCombinedHeaderView: UICollectionReusableView {
 
     private let chipsHost = UIView()
     private let sectionHost = UIView()
+    private var chipsLeadingConstraint: NSLayoutConstraint?
+    private var chipsTrailingConstraint: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -396,10 +398,14 @@ final class KCToolsCombinedHeaderView: UICollectionReusableView {
         sectionHost.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chipsHost)
         addSubview(sectionHost)
+        let chipsLeading = chipsHost.leadingAnchor.constraint(equalTo: leadingAnchor)
+        let chipsTrailing = chipsHost.trailingAnchor.constraint(equalTo: trailingAnchor)
+        chipsLeadingConstraint = chipsLeading
+        chipsTrailingConstraint = chipsTrailing
         NSLayoutConstraint.activate([
             chipsHost.topAnchor.constraint(equalTo: topAnchor),
-            chipsHost.leadingAnchor.constraint(equalTo: leadingAnchor),
-            chipsHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chipsLeading,
+            chipsTrailing,
             chipsHost.heightAnchor.constraint(equalToConstant: KCFilterChipsView.height),
 
             sectionHost.topAnchor.constraint(equalTo: chipsHost.bottomAnchor),
@@ -407,6 +413,21 @@ final class KCToolsCombinedHeaderView: UICollectionReusableView {
             sectionHost.trailingAnchor.constraint(equalTo: trailingAnchor),
             sectionHost.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+    }
+
+    /// Widens ONLY the chips slot past this view's horizontal edges by the
+    /// owning section's content inset, so the selector strip spans the
+    /// full screen width and its first chip lands on the same leading
+    /// line as Caderno's filter strip (the strip's own 16pt inset from
+    /// the screen edge). Boundary items are laid out inside the section's
+    /// content area, so without the bleed the strip started at
+    /// sectionInset + 16 while every other tab's strip starts at 16 —
+    /// the Ferramentas row floated right of the title/grid line and read
+    /// as centered (Beto, build 700). The section-header slot keeps the
+    /// section's inset: its label already aligns with the grid.
+    func setChipsBleed(_ bleed: CGFloat) {
+        chipsLeadingConstraint?.constant = -bleed
+        chipsTrailingConstraint?.constant = bleed
     }
 
     @available(*, unavailable)
@@ -1061,6 +1082,24 @@ final class KCFilterChipsView: UIView {
 
     private let scroll = UIScrollView()
     private let stack = UIStackView()
+    /// Trailing spacer that absorbs any width the layout grants the stack
+    /// beyond the chips' natural width. The stack is pinned to both edges
+    /// of the scroll view's content guide, so when the chips are narrower
+    /// than the strip (Ferramentas: 4 selector pills) the solver may widen
+    /// the stack to the frame and `.fill` distribution stretches a chip —
+    /// the row then reads as spread/centered instead of packed at the
+    /// leading edge like Caderno's filter strip (Beto, build 700). With
+    /// the lowest hugging/compression priorities, the spacer takes all of
+    /// that slack and the chips always keep their natural widths, packed
+    /// from the leading inset.
+    private let trailingSpacer: UIView = {
+        let view = UIView()
+        view.isAccessibilityElement = false
+        view.isUserInteractionEnabled = false
+        view.setContentHuggingPriority(.init(1), for: .horizontal)
+        view.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        return view
+    }()
     private var chips: [KCFilterChip] = []
     private(set) var selectedId: String?
     private var buttons: [String: UIButton] = [:]
@@ -1113,6 +1152,9 @@ final class KCFilterChipsView: UIView {
             stack.addArrangedSubview(button)
             attachBadge(to: button, chipId: chip.id)
         }
+        // Always last: soaks up any slack width so the chips stay packed
+        // against the leading edge (see trailingSpacer).
+        stack.addArrangedSubview(trailingSpacer)
     }
 
     /// Convenience for call sites that always pass a non-optional id.
@@ -1471,6 +1513,10 @@ final class KCBookSectionHeaderView: UICollectionReusableView {
 }
 
 enum KCBookGridLayout {
+    /// Horizontal section inset — also the Ferramentas combined header's
+    /// chips bleed (the boundary item sits inside this inset; the chips
+    /// slot bleeds back out by the same amount to reach the screen edge).
+    static let sectionHorizontalInset: CGFloat = 12
     /// Compositional layout matching Versículos Siglas/Nomes grids.
     /// Pass a provider so Siglas/Nomes toggles can `invalidateLayout()` without rebuilding.
     static func make(
@@ -1498,7 +1544,7 @@ enum KCBookGridLayout {
                 count: columns
             )
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12)
+            section.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: sectionHorizontalInset, bottom: 12, trailing: sectionHorizontalInset)
             // Taller OT header so Siglas/Nomes can sit on the same row inside the scroll view.
             let headerHeight: CGFloat = sectionIndex == 0 ? 44 : 32
             let header = NSCollectionLayoutBoundarySupplementaryItem(
