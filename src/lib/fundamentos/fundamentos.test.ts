@@ -626,6 +626,59 @@ describe("fundamentos translation", () => {
     assert.equal(out.texts[0], long);
     assert.equal(out.texts[1], "Faith");
   });
+
+  it("salvages the good segments of a batch poisoned by one segment", async () => {
+    const written: string[] = [];
+    const callSizes: number[] = [];
+    const out = await translateSegments(["Graça", "Fé venenosa", "Amor", "Paz"], "en", deps({
+      writeCache: async (rows) => { written.push(...rows.map((r) => r.text)); },
+      generate: async (segments) => {
+        callSizes.push(segments.length);
+        // The model mangles any batch containing the poison segment: one reply short.
+        if (segments.some((s) => s.includes("venenosa"))) return segments.slice(1).map((s) => "EN: " + s);
+        return segments.map((s) => "EN: " + s);
+      },
+      generateSolo: async () => "", // the solo path cannot save it either
+    }));
+    assert.equal(out.texts[0], "EN: Graça");
+    assert.equal(out.texts[1], "Fé venenosa"); // isolated poison stays Portuguese, blocks nothing
+    assert.equal(out.texts[2], "EN: Amor");
+    assert.equal(out.texts[3], "EN: Paz");
+    assert.equal(out.status, "partial");
+    assert.equal(out.translatedCount, 3);
+    assert.deepEqual(written.sort(), ["EN: Amor", "EN: Graça", "EN: Paz"]);
+    assert.ok(callSizes.some((n) => n > 1 && n < 4), "failed batch was bisected, not retried whole forever");
+  });
+
+  it("logs why a batch was rejected", async () => {
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+    try {
+      await translateSegments(["Graça", "Fé"], "en", deps({
+        generate: async (segments) => segments.slice(1), // always one short
+      }));
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.ok(
+      warnings.some((w) => w.includes("expected 2 translations, received 1")),
+      `expected a rejection reason in the warnings, got: ${warnings.join(" | ")}`,
+    );
+  });
+
+  it("solo fallback rescues a segment the batched path keeps rejecting", async () => {
+    const out = await translateSegments(["Graça", "Fé difícil"], "en", deps({
+      generate: async (segments) => {
+        if (segments.some((s) => s.includes("difícil"))) return []; // batched path always mangles it
+        return segments.map((s) => "EN: " + s);
+      },
+      generateSolo: async (text) => "EN solo: " + text,
+    }));
+    assert.equal(out.texts[0], "EN: Graça");
+    assert.equal(out.texts[1], "EN solo: Fé difícil");
+    assert.equal(out.status, "translated");
+  });
 });
 
 describe("fundamentos bible reference scanner (apostila shapes)", () => {
