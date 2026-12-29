@@ -151,6 +151,15 @@ export type TranslateDeps = {
    * back empty.
    */
   generateSolo?: (text: string, locale: Exclude<Locale, "pt">, opts?: { simplePrompt?: boolean }) => Promise<unknown>;
+  /**
+   * Optional LAST-RESORT single-segment call on a model from a different
+   * provider family than `generate`/`generateSolo`. Fires only for one
+   * segment at a time, and only after the primary model's plain-text
+   * attempts (instructed prompt AND bare-prompt retry) both returned
+   * nothing usable for that segment — never for batches, never as a
+   * primary path. Returns the raw translation text, like `generateSolo`.
+   */
+  generateSoloAlt?: (text: string, locale: Exclude<Locale, "pt">) => Promise<unknown>;
   /** False = daily translation budget exhausted; serve cache/Portuguese only. */
   budgetAllowed: () => Promise<boolean>;
 };
@@ -252,59 +261,110 @@ export async function translateSegments(
     };
 
     /**
+     * LAST RESORT, one rung below the plain-text solo: a single attempt on
+     * a different model family (deps.generateSoloAlt) for a segment the
+     * primary model returned nothing usable for on both plain-text prompts
+     * (and on any batched attempt before that). Production's hard case: a
+     * scripture fragment opening with a superscript verse number came back
+     * empty from the primary model under every prompt — a different model
+     * is a genuinely different chance, where a third prompt on the same
+     * model is not. Same validation as every other path, and the attempt
+     * and its outcome are always logged, so the segment's fate is never
+     * silent. Fires only from trySoloSegment — never for batches, never
+     * as a primary path.
+     */
+    const tryAltSegment = async (entry: { hash: string; text: string }): Promise<boolean> => {
+      if (!deps.generateSoloAlt) return false;
+      console.warn(
+        `[fundamentos] alternate-model last resort (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): primary model returned nothing usable for this segment`,
+      );
+      try {
+        const candidate = await deps.generateSoloAlt(entry.text, target);
+        const asArray = Array.isArray(candidate) ? candidate : [candidate];
+        const alt = validateTranslations([entry.text], asArray);
+        if (alt) {
+          await saveTranslated([entry], alt);
+          console.warn(
+            `[fundamentos] alternate model recovered a segment (locale ${target}, segment hash ${entry.hash.slice(0, 12)})`,
+          );
+          return true;
+        }
+        console.warn(
+          `[fundamentos] alternate model also rejected (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${describeValidationFailure([entry.text], asArray)}`,
+        );
+      } catch (error) {
+        console.warn(
+          `[fundamentos] alternate model threw (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return false;
+    };
+
+    /**
      * One plain-text attempt at a single segment (the generateSolo dep),
      * validated by the same rules as the batched path. Returns true when a
      * translation was saved. Serves as the last resort for an isolated
      * segment and as the per-segment fallback for a batch whose structured
      * call threw.
      *
-     * An empty reply gets one retry with a bare prompt before the segment
-     * is left Portuguese: production showed fragment segments (a citation
-     * opening with a superscript verse number) coming back empty under the
-     * instruction-laden prompt, while a bare "Translate to X:" is a
-     * different enough request to stand a chance. The retry's outcome is
-     * logged either way.
+     * An empty reply gets one retry with a bare prompt: production showed
+     * fragment segments (a citation opening with a superscript verse
+     * number) coming back empty under the instruction-laden prompt, while
+     * a bare "Translate to X:" is a different enough request to stand a
+     * chance. The retry's outcome is logged either way. A segment that
+     * still has nothing usable after both prompts (empty, throw, or a
+     * reply validation rejects) gets one final attempt on a different
+     * model family — see tryAltSegment.
      */
     const trySoloSegment = async (entry: { hash: string; text: string }): Promise<boolean> => {
-      if (!deps.generateSolo) return false;
-      try {
-        let candidate = await deps.generateSolo(entry.text, target);
-        if (!soloReplyText(candidate)) {
-          let retry: unknown;
-          try {
-            retry = await deps.generateSolo(entry.text, target, { simplePrompt: true });
-          } catch (error) {
-            console.warn(
-              `[fundamentos] solo simple-prompt retry threw (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
-            );
-            return false;
+      if (deps.generateSolo) {
+        try {
+          let candidate = await deps.generateSolo(entry.text, target);
+          if (!soloReplyText(candidate)) {
+            let retry: unknown;
+            let retryFailed = false;
+            try {
+              retry = await deps.generateSolo(entry.text, target, { simplePrompt: true });
+            } catch (error) {
+              console.warn(
+                `[fundamentos] solo simple-prompt retry threw (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
+              );
+              retryFailed = true;
+            }
+            if (!retryFailed) {
+              if (!soloReplyText(retry)) {
+                console.warn(
+                  `[fundamentos] solo simple-prompt retry also came back empty (locale ${target}, segment hash ${entry.hash.slice(0, 12)})`,
+                );
+                retryFailed = true;
+              } else {
+                console.warn(
+                  `[fundamentos] solo simple-prompt retry recovered a segment (locale ${target}, segment hash ${entry.hash.slice(0, 12)})`,
+                );
+                candidate = retry;
+              }
+            }
+            if (retryFailed) return tryAltSegment(entry);
           }
-          if (!soloReplyText(retry)) {
-            console.warn(
-              `[fundamentos] solo simple-prompt retry also came back empty (locale ${target}, segment hash ${entry.hash.slice(0, 12)})`,
-            );
-            return false;
+          const asArray = Array.isArray(candidate) ? candidate : [candidate];
+          const solo = validateTranslations([entry.text], asArray);
+          if (solo) {
+            await saveTranslated([entry], solo);
+            return true;
           }
           console.warn(
-            `[fundamentos] solo simple-prompt retry recovered a segment (locale ${target}, segment hash ${entry.hash.slice(0, 12)})`,
+            `[fundamentos] solo fallback also rejected (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${describeValidationFailure([entry.text], asArray)}`,
           );
-          candidate = retry;
+        } catch (error) {
+          console.warn(
+            `[fundamentos] solo fallback threw (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
-        const asArray = Array.isArray(candidate) ? candidate : [candidate];
-        const solo = validateTranslations([entry.text], asArray);
-        if (solo) {
-          await saveTranslated([entry], solo);
-          return true;
-        }
-        console.warn(
-          `[fundamentos] solo fallback also rejected (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${describeValidationFailure([entry.text], asArray)}`,
-        );
-      } catch (error) {
-        console.warn(
-          `[fundamentos] solo fallback threw (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
-        );
       }
-      return false;
+      // Both plain-text prompts on the primary model failed this segment:
+      // one last attempt on a different model family before it stays
+      // Portuguese for this request.
+      return tryAltSegment(entry);
     };
 
     /**
