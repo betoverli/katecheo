@@ -694,9 +694,10 @@ describe("fundamentos translation", () => {
     assert.equal(out.status, "translated");
     assert.equal(out.translatedCount, 4);
     assert.equal(soloCalls, 4);
-    // No bisection storm: the structured path was only tried on the whole
-    // batch (its 2 attempts), never on sub-batches that would throw again.
-    assert.deepEqual(structuredSizes, [4, 4]);
+    // No bisection storm and no wasted retry: after the throw, the batch
+    // goes straight to plain text — the structured path was tried exactly
+    // once, on the whole batch, never on sub-batches that would throw again.
+    assert.deepEqual(structuredSizes, [4]);
   });
 
   it("a segment that fails plain-text too stays Portuguese without blocking its batch", async () => {
@@ -709,6 +710,57 @@ describe("fundamentos translation", () => {
     assert.equal(out.texts[2], "EN solo: Amor");
     assert.equal(out.status, "partial");
     assert.equal(out.translatedCount, 2);
+  });
+
+  it("after the first structured throw, the remaining batches go straight to plain text", async () => {
+    const segments = Array.from({ length: 65 }, (_, i) => `Segmento ${i + 1}`);
+    const structuredCalls: string[][] = [];
+    let soloCalls = 0;
+    const out = await translateSegments(segments, "en", deps({
+      generate: async (segs) => {
+        structuredCalls.push([...segs]);
+        throw new Error("No output generated"); // this lesson's content kills the structured path
+      },
+      generateSolo: async (text) => { soloCalls += 1; return "EN solo: " + text; },
+    }));
+    assert.equal(out.status, "translated");
+    assert.equal(out.translatedCount, 65);
+    assert.equal(soloCalls, 65); // every segment arrived via the plain-text path
+    // Batches are 20/20/20/5 and three workers start the first three
+    // concurrently, so exactly those three ever touch the structured
+    // path — once the first throw lands, the fourth batch (and every
+    // later one) goes straight to plain text.
+    assert.equal(structuredCalls.length, 3);
+    assert.ok(structuredCalls.every((c) => c.length === 20));
+    assert.deepEqual(structuredCalls.flat().sort(), segments.slice(0, 60).sort());
+  });
+
+  it("an empty solo reply gets one retry with the simple prompt", async () => {
+    const soloCalls: Array<{ text: string; simple: boolean }> = [];
+    const out = await translateSegments(["Graça simples", "Fé vazia"], "en", deps({
+      generate: async (segments) => {
+        // The batched path mangles any batch touching these segments.
+        if (segments.some((s) => s.includes("simples") || s.includes("vazia"))) return [];
+        return segments.map((s) => "EN: " + s);
+      },
+      generateSolo: async (text, _locale, opts) => {
+        soloCalls.push({ text, simple: !!opts?.simplePrompt });
+        if (text.includes("simples")) return opts?.simplePrompt ? "EN simple: " + text : "";
+        return ""; // "Fé vazia" comes back empty even for the bare prompt
+      },
+    }));
+    assert.equal(out.texts[0], "EN simple: Graça simples"); // recovered by the simple-prompt retry
+    assert.equal(out.texts[1], "Fé vazia"); // empty under both prompts: stays Portuguese, blocks nothing
+    assert.equal(out.status, "partial");
+    assert.equal(out.translatedCount, 1);
+    assert.deepEqual(
+      soloCalls.filter((c) => c.text.includes("simples")).map((c) => c.simple),
+      [false, true], // instructed prompt first, bare prompt on the retry — exactly once each
+    );
+    assert.deepEqual(
+      soloCalls.filter((c) => c.text.includes("vazia")).map((c) => c.simple),
+      [false, true],
+    );
   });
 });
 

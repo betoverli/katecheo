@@ -145,9 +145,12 @@ export type TranslateDeps = {
    * batch salvage, and the batch-wide fallback when the structured batched
    * call throws: a gateway that keeps failing `Output.object` requests
    * ("No output generated") often answers plain text fine. Returns the raw
-   * translation text (a one-element array also works).
+   * translation text (a one-element array also works). With
+   * `simplePrompt`, the call uses a bare "Translate to X:" prompt with no
+   * instructions — the retry for a segment whose plain-text reply came
+   * back empty.
    */
-  generateSolo?: (text: string, locale: Exclude<Locale, "pt">) => Promise<unknown>;
+  generateSolo?: (text: string, locale: Exclude<Locale, "pt">, opts?: { simplePrompt?: boolean }) => Promise<unknown>;
   /** False = daily translation budget exhausted; serve cache/Portuguese only. */
   budgetAllowed: () => Promise<boolean>;
 };
@@ -242,17 +245,51 @@ export async function translateSegments(
       await deps.writeCache(rows, target).catch(() => undefined);
     };
 
+    /** The usable text of a plain-text reply ("" when it came back empty or unusable). */
+    const soloReplyText = (candidate: unknown): string => {
+      const value = Array.isArray(candidate) ? candidate[0] : candidate;
+      return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+    };
+
     /**
      * One plain-text attempt at a single segment (the generateSolo dep),
      * validated by the same rules as the batched path. Returns true when a
      * translation was saved. Serves as the last resort for an isolated
      * segment and as the per-segment fallback for a batch whose structured
      * call threw.
+     *
+     * An empty reply gets one retry with a bare prompt before the segment
+     * is left Portuguese: production showed fragment segments (a citation
+     * opening with a superscript verse number) coming back empty under the
+     * instruction-laden prompt, while a bare "Translate to X:" is a
+     * different enough request to stand a chance. The retry's outcome is
+     * logged either way.
      */
     const trySoloSegment = async (entry: { hash: string; text: string }): Promise<boolean> => {
       if (!deps.generateSolo) return false;
       try {
-        const candidate = await deps.generateSolo(entry.text, target);
+        let candidate = await deps.generateSolo(entry.text, target);
+        if (!soloReplyText(candidate)) {
+          let retry: unknown;
+          try {
+            retry = await deps.generateSolo(entry.text, target, { simplePrompt: true });
+          } catch (error) {
+            console.warn(
+              `[fundamentos] solo simple-prompt retry threw (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return false;
+          }
+          if (!soloReplyText(retry)) {
+            console.warn(
+              `[fundamentos] solo simple-prompt retry also came back empty (locale ${target}, segment hash ${entry.hash.slice(0, 12)})`,
+            );
+            return false;
+          }
+          console.warn(
+            `[fundamentos] solo simple-prompt retry recovered a segment (locale ${target}, segment hash ${entry.hash.slice(0, 12)})`,
+          );
+          candidate = retry;
+        }
         const asArray = Array.isArray(candidate) ? candidate : [candidate];
         const solo = validateTranslations([entry.text], asArray);
         if (solo) {
@@ -271,6 +308,42 @@ export async function translateSegments(
     };
 
     /**
+     * Run the plain-text path over a group, one segment at a time, while
+     * the deadline allows. Returns the segments it could not save
+     * (including any it never reached before the deadline); what was saved
+     * stays cached and the rest warms on a later request.
+     */
+    const soloSweep = async (
+      entries: Array<{ hash: string; text: string }>,
+    ): Promise<Array<{ hash: string; text: string }>> => {
+      const unsaved: Array<{ hash: string; text: string }> = [];
+      for (let i = 0; i < entries.length; i++) {
+        if (now() > deadline) {
+          unsaved.push(...entries.slice(i));
+          break;
+        }
+        if (!(await trySoloSegment(entries[i]))) unsaved.push(entries[i]);
+      }
+      return unsaved;
+    };
+
+    /**
+     * Per-request: has the structured batched call thrown yet in this
+     * request? Once it has, it keeps throwing for this lesson's content at
+     * every batch size — in production the stuck lessons failed 100% of
+     * structured attempts with "No output generated", and each doomed
+     * attempt (two per batch, seconds apiece) burned the request deadline
+     * before the plain-text path could advance, so the same batch
+     * repeated request after request without shrinking. From the first
+     * throw on, the remaining groups of this request go straight to
+     * plain text; the first group of a fresh request still tries the
+     * structured path once. Only set when the plain-text dep exists —
+     * without it the structured retries are the only path and stay
+     * untouched.
+     */
+    let structuredDown = false;
+
+    /**
      * Translate one group of segments, salvaging per segment on failure.
      * A rejected batch used to be dropped whole and silently — and with
      * temperature 0 the model mangles the same batch the same way on every
@@ -284,17 +357,23 @@ export async function translateSegments(
      *   with "No output generated" at every batch size): bisecting would
      *   only throw again in every sub-batch and burn the request deadline
      *   on retries, so the group goes straight to the plain-text path,
-     *   one segment at a time, while the deadline allows. Segments the
-     *   plain-text path also cannot save fall through to bisection (a
-     *   smaller structured batch may still answer).
+     *   one segment at a time, while the deadline allows.
+     * - The structured call already threw earlier in this request: the
+     *   group goes straight to the plain-text path without spending any
+     *   structured attempt on it (see structuredDown above).
      * Every rejection is logged with its reason.
      */
     const translateGroup = async (entries: Array<{ hash: string; text: string }>): Promise<void> => {
+      if (structuredDown && deps.generateSolo) {
+        await soloSweep(entries);
+        return;
+      }
       const source = entries.map((e) => e.text);
       let translated: string[] | null = null;
       let failure = "no attempt made";
       let failureWasThrow = false;
       for (let attempt = 0; attempt < 2 && !translated; attempt++) {
+        if (attempt > 0 && structuredDown) break; // a concurrent group proved the path down; don't spend the retry
         try {
           const candidate = await deps.generate(source, target);
           translated = validateTranslations(source, candidate);
@@ -305,6 +384,12 @@ export async function translateSegments(
         } catch (error) {
           failure = `generate threw: ${error instanceof Error ? error.message : String(error)}`;
           failureWasThrow = true;
+          if (deps.generateSolo) {
+            // Plain text takes over from here: a second structured
+            // attempt on this batch would only burn deadline.
+            structuredDown = true;
+            break;
+          }
         }
       }
       if (translated) {
@@ -321,15 +406,15 @@ export async function translateSegments(
       }
       let pending = entries;
       if (failureWasThrow && deps.generateSolo) {
-        const unsaved: Array<{ hash: string; text: string }> = [];
-        for (const entry of entries) {
-          if (now() > deadline) return; // what was saved stays cached; the rest warms on a later request
-          if (!(await trySoloSegment(entry))) unsaved.push(entry);
-        }
+        const unsaved = await soloSweep(entries);
         if (!unsaved.length) return;
         if (unsaved.length === 1) return; // it already had its solo attempt above
         pending = unsaved;
       }
+      // Once the structured path is down, sub-batches would only throw
+      // again (or re-run solo on segments that just had it): leave the
+      // leftovers for a later request instead of burning the deadline.
+      if (structuredDown) return;
       if (now() > deadline) return; // leave the rest for a later request
       const mid = Math.ceil(pending.length / 2);
       await translateGroup(pending.slice(0, mid));
