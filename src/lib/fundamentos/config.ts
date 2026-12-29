@@ -22,6 +22,15 @@ export const fundConfig = {
     return str("FUNDAMENTOS_TRANSLATE_MODEL", this.chatModel);
   },
   /**
+   * Last-resort translation model, from a DIFFERENT provider family than
+   * the primary (OpenAI vs the primary's Google): called only for a single
+   * segment the primary model returned nothing usable for on both
+   * plain-text prompts. Never used for batches or as a primary path.
+   */
+  get translateAltModel() {
+    return str("FUNDAMENTOS_TRANSLATE_ALT_MODEL", "openai/gpt-4.1-mini");
+  },
+  /**
    * Daily cap on translation requests that miss the cache (public endpoint
    * cost guard). Sized to fit a full en+es pre-warm of catalog + lessons
    * (scripts/fundamentos/prewarm-translations.mjs) in one day; steady-state

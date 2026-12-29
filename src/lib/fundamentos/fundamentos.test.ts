@@ -762,6 +762,53 @@ describe("fundamentos translation", () => {
       [false, true],
     );
   });
+
+  it("alternate model is the last resort for a segment that defeats both primary prompts", async () => {
+    const altCalls: string[] = [];
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+    try {
+      const out = await translateSegments(["Graça solo", "Fé impossível"], "en", deps({
+        generate: async (segments) => {
+          // The batched path mangles any batch touching these segments.
+          if (segments.some((s) => s.includes("solo") || s.includes("impossível"))) return [];
+          return segments.map((s) => "EN: " + s);
+        },
+        generateSolo: async (text) => (text.includes("solo") ? "EN solo: " + text : ""),
+        generateSoloAlt: async (text) => { altCalls.push(text); return "EN alt: " + text; },
+      }));
+      assert.equal(out.texts[0], "EN solo: Graça solo"); // rescued by the primary solo: the alt model never fires
+      assert.equal(out.texts[1], "EN alt: Fé impossível"); // empty under both primary prompts: the alt model rescues it
+      assert.equal(out.status, "translated");
+      assert.deepEqual(altCalls, ["Fé impossível"]); // exactly once, only for the defeated segment
+      assert.ok(
+        warnings.some((w) => w.includes("alternate-model last resort")),
+        `expected the alternate-model attempt to be logged, got: ${warnings.join(" | ")}`,
+      );
+      assert.ok(
+        warnings.some((w) => w.includes("alternate model recovered")),
+        `expected the alternate-model outcome to be logged, got: ${warnings.join(" | ")}`,
+      );
+    } finally {
+      console.warn = originalWarn;
+    }
+  });
+
+  it("a segment the alternate model also fails stays Portuguese without blocking its batch", async () => {
+    let altCalls = 0;
+    const out = await translateSegments(["Graça", "Fé venenosa", "Amor"], "en", deps({
+      generate: async () => { throw new Error("No output generated"); },
+      generateSolo: async (text) => (text.includes("venenosa") ? "" : "EN solo: " + text),
+      generateSoloAlt: async () => { altCalls += 1; return ""; },
+    }));
+    assert.equal(out.texts[0], "EN solo: Graça");
+    assert.equal(out.texts[1], "Fé venenosa"); // defeated every prompt on every model; blocks nothing
+    assert.equal(out.texts[2], "EN solo: Amor");
+    assert.equal(out.status, "partial");
+    assert.equal(out.translatedCount, 2);
+    assert.equal(altCalls, 1); // the last resort fired only for the defeated segment
+  });
 });
 
 describe("fundamentos bible reference scanner (apostila shapes)", () => {

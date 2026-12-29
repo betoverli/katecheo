@@ -84,6 +84,28 @@ async function generateSoloWithAi(
   return result.text;
 }
 
+/**
+ * Last-resort solo on a different model family (fundConfig.translateAltModel
+ * — an OpenAI model, vs the primary Google one), wired as the final rung of
+ * the solo path: a segment that comes back empty from the primary model
+ * under both plain-text prompts gets one bare-prompt attempt here. Plain
+ * text, single segment, never batches.
+ */
+async function generateSoloAltWithAi(
+  text: string,
+  locale: Exclude<Locale, "pt">,
+): Promise<unknown> {
+  const result = await generateText({
+    model: fundConfig.translateAltModel,
+    system: `Translate to ${TRANSLATE_LANG_NAME[locale]}:`,
+    prompt: text,
+    temperature: 0,
+    maxRetries: 1,
+    abortSignal: AbortSignal.timeout(25_000),
+  });
+  return result.text;
+}
+
 /** Concurrent first requests for the same content share one translation run (per instance). */
 const inFlight = new Map<string, Promise<TranslateResult>>();
 
@@ -110,6 +132,7 @@ export async function translateTexts(sql: Sql, texts: string[], locale: Locale, 
     },
     generate: generateWithAi,
     generateSolo: generateSoloWithAi,
+    generateSoloAlt: generateSoloAltWithAi,
     budgetAllowed: async () => {
       // Public endpoint: bound the one-time cost of warming the cache.
       // Cache hits are never budget-limited (checked before this is called).
