@@ -20,6 +20,7 @@ import { consumeQuota } from "@/lib/rate-limit";
 import { fundConfig } from "./config";
 import {
   sourceHash,
+  TRANSLATE_LANG_NAME,
   translatePrompt,
   translateSegments,
   translateSystemPrompt,
@@ -52,6 +53,29 @@ async function generateWithAi(segments: string[], locale: Exclude<Locale, "pt">)
   return result.output?.translations;
 }
 
+/**
+ * Solo fallback for a segment isolated by batch salvage: a plain prompt and
+ * a plain-text reply, so a segment the structured batched path keeps
+ * mangling (merged/split replies, marker drift) still gets translated.
+ */
+async function generateSoloWithAi(text: string, locale: Exclude<Locale, "pt">): Promise<unknown> {
+  const result = await generateText({
+    model: fundConfig.translateModel,
+    system: [
+      `Translate the following Brazilian Portuguese text into ${TRANSLATE_LANG_NAME[locale]}.`,
+      "Return only the translation — no commentary, no quotes, no preamble.",
+      "Translate completely and literally in meaning: do not summarise, shorten, or expand.",
+      "Keep Bible references (book names in the target language's usual form, chapter/verse numbers unchanged), numbers, proper names, and formatting markers like [[strong]]...[[/strong]] intact around the translated words they wrap.",
+    ].join("\n"),
+    prompt: text,
+    temperature: 0,
+    maxRetries: 1,
+    abortSignal: AbortSignal.timeout(25_000),
+    providerOptions: { google: { thinkingConfig: { thinkingBudget: 0 } } },
+  });
+  return result.text;
+}
+
 /** Concurrent first requests for the same content share one translation run (per instance). */
 const inFlight = new Map<string, Promise<TranslateResult>>();
 
@@ -77,6 +101,7 @@ export async function translateTexts(sql: Sql, texts: string[], locale: Locale, 
       }
     },
     generate: generateWithAi,
+    generateSolo: generateSoloWithAi,
     budgetAllowed: async () => {
       // Public endpoint: bound the one-time cost of warming the cache.
       // Cache hits are never budget-limited (checked before this is called).

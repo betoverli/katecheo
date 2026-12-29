@@ -71,6 +71,32 @@ export function validateTranslations(source: string[], candidate: unknown): stri
   return out;
 }
 
+/**
+ * Human-readable reason a candidate reply failed validation. The batch
+ * salvage path logs this so a rejected batch is never a silent mystery:
+ * before this existed, one mangled segment discarded its whole batch
+ * nightly with no trace of which segment or why.
+ */
+export function describeValidationFailure(source: string[], candidate: unknown): string {
+  if (!Array.isArray(candidate)) return "reply was not an array of translations";
+  if (candidate.length !== source.length) {
+    return `expected ${source.length} translations, received ${candidate.length}`;
+  }
+  for (let i = 0; i < source.length; i++) {
+    const value = candidate[i];
+    if (typeof value !== "string") return `segment ${i + 1} was not a string`;
+    const text = value.replace(/\s+/g, " ").trim();
+    if (!text) return `segment ${i + 1} came back empty`;
+    if (source[i].length >= 80) {
+      const ratio = text.length / source[i].length;
+      if (ratio < 0.3 || ratio > 3) {
+        return `segment ${i + 1} length ratio ${ratio.toFixed(2)} outside 0.3-3 (source ${source[i].length} chars, translation ${text.length} chars)`;
+      }
+    }
+  }
+  return "unknown validation failure";
+}
+
 export function translationStatus(locale: Locale, translatedCount: number, totalCount: number): TranslationStatus {
   if (locale === "pt" || totalCount === 0) return "original";
   if (translatedCount === totalCount) return "translated";
@@ -113,6 +139,12 @@ export type TranslateDeps = {
   readCache: (hashes: string[], locale: Exclude<Locale, "pt">) => Promise<Map<string, string>>;
   writeCache: (rows: Array<{ hash: string; text: string }>, locale: Exclude<Locale, "pt">) => Promise<void>;
   generate: (segments: string[], locale: Exclude<Locale, "pt">) => Promise<unknown>;
+  /**
+   * Optional last resort for a segment isolated by batch salvage that the
+   * batched path could not translate: one plain-prompt single-segment call.
+   * Returns the raw translation text (a one-element array also works).
+   */
+  generateSolo?: (text: string, locale: Exclude<Locale, "pt">) => Promise<unknown>;
   /** False = daily translation budget exhausted; serve cache/Portuguese only. */
   budgetAllowed: () => Promise<boolean>;
 };
@@ -198,25 +230,80 @@ export async function translateSegments(
   const generateSlice = missing.slice(0, opts.maxGenerateSegments ?? TRANSLATE_DEFAULT_MAX_GENERATE);
   if (generateSlice.length && (await deps.budgetAllowed().catch(() => false))) {
     const batches = planBatches(generateSlice.map((m) => m.text));
-    const deadline = (opts.now ?? Date.now)() + (opts.generateDeadlineMs ?? TRANSLATE_DEFAULT_DEADLINE_MS);
+    const now = opts.now ?? Date.now;
+    const deadline = now() + (opts.generateDeadlineMs ?? TRANSLATE_DEFAULT_DEADLINE_MS);
+
+    const saveTranslated = async (entries: Array<{ hash: string; text: string }>, translated: string[]) => {
+      const rows = entries.map((entry, j) => ({ hash: entry.hash, text: translated[j] }));
+      for (const row of rows) resolved.set(row.hash, row.text);
+      await deps.writeCache(rows, target).catch(() => undefined);
+    };
+
+    /**
+     * Translate one group of segments, salvaging per segment on failure.
+     * A rejected batch used to be dropped whole and silently — and with
+     * temperature 0 the model mangles the same batch the same way on every
+     * later request, so one bad segment kept its whole batch (and its
+     * lesson) "partial" forever. Now a failed group is bisected until the
+     * offending segment is isolated: the good segments save normally, only
+     * the poisoned one stays Portuguese — after one solo fallback attempt —
+     * and every rejection is logged with its reason.
+     */
+    const translateGroup = async (entries: Array<{ hash: string; text: string }>): Promise<void> => {
+      const source = entries.map((e) => e.text);
+      let translated: string[] | null = null;
+      let failure = "no attempt made";
+      for (let attempt = 0; attempt < 2 && !translated; attempt++) {
+        try {
+          const candidate = await deps.generate(source, target);
+          translated = validateTranslations(source, candidate);
+          if (!translated) failure = describeValidationFailure(source, candidate);
+        } catch (error) {
+          failure = `generate threw: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      }
+      if (translated) {
+        await saveTranslated(entries, translated);
+        return;
+      }
+      console.warn(
+        `[fundamentos] translation batch rejected (locale ${target}, ${entries.length} segment(s)): ${failure}; ` +
+          `first segment hash ${entries[0].hash.slice(0, 12)} "${source[0].slice(0, 80)}"`,
+      );
+      if (entries.length === 1) {
+        if (deps.generateSolo) {
+          try {
+            const candidate = await deps.generateSolo(source[0], target);
+            const asArray = Array.isArray(candidate) ? candidate : [candidate];
+            const solo = validateTranslations(source, asArray);
+            if (solo) {
+              await saveTranslated(entries, solo);
+              return;
+            }
+            console.warn(
+              `[fundamentos] solo fallback also rejected (locale ${target}, segment hash ${entries[0].hash.slice(0, 12)}): ${describeValidationFailure(source, asArray)}`,
+            );
+          } catch (error) {
+            console.warn(
+              `[fundamentos] solo fallback threw (locale ${target}, segment hash ${entries[0].hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+        return;
+      }
+      if (now() > deadline) return; // leave the rest for a later request
+      const mid = Math.ceil(entries.length / 2);
+      await translateGroup(entries.slice(0, mid));
+      if (now() > deadline) return;
+      await translateGroup(entries.slice(mid));
+    };
+
     let next = 0;
     const worker = async () => {
       while (next < batches.length) {
-        if ((opts.now ?? Date.now)() > deadline) break;
+        if (now() > deadline) break;
         const batch = batches[next++];
-        const source = batch.map((i) => generateSlice[i].text);
-        let translated: string[] | null = null;
-        for (let attempt = 0; attempt < 2 && !translated; attempt++) {
-          try {
-            translated = validateTranslations(source, await deps.generate(source, target));
-          } catch {
-            // retry once, then leave Portuguese
-          }
-        }
-        if (!translated) continue;
-        const rows = batch.map((segIdx, j) => ({ hash: generateSlice[segIdx].hash, text: translated![j] }));
-        for (const row of rows) resolved.set(row.hash, row.text);
-        await deps.writeCache(rows, target).catch(() => undefined);
+        await translateGroup(batch.map((i) => generateSlice[i]));
       }
     };
     await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, batches.length) }, worker));
