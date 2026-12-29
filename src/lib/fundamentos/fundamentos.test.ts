@@ -679,6 +679,37 @@ describe("fundamentos translation", () => {
     assert.equal(out.texts[1], "EN solo: Fé difícil");
     assert.equal(out.status, "translated");
   });
+
+  it("plain-text fallback translates the whole batch when the structured call throws", async () => {
+    const structuredSizes: number[] = [];
+    let soloCalls = 0;
+    const out = await translateSegments(["Graça", "Fé", "Amor", "Paz"], "en", deps({
+      generate: async (segments) => {
+        structuredSizes.push(segments.length);
+        throw new Error("No output generated"); // the gateway's structured path is down for this content
+      },
+      generateSolo: async (text) => { soloCalls += 1; return "EN solo: " + text; },
+    }));
+    assert.deepEqual(out.texts, ["EN solo: Graça", "EN solo: Fé", "EN solo: Amor", "EN solo: Paz"]);
+    assert.equal(out.status, "translated");
+    assert.equal(out.translatedCount, 4);
+    assert.equal(soloCalls, 4);
+    // No bisection storm: the structured path was only tried on the whole
+    // batch (its 2 attempts), never on sub-batches that would throw again.
+    assert.deepEqual(structuredSizes, [4, 4]);
+  });
+
+  it("a segment that fails plain-text too stays Portuguese without blocking its batch", async () => {
+    const out = await translateSegments(["Graça", "Fé venenosa", "Amor"], "en", deps({
+      generate: async () => { throw new Error("No output generated"); },
+      generateSolo: async (text) => (text.includes("venenosa") ? "" : "EN solo: " + text),
+    }));
+    assert.equal(out.texts[0], "EN solo: Graça");
+    assert.equal(out.texts[1], "Fé venenosa"); // plain-text could not save it either; blocks nothing
+    assert.equal(out.texts[2], "EN solo: Amor");
+    assert.equal(out.status, "partial");
+    assert.equal(out.translatedCount, 2);
+  });
 });
 
 describe("fundamentos bible reference scanner (apostila shapes)", () => {

@@ -140,9 +140,12 @@ export type TranslateDeps = {
   writeCache: (rows: Array<{ hash: string; text: string }>, locale: Exclude<Locale, "pt">) => Promise<void>;
   generate: (segments: string[], locale: Exclude<Locale, "pt">) => Promise<unknown>;
   /**
-   * Optional last resort for a segment isolated by batch salvage that the
-   * batched path could not translate: one plain-prompt single-segment call.
-   * Returns the raw translation text (a one-element array also works).
+   * Optional plain-text single-segment call (plain prompt, plain-text
+   * reply — no structured output). Last resort for a segment isolated by
+   * batch salvage, and the batch-wide fallback when the structured batched
+   * call throws: a gateway that keeps failing `Output.object` requests
+   * ("No output generated") often answers plain text fine. Returns the raw
+   * translation text (a one-element array also works).
    */
   generateSolo?: (text: string, locale: Exclude<Locale, "pt">) => Promise<unknown>;
   /** False = daily translation budget exhausted; serve cache/Portuguese only. */
@@ -240,26 +243,68 @@ export async function translateSegments(
     };
 
     /**
+     * One plain-text attempt at a single segment (the generateSolo dep),
+     * validated by the same rules as the batched path. Returns true when a
+     * translation was saved. Serves as the last resort for an isolated
+     * segment and as the per-segment fallback for a batch whose structured
+     * call threw.
+     */
+    const trySoloSegment = async (entry: { hash: string; text: string }): Promise<boolean> => {
+      if (!deps.generateSolo) return false;
+      try {
+        const candidate = await deps.generateSolo(entry.text, target);
+        const asArray = Array.isArray(candidate) ? candidate : [candidate];
+        const solo = validateTranslations([entry.text], asArray);
+        if (solo) {
+          await saveTranslated([entry], solo);
+          return true;
+        }
+        console.warn(
+          `[fundamentos] solo fallback also rejected (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${describeValidationFailure([entry.text], asArray)}`,
+        );
+      } catch (error) {
+        console.warn(
+          `[fundamentos] solo fallback threw (locale ${target}, segment hash ${entry.hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return false;
+    };
+
+    /**
      * Translate one group of segments, salvaging per segment on failure.
      * A rejected batch used to be dropped whole and silently — and with
      * temperature 0 the model mangles the same batch the same way on every
      * later request, so one bad segment kept its whole batch (and its
-     * lesson) "partial" forever. Now a failed group is bisected until the
-     * offending segment is isolated: the good segments save normally, only
-     * the poisoned one stays Portuguese — after one solo fallback attempt —
-     * and every rejection is logged with its reason.
+     * lesson) "partial" forever. Now the salvage splits by failure kind:
+     * - Validation failure (a reply came back but does not line up 1:1):
+     *   the group is bisected until the offending segment is isolated; the
+     *   good segments save normally, only the poisoned one stays
+     *   Portuguese — after one solo fallback attempt.
+     * - The call threw (e.g. the gateway's structured-output path failing
+     *   with "No output generated" at every batch size): bisecting would
+     *   only throw again in every sub-batch and burn the request deadline
+     *   on retries, so the group goes straight to the plain-text path,
+     *   one segment at a time, while the deadline allows. Segments the
+     *   plain-text path also cannot save fall through to bisection (a
+     *   smaller structured batch may still answer).
+     * Every rejection is logged with its reason.
      */
     const translateGroup = async (entries: Array<{ hash: string; text: string }>): Promise<void> => {
       const source = entries.map((e) => e.text);
       let translated: string[] | null = null;
       let failure = "no attempt made";
+      let failureWasThrow = false;
       for (let attempt = 0; attempt < 2 && !translated; attempt++) {
         try {
           const candidate = await deps.generate(source, target);
           translated = validateTranslations(source, candidate);
-          if (!translated) failure = describeValidationFailure(source, candidate);
+          if (!translated) {
+            failure = describeValidationFailure(source, candidate);
+            failureWasThrow = false;
+          }
         } catch (error) {
           failure = `generate threw: ${error instanceof Error ? error.message : String(error)}`;
+          failureWasThrow = true;
         }
       }
       if (translated) {
@@ -271,31 +316,25 @@ export async function translateSegments(
           `first segment hash ${entries[0].hash.slice(0, 12)} "${source[0].slice(0, 80)}"`,
       );
       if (entries.length === 1) {
-        if (deps.generateSolo) {
-          try {
-            const candidate = await deps.generateSolo(source[0], target);
-            const asArray = Array.isArray(candidate) ? candidate : [candidate];
-            const solo = validateTranslations(source, asArray);
-            if (solo) {
-              await saveTranslated(entries, solo);
-              return;
-            }
-            console.warn(
-              `[fundamentos] solo fallback also rejected (locale ${target}, segment hash ${entries[0].hash.slice(0, 12)}): ${describeValidationFailure(source, asArray)}`,
-            );
-          } catch (error) {
-            console.warn(
-              `[fundamentos] solo fallback threw (locale ${target}, segment hash ${entries[0].hash.slice(0, 12)}): ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
+        await trySoloSegment(entries[0]);
         return;
       }
+      let pending = entries;
+      if (failureWasThrow && deps.generateSolo) {
+        const unsaved: Array<{ hash: string; text: string }> = [];
+        for (const entry of entries) {
+          if (now() > deadline) return; // what was saved stays cached; the rest warms on a later request
+          if (!(await trySoloSegment(entry))) unsaved.push(entry);
+        }
+        if (!unsaved.length) return;
+        if (unsaved.length === 1) return; // it already had its solo attempt above
+        pending = unsaved;
+      }
       if (now() > deadline) return; // leave the rest for a later request
-      const mid = Math.ceil(entries.length / 2);
-      await translateGroup(entries.slice(0, mid));
+      const mid = Math.ceil(pending.length / 2);
+      await translateGroup(pending.slice(0, mid));
       if (now() > deadline) return;
-      await translateGroup(entries.slice(mid));
+      await translateGroup(pending.slice(mid));
     };
 
     let next = 0;
