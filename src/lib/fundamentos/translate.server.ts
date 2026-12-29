@@ -57,16 +57,24 @@ async function generateWithAi(segments: string[], locale: Exclude<Locale, "pt">)
  * Solo fallback for a segment isolated by batch salvage: a plain prompt and
  * a plain-text reply, so a segment the structured batched path keeps
  * mangling (merged/split replies, marker drift) still gets translated.
+ * With `simplePrompt`, the prompt is a bare "Translate to X:" — the retry
+ * for a segment whose instructed plain-text reply came back empty.
  */
-async function generateSoloWithAi(text: string, locale: Exclude<Locale, "pt">): Promise<unknown> {
+async function generateSoloWithAi(
+  text: string,
+  locale: Exclude<Locale, "pt">,
+  opts?: { simplePrompt?: boolean },
+): Promise<unknown> {
   const result = await generateText({
     model: fundConfig.translateModel,
-    system: [
-      `Translate the following Brazilian Portuguese text into ${TRANSLATE_LANG_NAME[locale]}.`,
-      "Return only the translation — no commentary, no quotes, no preamble.",
-      "Translate completely and literally in meaning: do not summarise, shorten, or expand.",
-      "Keep Bible references (book names in the target language's usual form, chapter/verse numbers unchanged), numbers, proper names, and formatting markers like [[strong]]...[[/strong]] intact around the translated words they wrap.",
-    ].join("\n"),
+    system: opts?.simplePrompt
+      ? `Translate to ${TRANSLATE_LANG_NAME[locale]}:`
+      : [
+          `Translate the following Brazilian Portuguese text into ${TRANSLATE_LANG_NAME[locale]}.`,
+          "Return only the translation — no commentary, no quotes, no preamble.",
+          "Translate completely and literally in meaning: do not summarise, shorten, or expand.",
+          "Keep Bible references (book names in the target language's usual form, chapter/verse numbers unchanged), numbers, proper names, and formatting markers like [[strong]]...[[/strong]] intact around the translated words they wrap.",
+        ].join("\n"),
     prompt: text,
     temperature: 0,
     maxRetries: 1,
