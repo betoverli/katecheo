@@ -142,7 +142,7 @@ final class PublicProfileViewController: UIViewController {
     }
 
     /// Rebuild the badges block from the current payload: header, points
-    /// line and the shared badge grid (read-only here — tapping a square
+    /// box and the shared badge grid (read-only here — tapping a square
     /// shows the detail sheet without a navigation action).
     private func applyBadges() {
         shelfStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -160,13 +160,11 @@ final class PublicProfileViewController: UIViewController {
         header.accessibilityTraits = .header
         shelfStack.addArrangedSubview(header)
 
-        let points = UILabel()
-        points.text = String(localized: "Pontos do quiz: \(quizPoints)")
-        points.font = KCDesign.caption()
-        points.adjustsFontForContentSizeCategory = true
-        points.textColor = .secondaryLabel
-        points.accessibilityIdentifier = "profile.quizPoints"
+        let points = QuizPointsBoxView(points: quizPoints)
         shelfStack.addArrangedSubview(points)
+        NSLayoutConstraint.activate([
+            points.widthAnchor.constraint(equalTo: shelfStack.widthAnchor),
+        ])
 
         let grid = QuizBadgeGridView(badges: quizBadges) { [weak self] badge in
             guard let self else { return }
@@ -306,11 +304,13 @@ final class PublicProfileViewController: UIViewController {
 /// number (the badge's name and story live in the detail sheet).
 final class QuizBadgeCardView: UIView {
     private(set) var accessibilitySummary = ""
+    private let well = UIView()
+    private let number = UILabel()
+    private let stack = UIStackView()
 
     init(badge: NativeAPIClient.PublicBadgeDTO) {
         super.init(frame: .zero)
 
-        let well = UIView()
         well.backgroundColor = badge.earned ? KCDesign.accentSoft : KCDesign.groupedBackground
         well.layer.cornerRadius = KCDesign.Radius.sm
         well.layer.cornerCurve = .continuous
@@ -321,17 +321,27 @@ final class QuizBadgeCardView: UIView {
         icon.translatesAutoresizingMaskIntoConstraints = false
         well.addSubview(icon)
 
-        let number = UILabel()
         number.text = Self.numberText(for: badge)
         number.font = KCDesign.preferred(.title2, weight: .bold)
         number.adjustsFontForContentSizeCategory = true
         number.textColor = .label
         number.numberOfLines = 1
 
-        let stack = UIStackView(arrangedSubviews: [well, number])
+        // Unearned dimming touches ONLY the content (well + glyph +
+        // number): the card surface behind this view keeps full strength,
+        // so locked squares don't go muddy against the screen background.
+        let contentAlpha: CGFloat = badge.earned ? 1 : 0.5
+        well.alpha = contentAlpha
+        number.alpha = contentAlpha
+
+        // Centered composition: well on top, number directly below, both
+        // on the card's vertical axis (the tall cycle-card framing with
+        // top-left content is what Beto rejected as "enquadramento feio").
+        stack.addArrangedSubview(well)
+        stack.addArrangedSubview(number)
         stack.axis = .vertical
         stack.spacing = 4
-        stack.alignment = .leading
+        stack.alignment = .center
         stack.setCustomSpacing(KCDesign.Space.sm, after: well)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -342,14 +352,30 @@ final class QuizBadgeCardView: UIView {
             icon.centerYAnchor.constraint(equalTo: well.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 20),
             icon.heightAnchor.constraint(equalToConstant: 20),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 14),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -14),
         ])
         accessibilitySummary = badge.earned
             ? "\(badge.name), \(String(localized: "Conquistado"))"
             : "\(badge.name), \(String(localized: "Não conquistado"))"
+    }
+
+    // Test seams.
+    var testing_wellAlpha: CGFloat { well.alpha }
+    var testing_numberAlpha: CGFloat { number.alpha }
+    var testing_stackAlignment: UIStackView.Alignment { stack.alignment }
+    var testing_stackIsCentered: Bool {
+        constraints.contains {
+            $0.firstItem === stack && $0.firstAttribute == .centerX
+                && $0.secondItem === self && $0.secondAttribute == .centerX
+        } && constraints.contains {
+            $0.firstItem === stack && $0.firstAttribute == .centerY
+                && $0.secondItem === self && $0.secondAttribute == .centerY
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -370,13 +396,65 @@ final class QuizBadgeCardView: UIView {
     }
 }
 
+/// Quiz points summary as a slim thin-outline box — the app's outline
+/// metrics (1pt KCDesign.separator border, Radius.md corner, no fill),
+/// label on the left, value on the right. Replaces the filled full-width
+/// slab the points used to render as above the badge grid.
+final class QuizPointsBoxView: UIView {
+    private let label = UILabel()
+    private let value = UILabel()
+
+    init(points: Int) {
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        layer.borderWidth = 1
+        layer.borderColor = KCDesign.separator.cgColor
+        layer.cornerRadius = KCDesign.Radius.md
+        layer.cornerCurve = .continuous
+        accessibilityIdentifier = "profile.quizPoints"
+
+        label.text = String(localized: "Pontos do quiz")
+        label.font = KCDesign.preferred(.subheadline, weight: .semibold)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.numberOfLines = 1
+
+        value.text = String(format: String(localized: "%lld pts"), points)
+        value.font = KCDesign.preferred(.subheadline)
+        value.adjustsFontForContentSizeCategory = true
+        value.textColor = .secondaryLabel
+        value.numberOfLines = 1
+
+        let row = UIStackView(arrangedSubviews: [label, UIView(), value])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: KCDesign.Space.md),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -KCDesign.Space.md),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: KCDesign.Space.xs),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -KCDesign.Space.xs),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    // Test seams.
+    var testing_labelText: String? { label.text }
+    var testing_valueText: String? { value.text }
+    var testing_borderWidth: CGFloat { layer.borderWidth }
+}
+
 /// The badge grid: the app's existing card grid (FundamentosCardGrid +
 /// FundamentosCardControl shells) at 3 columns on compact width — Beto's
 /// call — scaling up on regular widths through the same breakpoint the
 /// Fundamentos grids use (FundamentosCardGrid.columns(for:) + 1, since
 /// badge squares are smaller than lesson cards). Every badge is always
-/// present: earned squares render in full accent, unearned ones dimmed
-/// to 45% but legible. Rebuilds itself when the column count changes
+/// present and every cell is square (height = width): earned squares
+/// render in full accent; unearned ones keep the card surface at full
+/// strength with only their content dimmed (see QuizBadgeCardView).
+/// Rebuilds itself when the column count changes
 /// (rotation / iPad sheet resizing).
 final class QuizBadgeGridView: UIView {
     private let badges: [NativeAPIClient.PublicBadgeDTO]
@@ -416,7 +494,9 @@ final class QuizBadgeGridView: UIView {
             let card = FundamentosCardControl(content: content) { [weak self] in self?.onTap(badge) }
             card.accessibilityLabel = content.accessibilitySummary
             card.accessibilityIdentifier = "profile.badge.\(badge.id)"
-            card.alpha = badge.earned ? 1 : 0.45
+            // Square cells: height follows the grid-driven width. No
+            // card-level alpha — dimming lives inside the content view.
+            card.heightAnchor.constraint(equalTo: card.widthAnchor).isActive = true
             return card
         }
         let grid = FundamentosCardGrid.make(cards: cards, columns: columns, id: "profile.badgeGrid")

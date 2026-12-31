@@ -198,12 +198,20 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         emailLabel.adjustsFontForContentSizeCategory = true
 
         // Internal tabs, in the content flow (the header scrolls with the
-        // table — nothing pinned, Fundamentos parity).
+        // table — nothing pinned, Fundamentos parity). Full width: the
+        // header stack centers its children, which would shrink-wrap the
+        // control into a narrow centered pill — Beto called that out
+        // against the approved draft, so the control is pinned to the
+        // header's margins width (stock segmented look, stretched).
         tabControl.insertSegment(withTitle: String(localized: "Selos"), at: 0, animated: false)
         tabControl.insertSegment(withTitle: String(localized: "Amigos"), at: 1, animated: false)
         tabControl.selectedSegmentIndex = ProfileTab.selos.rawValue
         tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
         tabControl.accessibilityIdentifier = "perfil.tabs"
+        tabControl.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            tabControl.widthAnchor.constraint(equalTo: headerStack.layoutMarginsGuide.widthAnchor),
+        ])
 
         headerStack.addArrangedSubview(avatarView)
         headerStack.addArrangedSubview(nameRow)
@@ -604,16 +612,27 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             return cell
         }
         if indexPath.row == 0 {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
-            var config = cell.defaultContentConfiguration()
-            config.text = String(localized: "Pontos do quiz: \(quizPoints)")
-            config.textProperties.color = .secondaryLabel
-            cell.contentConfiguration = config
-            cell.accessoryType = .none
+            // Points row: the shared thin-outline box on a clear cell —
+            // as a grouped cell it rendered as a filled slab fused to
+            // the grid below, which is what Beto rejected.
+            let cell = tableView.dequeueReusableCell(withIdentifier: "gridCell", for: indexPath)
+            cell.backgroundColor = .clear
+            cell.contentView.backgroundColor = .clear
             cell.selectionStyle = .none
+            cell.accessoryType = .none
             cell.accessoryView = nil
             cell.accessibilityIdentifier = "perfil.quizPoints"
-            cell.kcApplyThemedGroupedCell()
+            cell.contentView.viewWithTag(Self.badgeGridViewTag)?.removeFromSuperview()
+            let box = QuizPointsBoxView(points: quizPoints)
+            box.tag = Self.badgeGridViewTag
+            box.translatesAutoresizingMaskIntoConstraints = false
+            cell.contentView.addSubview(box)
+            NSLayoutConstraint.activate([
+                box.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
+                box.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
+                box.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
+                box.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -KCDesign.Space.sm),
+            ])
             return cell
         }
         // Grid row: the badge cards sit directly on the grouped background
@@ -625,6 +644,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         cell.selectionStyle = .none
         cell.accessoryType = .none
         cell.accessoryView = nil
+        cell.accessibilityIdentifier = nil
         cell.contentView.viewWithTag(Self.badgeGridViewTag)?.removeFromSuperview()
         let grid = QuizBadgeGridView(badges: quizBadges) { [weak self] badge in
             guard let self else { return }
