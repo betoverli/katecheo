@@ -101,8 +101,8 @@ const generatedQuizSchema = z.object({
         correctIndex: z.number().int().min(0).max(3),
         justification: z.string().trim().min(1),
         blockIndex: z.number().int().min(0),
-        ref: z.string().trim().max(40).nullable().optional(),
-        difficulty: z.enum(["easy", "medium", "hard"]).optional(),
+        ref: z.string().trim().max(40).nullable(),
+        difficulty: z.enum(["easy", "medium", "hard"]),
       }),
     )
     .length(QUIZ_QUESTIONS_PER_LESSON),
@@ -116,7 +116,7 @@ export function quizGenerationSystemPrompt(): string {
     "- NUNCA copie o texto da Bíblia: nada de citação literal da Escritura nas perguntas ou alternativas. Teste o ensino da lição com paráfrases; quando fizer sentido, indique só a referência curta (ex.: Mt 28:18-20) no campo ref.",
     "- Toda resposta correta precisa estar ancorada num bloco da lição: blockIndex é o índice (0-based) do bloco que sustenta a resposta, e justification é uma frase curta ligando a resposta ao conteúdo desse bloco.",
     "- Blocos do tipo quote e table são contexto: nunca transforme o texto deles em pergunta nem copie trechos deles.",
-    "- Alternativas plausíveis e de comprimentos parecidos; a correta não deve ser sistematicamente a mais longa.",
+    "- Alternativas plausíveis e de comprimentos parecidos: a correta pode ter no máximo ~1,5× o comprimento da distratora mais longa. Encurte a correta (só o essencial) e alongue as distratoras com detalhes plausíveis do mesmo nível. Em pelo menos metade das perguntas, uma distratora deve ser a alternativa mais longa.",
     "- Misture dificuldades: cerca de 4 fáceis, 6 médias e 2 difíceis. Varie a posição da alternativa correta.",
     "- Escreva em português brasileiro, no tom da lição.",
   ].join("\n");
@@ -230,6 +230,7 @@ export async function generateLessonQuiz(
     return null;
   }
 
+  let lastIssues: string[] = [];
   const attempt = async (model: string, feedback?: string[]): Promise<QuizQuestion[] | null> => {
     let questions: QuizQuestion[] | null = null;
     try {
@@ -241,11 +242,12 @@ export async function generateLessonQuiz(
     if (!questions) return null;
     const issues = validateQuiz(questions, blockShapes);
     if (issues.length) {
+      lastIssues = issues.map((i) => `${i.rule}@${i.question ?? "-"}: ${i.detail}`);
       console.warn(
         "[fundamentos] quiz rejected by validation",
         lessonKey,
         model,
-        issues.map((i) => `${i.rule}@${i.question ?? "-"}: ${i.detail}`),
+        lastIssues,
       );
       return null;
     }
@@ -255,17 +257,18 @@ export async function generateLessonQuiz(
   const primary = fundConfig.quizModel;
   let questions = await attempt(primary);
   if (!questions) {
-    // One retry on the primary with the validation contract restated, then
-    // the alternate model family — the translation salvage ladder.
+    // Retry with the REAL validation issues as feedback (the salvage ladder:
+    // primary again with corrections, then the alternate model family).
     questions = await attempt(primary, [
       "respeite exatamente 12 perguntas, 4 alternativas e 1 correta por pergunta",
       "ancore cada resposta num blockIndex existente e nunca copie texto de blocos quote",
+      ...lastIssues.slice(0, 8),
     ]);
   }
   let modelUsed = primary;
   if (!questions) {
     modelUsed = fundConfig.translateAltModel;
-    questions = await attempt(modelUsed);
+    questions = await attempt(modelUsed, lastIssues.slice(0, 8));
   }
   if (!questions) return null;
 
