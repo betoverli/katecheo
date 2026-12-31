@@ -652,8 +652,11 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     /// shared Fundamentos catalog cache (refreshing it if cold).
     private func openBadgeTarget(_ badge: NativeAPIClient.PublicBadgeDTO) {
         Task { @MainActor in
-            let catalog = FundamentosCatalogStore.cached() ?? (try? await FundamentosCatalogStore.refresh())
-            guard let catalog else { return }
+            var resolved = FundamentosCatalogStore.cached()
+            if resolved == nil {
+                resolved = try? await FundamentosCatalogStore.refresh()
+            }
+            guard let catalog = resolved else { return }
             if let lessonKey = badge.lessonKey {
                 for cycle in catalog.cycles {
                     if let lesson = cycle.lessons.first(where: { $0.lessonKey == lessonKey }) {
@@ -843,7 +846,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
                 sourceView: self.tableView,
                 sourceRect: self.tableView.rectForRow(at: indexPath)
             ) {
-                Task { await self?.loadFriends() }
+                Task { await self.loadFriends() }
             }
         }
         let remove = UIAction(
