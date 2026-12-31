@@ -19,7 +19,7 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import type { Sql } from "@/lib/db";
 import type { Locale } from "@/lib/bible/books";
-import { quizBadgesEarned, type BadgeId } from "@/lib/badges";
+import { quizBadgeGrid, quizBadgesEarned, type BadgeId, type QuizBadgeGridEntry } from "@/lib/badges";
 import { consumeQuota } from "@/lib/rate-limit";
 import { fundConfig } from "./config";
 import { readLessonBlocks } from "./blocks-store.server";
@@ -332,6 +332,8 @@ export type QuizProgressRow = {
   bestPoints: number;
   attempts: number;
   completed: boolean;
+  /** ISO timestamp of the first completion; null while not completed. */
+  completedAt: string | null;
 };
 
 function toProgressRow(r: {
@@ -341,6 +343,7 @@ function toProgressRow(r: {
   best_points: number;
   attempts: number;
   completed: boolean;
+  completed_at?: Date | string | null;
 }): QuizProgressRow {
   return {
     lessonKey: r.lesson_key,
@@ -349,6 +352,12 @@ function toProgressRow(r: {
     bestPoints: Number(r.best_points),
     attempts: Number(r.attempts),
     completed: r.completed,
+    completedAt:
+      r.completed_at instanceof Date
+        ? r.completed_at.toISOString()
+        : r.completed_at
+          ? String(r.completed_at)
+          : null,
   };
 }
 
@@ -419,8 +428,9 @@ export async function quizProgressForUser(
       best_points: number;
       attempts: number;
       completed: boolean;
+      completed_at: Date | string | null;
     }>`
-      select lesson_key, locale, best_correct, best_points, attempts, completed
+      select lesson_key, locale, best_correct, best_points, attempts, completed, completed_at
       from fund_quiz_progress where user_id = ${userId}
       order by lesson_key`;
     const lessons = rows.map(toProgressRow);
@@ -470,6 +480,34 @@ export async function quizBadgesForUser(
   return {
     badges: quizBadgesEarned(stats.completedLessonKeys, stats.cycle1LessonKeys),
     totalPoints: stats.totalPoints,
+  };
+}
+
+/**
+ * The profile badge GRID for a user: every quiz badge (earned + unearned)
+ * with its earned date and best score, plus the points total. Derived from
+ * the same server-scored progress facts as quizBadgesForUser — the grid is
+ * presentation-complete, never a client claim.
+ */
+export async function quizBadgeGridForUser(
+  sql: Sql,
+  userId: string,
+): Promise<{ grid: QuizBadgeGridEntry[]; totalPoints: number }> {
+  const [progress, stats] = await Promise.all([
+    quizProgressForUser(sql, userId),
+    quizBadgeStatsForUser(sql, userId),
+  ]);
+  return {
+    grid: quizBadgeGrid(
+      progress.lessons.map((l) => ({
+        lessonKey: l.lessonKey,
+        completed: l.completed,
+        completedAt: l.completedAt,
+        bestCorrect: l.bestCorrect,
+      })),
+      stats.cycle1LessonKeys,
+    ),
+    totalPoints: progress.totalPoints,
   };
 }
 

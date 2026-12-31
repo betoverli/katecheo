@@ -98,9 +98,10 @@ final class PublicProfileViewController: UIViewController {
         stack.addArrangedSubview(nameLabel)
         stack.addArrangedSubview(handleLabel)
 
-        // Quiz badges shelf: full-width, left-aligned block under the
-        // handle — header, points total and one row per earned badge.
-        // Hidden until the profile payload carries at least one badge.
+        // Quiz badges: full-width, left-aligned block under the handle —
+        // header, points total and the badge GRID (every badge, earned in
+        // full accent, locked dimmed). Hidden only while the payload
+        // carries no badges at all.
         shelfStack.axis = .vertical
         shelfStack.alignment = .leading
         shelfStack.spacing = KCDesign.Space.sm
@@ -140,9 +141,9 @@ final class PublicProfileViewController: UIViewController {
         applyBadges()
     }
 
-    /// Rebuild the badges shelf from the current payload. Each badge row
-    /// reuses the app's icon-badge language (accent-soft well, accent
-    /// symbol) with the badge name and its earning hint.
+    /// Rebuild the badges block from the current payload: header, points
+    /// line and the shared badge grid (read-only here — tapping a square
+    /// shows the detail sheet without a navigation action).
     private func applyBadges() {
         shelfStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard !quizBadges.isEmpty else {
@@ -159,68 +160,23 @@ final class PublicProfileViewController: UIViewController {
         header.accessibilityTraits = .header
         shelfStack.addArrangedSubview(header)
 
-        if quizPoints > 0 {
-            let points = UILabel()
-            points.text = String(localized: "Pontos do quiz: \(quizPoints)")
-            points.font = KCDesign.caption()
-            points.adjustsFontForContentSizeCategory = true
-            points.textColor = .secondaryLabel
-            points.accessibilityIdentifier = "profile.quizPoints"
-            shelfStack.addArrangedSubview(points)
-        }
+        let points = UILabel()
+        points.text = String(localized: "Pontos do quiz: \(quizPoints)")
+        points.font = KCDesign.caption()
+        points.adjustsFontForContentSizeCategory = true
+        points.textColor = .secondaryLabel
+        points.accessibilityIdentifier = "profile.quizPoints"
+        shelfStack.addArrangedSubview(points)
 
-        for badge in quizBadges {
-            shelfStack.addArrangedSubview(Self.quizBadgeRow(badge))
+        let grid = QuizBadgeGridView(badges: quizBadges) { [weak self] badge in
+            guard let self else { return }
+            let detail = QuizBadgeDetailViewController(badge: badge, badges: quizBadges, onOpenTarget: nil)
+            KCSheetPresenter.present(detail, from: self)
         }
-    }
-
-    /// One badge row (accent-soft well + rosette + name/hint). Shared with
-    /// the signed-in Perfil tab's Selos section so both shelves render the
-    /// exact same row.
-    static func quizBadgeRow(_ badge: NativeAPIClient.PublicBadgeDTO) -> UIView {
-        let well = UIView()
-        well.backgroundColor = KCDesign.accentSoft
-        well.layer.cornerRadius = KCDesign.Radius.sm
-        well.layer.cornerCurve = .continuous
-        well.translatesAutoresizingMaskIntoConstraints = false
-        let icon = UIImageView(image: UIImage(systemName: "rosette"))
-        icon.tintColor = KCDesign.accent
-        icon.contentMode = .scaleAspectFit
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        well.addSubview(icon)
+        shelfStack.addArrangedSubview(grid)
         NSLayoutConstraint.activate([
-            well.widthAnchor.constraint(equalToConstant: 36),
-            well.heightAnchor.constraint(equalToConstant: 36),
-            icon.centerXAnchor.constraint(equalTo: well.centerXAnchor),
-            icon.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+            grid.widthAnchor.constraint(equalTo: shelfStack.widthAnchor),
         ])
-
-        let name = UILabel()
-        name.text = badge.name
-        name.font = KCDesign.preferred(.subheadline, weight: .semibold)
-        name.adjustsFontForContentSizeCategory = true
-        name.textColor = .label
-        name.numberOfLines = 2
-        let hint = UILabel()
-        hint.text = badge.hint
-        hint.font = KCDesign.caption()
-        hint.adjustsFontForContentSizeCategory = true
-        hint.textColor = .secondaryLabel
-        hint.numberOfLines = 2
-        let texts = UIStackView(arrangedSubviews: [name, hint])
-        texts.axis = .vertical
-        texts.spacing = 2
-        texts.alignment = .leading
-
-        let row = UIStackView(arrangedSubviews: [well, texts])
-        row.axis = .horizontal
-        row.spacing = KCDesign.Space.sm
-        row.alignment = .center
-        row.accessibilityIdentifier = "profile.badge.\(badge.id)"
-        row.isAccessibilityElement = true
-        row.accessibilityLabel = "\(badge.name). \(badge.hint)"
-        return row
     }
 
     private func applyPerson() {
@@ -338,5 +294,295 @@ final class PublicProfileViewController: UIViewController {
                 self.present(alert, animated: true)
             }
         }
+    }
+}
+
+// MARK: - Quiz badge grid (shared: public profile + own Perfil tab)
+
+/// One badge square of the profile grid. Layout mirrors
+/// FundamentosMaterialCardView metric for metric (40pt well, Radius.sm,
+/// 14pt padding, Space.sm under the well) — only the fields differ: the
+/// well carries the badge glyph and the text slot carries ONLY the lesson
+/// number (the badge's name and story live in the detail sheet).
+final class QuizBadgeCardView: UIView {
+    private(set) var accessibilitySummary = ""
+
+    init(badge: NativeAPIClient.PublicBadgeDTO) {
+        super.init(frame: .zero)
+
+        let well = UIView()
+        well.backgroundColor = badge.earned ? KCDesign.accentSoft : KCDesign.groupedBackground
+        well.layer.cornerRadius = KCDesign.Radius.sm
+        well.layer.cornerCurve = .continuous
+        well.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: Self.glyph(for: badge)))
+        icon.tintColor = badge.earned ? KCDesign.accent : KCDesign.spine
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(icon)
+
+        let number = UILabel()
+        number.text = Self.numberText(for: badge)
+        number.font = KCDesign.preferred(.title2, weight: .bold)
+        number.adjustsFontForContentSizeCategory = true
+        number.textColor = .label
+        number.numberOfLines = 1
+
+        let stack = UIStackView(arrangedSubviews: [well, number])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.alignment = .leading
+        stack.setCustomSpacing(KCDesign.Space.sm, after: well)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            well.widthAnchor.constraint(equalToConstant: 40),
+            well.heightAnchor.constraint(equalToConstant: 40),
+            icon.centerXAnchor.constraint(equalTo: well.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+        ])
+        accessibilitySummary = badge.earned
+            ? "\(badge.name), \(String(localized: "Conquistado"))"
+            : "\(badge.name), \(String(localized: "Não conquistado"))"
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Lesson badges carry the rosette; the cycle badge carries the books
+    /// glyph the Fundamentos cycle cards use — distinct at a glance.
+    static func glyph(for badge: NativeAPIClient.PublicBadgeDTO) -> String {
+        badge.lessonKey == nil ? "books.vertical.fill" : "rosette"
+    }
+
+    /// The only text in the square: the lesson number ("1"…"5"). The cycle
+    /// square has no lesson number, so it carries the cycle label instead.
+    static func numberText(for badge: NativeAPIClient.PublicBadgeDTO) -> String {
+        guard let lessonKey = badge.lessonKey else {
+            return String(localized: "Ciclo \(1)")
+        }
+        return String(lessonKey.drop { !$0.isNumber }.prefix { $0.isNumber || $0 == "." })
+    }
+}
+
+/// The badge grid: the app's existing card grid (FundamentosCardGrid +
+/// FundamentosCardControl shells) at 3 columns on compact width — Beto's
+/// call — scaling up on regular widths through the same breakpoint the
+/// Fundamentos grids use (FundamentosCardGrid.columns(for:) + 1, since
+/// badge squares are smaller than lesson cards). Every badge is always
+/// present: earned squares render in full accent, unearned ones dimmed
+/// to 45% but legible. Rebuilds itself when the column count changes
+/// (rotation / iPad sheet resizing).
+final class QuizBadgeGridView: UIView {
+    private let badges: [NativeAPIClient.PublicBadgeDTO]
+    private let onTap: (NativeAPIClient.PublicBadgeDTO) -> Void
+    private var builtColumns = 0
+
+    init(
+        badges: [NativeAPIClient.PublicBadgeDTO],
+        onTap: @escaping (NativeAPIClient.PublicBadgeDTO) -> Void
+    ) {
+        self.badges = badges
+        self.onTap = onTap
+        super.init(frame: .zero)
+        // Build eagerly so the cards exist before the first layout pass
+        // (tests, first frame); layoutSubviews corrects the column count
+        // as soon as the real width is known.
+        let initial = FundamentosCardGrid.columns(for: self) + 1
+        builtColumns = initial
+        rebuild(columns: initial)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0 else { return }
+        let columns = FundamentosCardGrid.columns(for: self) + 1
+        guard columns != builtColumns else { return }
+        builtColumns = columns
+        rebuild(columns: columns)
+    }
+
+    private func rebuild(columns: Int) {
+        subviews.forEach { $0.removeFromSuperview() }
+        let cards: [UIView] = badges.map { badge in
+            let content = QuizBadgeCardView(badge: badge)
+            let card = FundamentosCardControl(content: content) { [weak self] in self?.onTap(badge) }
+            card.accessibilityLabel = content.accessibilitySummary
+            card.accessibilityIdentifier = "profile.badge.\(badge.id)"
+            card.alpha = badge.earned ? 1 : 0.45
+            return card
+        }
+        let grid = FundamentosCardGrid.make(cards: cards, columns: columns, id: "profile.badgeGrid")
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: topAnchor),
+            grid.leadingAnchor.constraint(equalTo: leadingAnchor),
+            grid.trailingAnchor.constraint(equalTo: trailingAnchor),
+            grid.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    // Test seam.
+    var testing_builtColumns: Int { builtColumns }
+}
+
+/// Shared quiz constants for the badge UI.
+enum QuizBadgeGrid {
+    /// Server rule (quiz.ts QUIZ_QUESTIONS_PER_LESSON): 12 questions, ≥9 to complete.
+    static let questionsPerLesson = 12
+}
+
+/// Badge detail sheet: name, how to earn it, and — for earned badges —
+/// when it was earned and the best score. With `onOpenTarget` set (own
+/// profile) it also offers the jump to the lesson / cycle; on public
+/// profiles it is read-only.
+final class QuizBadgeDetailViewController: UIViewController {
+    private let badge: NativeAPIClient.PublicBadgeDTO
+    private let badges: [NativeAPIClient.PublicBadgeDTO]
+    private let onOpenTarget: ((NativeAPIClient.PublicBadgeDTO) -> Void)?
+
+    init(
+        badge: NativeAPIClient.PublicBadgeDTO,
+        badges: [NativeAPIClient.PublicBadgeDTO],
+        onOpenTarget: ((NativeAPIClient.PublicBadgeDTO) -> Void)?
+    ) {
+        self.badge = badge
+        self.badges = badges
+        self.onOpenTarget = onOpenTarget
+        super.init(nibName: nil, bundle: nil)
+        title = String(localized: "Selo")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        KCChrome.styleScreen(view)
+        if let nav = navigationController {
+            KCChrome.style(navigationController: nav)
+        }
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: String(localized: "Pronto"),
+            style: .done,
+            target: self,
+            action: #selector(dismissSheet)
+        )
+
+        let well = UIView()
+        well.backgroundColor = badge.earned ? KCDesign.accentSoft : KCDesign.groupedBackground
+        well.layer.cornerRadius = KCDesign.Radius.md
+        well.layer.cornerCurve = .continuous
+        well.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: QuizBadgeCardView.glyph(for: badge)))
+        icon.tintColor = badge.earned ? KCDesign.accent : KCDesign.spine
+        icon.contentMode = .scaleAspectFit
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 30, weight: .semibold)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(icon)
+
+        let name = UILabel()
+        name.text = badge.name
+        name.font = KCDesign.preferred(.title2, weight: .bold)
+        name.adjustsFontForContentSizeCategory = true
+        name.textColor = .label
+        name.textAlignment = .center
+        name.numberOfLines = 0
+        name.accessibilityIdentifier = "profile.badgeDetail.name"
+
+        let hint = UILabel()
+        hint.text = badge.hint
+        hint.font = KCDesign.body()
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = .secondaryLabel
+        hint.textAlignment = .center
+        hint.numberOfLines = 0
+
+        let stack = UIStackView(arrangedSubviews: [well, name, hint])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = KCDesign.Space.sm
+        stack.setCustomSpacing(KCDesign.Space.md, after: well)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            well.widthAnchor.constraint(equalToConstant: 64),
+            well.heightAnchor.constraint(equalToConstant: 64),
+            icon.centerXAnchor.constraint(equalTo: well.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: KCDesign.Space.lg),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: KCDesign.Space.lg),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -KCDesign.Space.lg),
+        ])
+
+        if badge.earned {
+            if let earnedText = Self.earnedText(for: badge) {
+                let earned = UILabel()
+                earned.text = earnedText
+                earned.font = KCDesign.rowSubtitle()
+                earned.adjustsFontForContentSizeCategory = true
+                earned.textColor = .secondaryLabel
+                earned.textAlignment = .center
+                earned.numberOfLines = 0
+                earned.accessibilityIdentifier = "profile.badgeDetail.earned"
+                stack.addArrangedSubview(earned)
+            }
+            if let best = badge.bestCorrect {
+                let total = badge.lessonKey == nil
+                    ? QuizBadgeGrid.questionsPerLesson * badges.filter { $0.lessonKey != nil }.count
+                    : QuizBadgeGrid.questionsPerLesson
+                let bestLabel = UILabel()
+                bestLabel.text = String(localized: "Melhor: \(best) de \(total)")
+                bestLabel.font = KCDesign.rowSubtitle()
+                bestLabel.adjustsFontForContentSizeCategory = true
+                bestLabel.textColor = .secondaryLabel
+                bestLabel.textAlignment = .center
+                bestLabel.accessibilityIdentifier = "profile.badgeDetail.best"
+                stack.addArrangedSubview(bestLabel)
+            }
+        }
+
+        if let onOpenTarget {
+            var config = KCButtonStyle.prominentConfiguration()
+            config.title = badge.lessonKey == nil
+                ? String(localized: "Ir para o ciclo")
+                : String(localized: "Ir para a lição")
+            config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
+            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                self.dismiss(animated: true) { onOpenTarget(self.badge) }
+            })
+            button.accessibilityIdentifier = "profile.badgeDetail.openTarget"
+            stack.setCustomSpacing(KCDesign.Space.md, after: stack.arrangedSubviews.last ?? hint)
+            stack.addArrangedSubview(button)
+        }
+    }
+
+    @objc private func dismissSheet() {
+        dismiss(animated: true)
+    }
+
+    /// "Conquistado em 28 de dez. de 2026" from the server ISO timestamp.
+    static func earnedText(for badge: NativeAPIClient.PublicBadgeDTO) -> String? {
+        guard let raw = badge.earnedAt, !raw.isEmpty else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let date = parser.date(from: raw) ?? {
+            let plain = ISO8601DateFormatter()
+            plain.formatOptions = [.withInternetDateTime]
+            return plain.date(from: raw)
+        }()
+        guard let date else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return String(localized: "Conquistado em \(formatter.string(from: date))")
     }
 }

@@ -270,11 +270,54 @@ enum NativeAPIClient {
         let error: String?
     }
 
-    /// One earned quiz badge on a public profile, copy localized by the server.
+    /// One quiz badge of the profile grid, copy localized by the server.
+    /// The grid always carries every badge; `earned` separates conquered
+    /// (full accent) from locked (dimmed). Newer fields decode with
+    /// defaults so older payloads keep working.
     struct PublicBadgeDTO: Codable, Equatable {
         var id: String
         var name: String
         var hint: String
+        var earned: Bool = false
+        /// Lesson the badge belongs to ("L1"…); nil for the cycle badge.
+        var lessonKey: String? = nil
+        /// ISO timestamp of the conquest; nil while unearned.
+        var earnedAt: String? = nil
+        /// Best correct answers behind the badge; nil while unearned.
+        var bestCorrect: Int? = nil
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, hint, earned, lessonKey, earnedAt, bestCorrect
+        }
+
+        init(
+            id: String,
+            name: String,
+            hint: String,
+            earned: Bool = false,
+            lessonKey: String? = nil,
+            earnedAt: String? = nil,
+            bestCorrect: Int? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.hint = hint
+            self.earned = earned
+            self.lessonKey = lessonKey
+            self.earnedAt = earnedAt
+            self.bestCorrect = bestCorrect
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            name = try container.decode(String.self, forKey: .name)
+            hint = try container.decode(String.self, forKey: .hint)
+            earned = try container.decodeIfPresent(Bool.self, forKey: .earned) ?? false
+            lessonKey = try container.decodeIfPresent(String.self, forKey: .lessonKey)
+            earnedAt = try container.decodeIfPresent(String.self, forKey: .earnedAt)
+            bestCorrect = try container.decodeIfPresent(Int.self, forKey: .bestCorrect)
+        }
     }
 
     /// Read-only public profile (`GET /users/:userId`). Blocks → 404 / missing.
