@@ -7,7 +7,7 @@ import { allowRequest } from "@/lib/rate-limit";
 import { noteSpeakerIds, type Note, type Speaker } from "@/lib/notebook";
 import { BADGE_COPY, type BadgeId } from "@/lib/badges";
 import type { Locale } from "@/lib/bible/books";
-import { quizBadgesForUser } from "@/lib/fundamentos/quiz.server";
+import { quizBadgeGridForUser } from "@/lib/fundamentos/quiz.server";
 import { type NoteDocumentV1 } from "./note-document";
 import { documentFromRow, speakerFromRow } from "./v1.server";
 import { blockedIdsForUser, isEitherBlocked } from "./v1-moderation.server";
@@ -218,8 +218,21 @@ export type NativePeopleHit = NativeLinkPerson & {
   status: "none" | "self" | "incoming" | "outgoing" | "accepted";
 };
 
-/** One earned quiz badge, copy localized server-side for the app locale. */
-export type NativePublicBadge = { id: BadgeId; name: string; hint: string };
+/** One quiz badge of the profile grid, copy localized server-side for the
+ * app locale. The grid always carries EVERY badge; `earned` separates the
+ * conquered ones (full accent) from the locked ones (dimmed). */
+export type NativePublicBadge = {
+  id: BadgeId;
+  name: string;
+  hint: string;
+  earned: boolean;
+  /** Lesson the badge belongs to ("L1"…); null for the cycle badge. */
+  lessonKey: string | null;
+  /** ISO timestamp of the conquest; null while unearned. */
+  earnedAt: string | null;
+  /** Best correct answers behind the badge; null while unearned. */
+  bestCorrect: number | null;
+};
 
 export type NativePublicProfile = NativeLinkPerson & {
   status: "none" | "self" | "incoming" | "outgoing" | "accepted";
@@ -234,9 +247,9 @@ function normalizeProfileLocale(raw?: string | null): Locale {
 }
 
 /**
- * The profile's quiz shelf facts for a user: badges derived server-side
+ * The profile's quiz badge grid for a user: badges derived server-side
  * from fund_quiz_progress (never from a client claim), copy localized.
- * A quiz read failure degrades to an empty shelf, never a broken profile.
+ * A quiz read failure degrades to an empty grid, never a broken profile.
  */
 async function quizShelfForUser(
   sql: Sql,
@@ -244,12 +257,16 @@ async function quizShelfForUser(
   locale: Locale,
 ): Promise<{ quizBadges: NativePublicBadge[]; quizPoints: number }> {
   try {
-    const { badges, totalPoints } = await quizBadgesForUser(sql, userId);
+    const { grid, totalPoints } = await quizBadgeGridForUser(sql, userId);
     return {
-      quizBadges: badges.map((id) => ({
-        id,
-        name: BADGE_COPY[id].names[locale],
-        hint: BADGE_COPY[id].hints[locale],
+      quizBadges: grid.map((entry) => ({
+        id: entry.id,
+        name: BADGE_COPY[entry.id].names[locale],
+        hint: BADGE_COPY[entry.id].hints[locale],
+        earned: entry.earned,
+        lessonKey: entry.lessonKey,
+        earnedAt: entry.earnedAt,
+        bestCorrect: entry.bestCorrect,
       })),
       quizPoints: totalPoints,
     };

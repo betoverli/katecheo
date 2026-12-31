@@ -145,15 +145,23 @@ final class PublicProfileTests: XCTestCase {
 
     func testPublicProfileDTO_decodesQuizShelf() throws {
         let json = """
-        {"ok":true,"user":{"userId":"u1","handle":"ana","firstName":"Ana","lastName":"Silva","avatarId":"book","avatarUrl":"","status":"accepted","quizBadges":[{"id":"quiz_l1","name":"O conselho de Deus","hint":"Conclua o quiz da Lição 1."},{"id":"quiz_cycle_1","name":"Temas Panorâmicos","hint":"Conclua os quizzes do Ciclo 1."}],"quizPoints":196}}
+        {"ok":true,"user":{"userId":"u1","handle":"ana","firstName":"Ana","lastName":"Silva","avatarId":"book","avatarUrl":"","status":"accepted","quizBadges":[{"id":"quiz_l1","name":"O conselho de Deus","hint":"Conclua o quiz da Lição 1.","earned":true,"lessonKey":"l1","earnedAt":"2026-12-31T10:00:00.000Z","bestCorrect":11},{"id":"quiz_cycle_1","name":"Temas Panorâmicos","hint":"Conclua os quizzes do Ciclo 1."}],"quizPoints":196}}
         """
         let dto = try NativeAPIClient.decodePublicProfile(data: Data(json.utf8))
         XCTAssertEqual(dto.quizPoints, 196)
         XCTAssertEqual(dto.quizBadges.map(\.id), ["quiz_l1", "quiz_cycle_1"])
         XCTAssertEqual(dto.quizBadges.first?.name, "O conselho de Deus")
+        XCTAssertEqual(dto.quizBadges.first?.earned, true)
+        XCTAssertEqual(dto.quizBadges.first?.lessonKey, "l1")
+        XCTAssertEqual(dto.quizBadges.first?.earnedAt, "2026-12-31T10:00:00.000Z")
+        XCTAssertEqual(dto.quizBadges.first?.bestCorrect, 11)
+        // Older/minimal payloads keep decoding: missing fields read as unearned.
+        XCTAssertEqual(dto.quizBadges.last?.earned, false)
+        XCTAssertNil(dto.quizBadges.last?.lessonKey)
+        XCTAssertNil(dto.quizBadges.last?.bestCorrect)
     }
 
-    func testPublicProfileScreen_showsBadgeShelf() {
+    func testPublicProfileScreen_showsBadgeGrid() {
         let person = NativeAPIClient.LinkPersonDTO(
             userId: "u1", handle: "ana", firstName: "Ana", lastName: "Silva",
             avatarId: "book", avatarUrl: ""
@@ -162,7 +170,16 @@ final class PublicProfileTests: XCTestCase {
         vc.loadViewIfNeeded()
         vc.testing_apply(person: person)
         vc.testing_applyBadges(
-            [NativeAPIClient.PublicBadgeDTO(id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.")],
+            [
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.",
+                    earned: true, lessonKey: "l1"
+                ),
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_l2", name: "A Bíblia", hint: "Conclua o quiz da Lição 2.",
+                    earned: false, lessonKey: "l2"
+                ),
+            ],
             points: 96
         )
 
@@ -173,15 +190,20 @@ final class PublicProfileTests: XCTestCase {
             }
             return nil
         }
-        XCTAssertNotNil(find("profile.badge.quiz_l1", in: vc.view), "earned badge renders a shelf row")
+        XCTAssertNotNil(find("profile.badgeGrid", in: vc.view), "badges render as a grid, not rows")
+        XCTAssertNotNil(find("profile.badge.quiz_l1", in: vc.view), "earned badge renders a grid card")
+        XCTAssertNotNil(find("profile.badge.quiz_l2", in: vc.view), "unearned badge still renders (dimmed)")
+        XCTAssertEqual(find("profile.badge.quiz_l1", in: vc.view)?.alpha ?? -1, 1, accuracy: 0.001)
+        XCTAssertEqual(find("profile.badge.quiz_l2", in: vc.view)?.alpha ?? 1, 0.45, accuracy: 0.001, "unearned badges are dimmed but legible")
         XCTAssertNotNil(find("profile.quizPoints", in: vc.view), "quiz points total renders next to the badges")
         let pointsLabel = find("profile.quizPoints", in: vc.view) as? UILabel
         XCTAssertEqual(pointsLabel?.text, String(localized: "Pontos do quiz: \(96)"))
     }
 }
 
-/// The signed-in Perfil tab carries the same Selos shelf as the public
-/// profile (Beto looked for his badges there and found nothing).
+/// The signed-in Perfil tab carries the same Selos badge grid as the
+/// public profile (Beto looked for his badges there and found nothing),
+/// behind the Selos | Amigos internal tabs.
 @MainActor
 final class ProfileQuizShelfTests: XCTestCase {
     override func setUp() {
@@ -200,12 +222,6 @@ final class ProfileQuizShelfTests: XCTestCase {
         vc.view.subviews.compactMap { $0 as? UITableView }.first!
     }
 
-    private func selosSection(of vc: ProfileViewController, in table: UITableView) -> Int {
-        (0..<vc.numberOfSections(in: table)).first {
-            vc.tableView(table, titleForHeaderInSection: $0) == String(localized: "Selos")
-        } ?? -1
-    }
-
     private func find(_ id: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == id { return view }
         for sub in view.subviews {
@@ -214,31 +230,38 @@ final class ProfileQuizShelfTests: XCTestCase {
         return nil
     }
 
-    func testOwnProfile_showsSelosSectionWithPointsAndBadgeRows() {
+    func testOwnProfile_selosTabShowsPointsAndBadgeGrid() {
         let vc = ProfileViewController()
         vc.loadViewIfNeeded()
         let table = table(of: vc)
         vc.testing_applyQuizShelf(
             [
-                NativeAPIClient.PublicBadgeDTO(id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1."),
-                NativeAPIClient.PublicBadgeDTO(id: "quiz_cycle_1", name: "Temas Panorâmicos", hint: "Conclua os quizzes do Ciclo 1."),
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.",
+                    earned: true, lessonKey: "l1"
+                ),
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_cycle_1", name: "Temas Panorâmicos", hint: "Conclua os quizzes do Ciclo 1.",
+                    earned: false, lessonKey: nil
+                ),
             ],
             points: 196
         )
 
-        let section = selosSection(of: vc, in: table)
-        XCTAssertGreaterThanOrEqual(section, 0, "signed-in Perfil gains a Selos section")
-        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: section), 3, "points row + one row per badge")
+        XCTAssertEqual(vc.numberOfSections(in: table), 1, "Selos tab is a single section")
+        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: 0), 2, "points row + grid row")
 
-        let pointsCell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: section))
+        let pointsCell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        XCTAssertEqual(pointsCell.accessibilityIdentifier, "perfil.quizPoints")
         XCTAssertEqual(
             (pointsCell.contentConfiguration as? UIListContentConfiguration)?.text,
             String(localized: "Pontos do quiz: \(196)")
         )
-        let badgeCell = vc.tableView(table, cellForRowAt: IndexPath(row: 1, section: section))
-        XCTAssertNotNil(find("profile.badge.quiz_l1", in: badgeCell), "badge row reuses the public shelf row")
-        let cycleCell = vc.tableView(table, cellForRowAt: IndexPath(row: 2, section: section))
-        XCTAssertNotNil(find("profile.badge.quiz_cycle_1", in: cycleCell))
+        let gridCell = vc.tableView(table, cellForRowAt: IndexPath(row: 1, section: 0))
+        XCTAssertNotNil(find("profile.badgeGrid", in: gridCell), "own profile reuses the badge grid")
+        XCTAssertNotNil(find("profile.badge.quiz_l1", in: gridCell))
+        XCTAssertNotNil(find("profile.badge.quiz_cycle_1", in: gridCell))
+        XCTAssertEqual(find("profile.badge.quiz_cycle_1", in: gridCell)?.alpha ?? 1, 0.45, accuracy: 0.001)
     }
 
     func testOwnProfile_emptyShelfShowsHintRow() {
@@ -247,15 +270,60 @@ final class ProfileQuizShelfTests: XCTestCase {
         let table = table(of: vc)
         vc.testing_applyQuizShelf([], points: 0)
 
-        let section = selosSection(of: vc, in: table)
-        XCTAssertGreaterThanOrEqual(section, 0, "Selos section renders even before any badge")
-        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: section), 1)
-        let cell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: section))
+        XCTAssertEqual(vc.numberOfSections(in: table), 1)
+        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: 0), 1)
+        let cell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
         let config = cell.contentConfiguration as? UIListContentConfiguration
         XCTAssertEqual(config?.text, String(localized: "Nenhum selo ainda"))
         XCTAssertEqual(
             config?.secondaryText,
             String(localized: "Conclua um quiz de lição do Ciclo 1 para ganhar o primeiro selo.")
         )
+    }
+
+    func testOwnProfile_barButtonsOpenSettingsAndAccount() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let items = vc.navigationItem.rightBarButtonItems ?? []
+        XCTAssertEqual(items.count, 2, "signed-in Perfil shows gear (Configuração) + person (Conta)")
+        XCTAssertEqual(
+            Set(items.compactMap(\.accessibilityIdentifier)),
+            Set(["perfil.openSettings", "perfil.openAccount"])
+        )
+    }
+
+    func testOwnProfile_amigosTabListsFriends() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+        let friend = NativeAPIClient.LinkPersonDTO(
+            userId: "u2", handle: "ana", firstName: "Ana", lastName: "Silva",
+            avatarId: "book", avatarUrl: ""
+        )
+        vc.testing_applyFriends(friends: [friend], incoming: [], outgoing: [])
+        vc.testing_selectTab(index: 1)
+
+        // Sections: search entry + friends.
+        XCTAssertEqual(vc.numberOfSections(in: table), 2)
+        XCTAssertEqual(vc.tableView(table, titleForHeaderInSection: 1), String(localized: "Amigos"))
+        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: 1), 1)
+        let cell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
+        let config = cell.contentConfiguration as? UIListContentConfiguration
+        XCTAssertEqual(config?.text, "Ana Silva")
+        XCTAssertEqual(config?.secondaryText, "@ana")
+        XCTAssertEqual(cell.accessoryType, .disclosureIndicator, "tap pushes the friend's public profile")
+    }
+
+    func testOwnProfile_amigosTabEmptyState() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+        vc.testing_applyFriends(friends: [], incoming: [], outgoing: [])
+        vc.testing_selectTab(index: 1)
+
+        XCTAssertEqual(vc.numberOfSections(in: table), 2)
+        let cell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
+        let config = cell.contentConfiguration as? UIListContentConfiguration
+        XCTAssertEqual(config?.text, String(localized: "Nenhum amigo ainda"))
     }
 }

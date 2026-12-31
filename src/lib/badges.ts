@@ -171,3 +171,86 @@ export function quizBadgesEarned(
   }
   return out;
 }
+
+/** One fund_quiz_progress fact (a single user+lesson+locale row). */
+export type QuizProgressFact = {
+  lessonKey: string;
+  completed: boolean;
+  /** ISO timestamp of the first completion, when recorded. */
+  completedAt: string | null;
+  /** Best correct answers ever scored on the lesson (of 12). */
+  bestCorrect: number;
+};
+
+/** One cell of the profile badge grid: every quiz badge, earned or not. */
+export type QuizBadgeGridEntry = {
+  id: BadgeId;
+  /** Lesson the badge belongs to; null for the cycle badge. */
+  lessonKey: string | null;
+  earned: boolean;
+  /** When the badge was earned (ISO); null while unearned. For the cycle
+   * badge, the moment the last lesson of the cycle was completed. */
+  earnedAt: string | null;
+  /** Best correct answers behind the badge; null while unearned. For the
+   * cycle badge, the sum of the cycle lessons' bests. */
+  bestCorrect: number | null;
+};
+
+/**
+ * The full badge grid for a profile: one entry per quiz lesson badge plus
+ * the cycle badge, ALWAYS present (unearned entries are dimmed client-side).
+ * Facts are the user's server-scored progress rows (one per locale — they
+ * are aggregated here: best score wins, earliest completion dates the
+ * badge). Pure derivation, same trust rules as quizBadgesEarned.
+ */
+export function quizBadgeGrid(
+  facts: Iterable<QuizProgressFact>,
+  cycle1LessonKeys: readonly string[],
+): QuizBadgeGridEntry[] {
+  const byLesson = new Map<string, { completed: boolean; completedAt: string | null; bestCorrect: number }>();
+  for (const fact of facts) {
+    const prev = byLesson.get(fact.lessonKey);
+    let completedAt = prev?.completedAt ?? null;
+    if (fact.completed && fact.completedAt && (!completedAt || fact.completedAt < completedAt)) {
+      completedAt = fact.completedAt;
+    }
+    byLesson.set(fact.lessonKey, {
+      completed: (prev?.completed ?? false) || fact.completed,
+      completedAt,
+      bestCorrect: Math.max(prev?.bestCorrect ?? 0, fact.bestCorrect),
+    });
+  }
+
+  const out: QuizBadgeGridEntry[] = [];
+  for (const [lessonKey, badgeId] of Object.entries(QUIZ_LESSON_BADGE_BY_LESSON)) {
+    const agg = byLesson.get(lessonKey);
+    const earned = agg?.completed ?? false;
+    out.push({
+      id: badgeId,
+      lessonKey,
+      earned,
+      earnedAt: earned ? agg?.completedAt ?? null : null,
+      bestCorrect: earned ? agg?.bestCorrect ?? 0 : null,
+    });
+  }
+
+  const cycleAggs = cycle1LessonKeys.map((key) => byLesson.get(key));
+  const cycleEarned =
+    cycle1LessonKeys.length > 0 && cycleAggs.every((agg) => agg?.completed === true);
+  out.push({
+    id: QUIZ_CYCLE_1_BADGE_ID,
+    lessonKey: null,
+    earned: cycleEarned,
+    earnedAt: cycleEarned
+      ? cycleAggs.reduce<string | null>(
+          (latest, agg) =>
+            agg?.completedAt && (!latest || agg.completedAt > latest) ? agg.completedAt : latest,
+          null,
+        )
+      : null,
+    bestCorrect: cycleEarned
+      ? cycleAggs.reduce((sum, agg) => sum + (agg?.bestCorrect ?? 0), 0)
+      : null,
+  });
+  return out;
+}
