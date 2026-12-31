@@ -3083,6 +3083,29 @@
         }
       }
     },
+    "Conclua um quiz de lição do Ciclo 1 para ganhar o primeiro selo.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conclua um quiz de lição do Ciclo 1 para ganhar o primeiro selo."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete a Cycle 1 lesson quiz to earn your first badge."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completa un cuestionario de lección del Ciclo 1 para ganar tu primera insignia."
+          }
+        }
+      }
+    },
     "Conectado": {
       "extractionState": "manual",
       "localizations": {
@@ -8209,6 +8232,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ningún resultado."
+          }
+        }
+      }
+    },
+    "Nenhum selo ainda": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum selo ainda"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No badges yet"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aún no hay insignias"
           }
         }
       }

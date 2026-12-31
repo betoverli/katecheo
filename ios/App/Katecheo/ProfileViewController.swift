@@ -4,6 +4,7 @@ import UIKit
 final class ProfileViewController: UIViewController, UITableViewDelegate, UITableViewDataSource {
     private enum Section: Int, CaseIterable {
         case preferences
+        case badges
         case account
         case guest
     }
@@ -43,6 +44,11 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     private let refreshGate = KCRefreshGate()
     private var me: NativeAPIClient.MeDTO?
     private var loadError: String?
+    /// Own quiz shelf (Selos section): the same server-derived badges and
+    /// points the public profile shows, fetched via the public-profile
+    /// payload for `me` (the server derives them from quiz progress).
+    private var quizBadges: [NativeAPIClient.PublicBadgeDTO] = []
+    private var quizPoints: Int = 0
     private let headerStack = UIStackView()
     private let avatarView = UIImageView()
     private let nameLabel = UILabel()
@@ -207,6 +213,8 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             guard NativeAPIClient.hasBearer else {
                 me = nil
                 loadError = nil
+                quizBadges = []
+                quizPoints = 0
                 LocalSessionCache.clearMe()
                 updateHeader()
                 tableView.reloadData()
@@ -226,6 +234,8 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             } catch NativeAPIClient.APIError.unauthorized {
                 // Only real auth failure clears session — never a transport error.
                 me = nil
+                quizBadges = []
+                quizPoints = 0
                 LocalSessionCache.clearMe()
                 loadError = String(localized: "Sessão expirada.")
             } catch {
@@ -235,10 +245,34 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
                 LocalSessionCache.showOfflineHint = true
                 loadError = me == nil ? error.localizedDescription : nil
             }
+            if let me {
+                await loadQuizShelf(userId: me.id)
+            }
             updateHeader()
             tableView.reloadData()
             layoutHeader()
         }
+    }
+
+    /// Fetch the signed-in user's own quiz shelf through the public-profile
+    /// payload (the server handles `self` and derives badges/points from
+    /// fund_quiz_progress — nothing is computed or trusted client-side).
+    /// Soft-fails: a shelf read error keeps whatever is already on screen.
+    private func loadQuizShelf(userId: String) async {
+        do {
+            let profile = try await NativeAPIClient.getPublicProfile(userId: userId)
+            quizBadges = profile.quizBadges
+            quizPoints = profile.quizPoints
+        } catch {
+            // Keep the previous shelf; the profile itself must never break.
+        }
+    }
+
+    /// Test seam — apply a quiz shelf fixture without network.
+    func testing_applyQuizShelf(_ badges: [NativeAPIClient.PublicBadgeDTO], points: Int) {
+        quizBadges = badges
+        quizPoints = points
+        tableView.reloadData()
     }
 
     private func updateHeader() {
@@ -292,16 +326,30 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
 
     private func sectionKind(at section: Int) -> Section {
         if !signedIn { return .guest }
-        return section == 0 ? .preferences : .account
+        switch section {
+        case Section.preferences.rawValue: return .preferences
+        case Section.badges.rawValue: return .badges
+        default: return .account
+        }
     }
 
     func numberOfSections(in tableView: UITableView) -> Int {
-        signedIn ? 2 : 1
+        signedIn ? 3 : 1
+    }
+
+    /// Selos rows: a points row (when the user has points) plus one row per
+    /// badge — or a single hint row while no badge was earned. The section
+    /// always renders for a signed-in user, like Preferências/Conta, with
+    /// the hint standing in for content (same pattern as the Avisos row's
+    /// "Configurar alertas" placeholder).
+    private var quizShelfRowCount: Int {
+        quizBadges.isEmpty ? 1 : (quizPoints > 0 ? 1 : 0) + quizBadges.count
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch sectionKind(at: section) {
         case .preferences: return PrefRow.allCases.count
+        case .badges: return quizShelfRowCount
         case .account: return AccountRow.allCases.count
         case .guest: return GuestRow.allCases.count
         }
@@ -310,6 +358,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch sectionKind(at: section) {
         case .preferences: return String(localized: "Preferências")
+        case .badges: return String(localized: "Selos")
         case .account: return String(localized: "Conta")
         case .guest: return nil
         }
@@ -326,14 +375,53 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         return nil
     }
 
+    /// Tag of the embedded quiz-badge row view inside a reused cell.
+    private static let badgeRowViewTag = 7_101
+
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
         var config = cell.defaultContentConfiguration()
         cell.accessoryType = .disclosureIndicator
         cell.selectionStyle = .default
         cell.accessoryView = nil
+        // A reused badge cell carries an embedded shelf row view; drop it so
+        // no other row inherits it.
+        cell.contentView.viewWithTag(Self.badgeRowViewTag)?.removeFromSuperview()
 
         switch sectionKind(at: indexPath.section) {
+        case .badges:
+            cell.accessoryType = .none
+            cell.selectionStyle = .none
+            if quizBadges.isEmpty {
+                config.text = String(localized: "Nenhum selo ainda")
+                config.secondaryText = String(localized: "Conclua um quiz de lição do Ciclo 1 para ganhar o primeiro selo.")
+                config.image = UIImage(systemName: "rosette")
+                cell.contentConfiguration = config
+                cell.kcApplyThemedGroupedCell()
+                return cell
+            }
+            if quizPoints > 0, indexPath.row == 0 {
+                config.text = String(localized: "Pontos do quiz: \(quizPoints)")
+                config.textProperties.color = .secondaryLabel
+                cell.contentConfiguration = config
+                cell.accessibilityIdentifier = "perfil.quizPoints"
+                cell.kcApplyThemedGroupedCell()
+                return cell
+            }
+            let badge = quizBadges[indexPath.row - (quizPoints > 0 ? 1 : 0)]
+            cell.contentConfiguration = nil
+            let rowView = PublicProfileViewController.quizBadgeRow(badge)
+            rowView.tag = Self.badgeRowViewTag
+            rowView.translatesAutoresizingMaskIntoConstraints = false
+            cell.contentView.addSubview(rowView)
+            NSLayoutConstraint.activate([
+                rowView.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
+                rowView.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
+                rowView.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: KCDesign.Space.sm),
+                rowView.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -KCDesign.Space.sm),
+            ])
+            cell.kcApplyThemedGroupedCell()
+            return cell
         case .guest:
             guard let row = GuestRow(rawValue: indexPath.row) else { break }
             switch row {
@@ -441,6 +529,8 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             case .signIn: presentSignIn()
             case .viewIntro: presentOnboardingReplay()
             }
+        case .badges:
+            break // Shelf rows are informational only.
         case .preferences:
             guard let row = PrefRow(rawValue: indexPath.row) else { return }
             if row == .viewIntro {
