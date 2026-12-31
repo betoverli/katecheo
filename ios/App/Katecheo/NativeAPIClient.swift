@@ -3038,3 +3038,132 @@ extension ISO8601DateFormatter {
         return f
     }()
 }
+
+// MARK: - Fundamentos lesson quiz (board idea #6 — pilot)
+
+extension NativeAPIClient {
+    /// One quiz card as the client may see it BEFORE answering: the payload
+    /// never carries the correct index or the justification (the server
+    /// reveals both only after the attempt is submitted).
+    struct FundamentosQuizQuestionDTO: Codable, Equatable {
+        var prompt: String
+        var options: [String]
+        var blockIndex: Int
+        var ref: String?
+        var difficulty: String
+    }
+
+    struct FundamentosQuizDTO: Codable, Equatable {
+        var ok: Bool?
+        var lessonKey: String
+        var locale: String
+        /// "pilot" (draft questions on a pilot-cycle lesson) or "published".
+        var status: String
+        var questions: [FundamentosQuizQuestionDTO]
+    }
+
+    struct FundamentosQuizRevealDTO: Codable, Equatable {
+        var correct: Bool
+        var correctIndex: Int
+        var justification: String
+    }
+
+    struct FundamentosQuizProgressDTO: Codable, Equatable {
+        var lessonKey: String
+        var locale: String
+        var bestCorrect: Int
+        var bestPoints: Int
+        var attempts: Int
+        var completed: Bool
+    }
+
+    struct FundamentosQuizAttemptDTO: Codable, Equatable {
+        var ok: Bool?
+        var lessonKey: String
+        var locale: String
+        var correctCount: Int
+        var points: Int
+        var completed: Bool
+        var perQuestion: [FundamentosQuizRevealDTO]
+        var progress: FundamentosQuizProgressDTO
+    }
+
+    struct FundamentosQuizProgressResponseDTO: Codable, Equatable {
+        var ok: Bool?
+        var lessons: [FundamentosQuizProgressDTO]
+        var totalPoints: Int
+    }
+
+    static func decodeFundamentosQuiz(data: Data) throws -> FundamentosQuizDTO {
+        guard let decoded = try? JSONDecoder().decode(FundamentosQuizDTO.self, from: data),
+              decoded.ok != false
+        else { throw APIError.decoding }
+        return decoded
+    }
+
+    static func decodeFundamentosQuizAttempt(data: Data) throws -> FundamentosQuizAttemptDTO {
+        guard let decoded = try? JSONDecoder().decode(FundamentosQuizAttemptDTO.self, from: data),
+              decoded.ok != false
+        else { throw APIError.decoding }
+        return decoded
+    }
+
+    static func decodeFundamentosQuizProgress(data: Data) throws -> FundamentosQuizProgressResponseDTO {
+        guard let decoded = try? JSONDecoder().decode(FundamentosQuizProgressResponseDTO.self, from: data),
+              decoded.ok != false
+        else { throw APIError.decoding }
+        return decoded
+    }
+
+    /// Public quiz questions for a lesson (no sign-in needed, like the
+    /// lesson itself). The first request for a pilot lesson generates the
+    /// quiz server-side, so it gets the generous timeout.
+    static func fetchFundamentosQuiz(
+        lessonKey: String,
+        locale: String = AppLocale.apiCode
+    ) async throws -> FundamentosQuizDTO {
+        let encoded = lessonKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? lessonKey
+        var request = try publicRequest(
+            path: "api/native/v1/fundamentos/lessons/\(encoded)/quiz",
+            query: [URLQueryItem(name: "locale", value: locale)]
+        )
+        request.timeoutInterval = 120
+        let (status, data) = try await perform(request)
+        guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
+        return try decodeFundamentosQuiz(data: data)
+    }
+
+    /// Score an attempt on the server (it owns the answer key) and persist
+    /// it under the signed-in user. `answers` = chosen option per question.
+    static func submitFundamentosQuizAttempt(
+        lessonKey: String,
+        answers: [Int?],
+        locale: String = AppLocale.apiCode
+    ) async throws -> FundamentosQuizAttemptDTO {
+        let encoded = lessonKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? lessonKey
+        let payload: [String: Any] = [
+            "answers": answers.map { $0 as Any? ?? NSNull() },
+            "locale": locale,
+        ]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        var request = try authorizedRequest(
+            path: "api/native/v1/fundamentos/lessons/\(encoded)/quiz/attempts",
+            method: "POST",
+            body: body
+        )
+        request.timeoutInterval = 60
+        let (status, data) = try await perform(request)
+        try throwIfUnauthorized(status)
+        guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
+        return try decodeFundamentosQuizAttempt(data: data)
+    }
+
+    /// Per-lesson quiz progress + points total of the signed-in user.
+    static func fetchFundamentosQuizProgress() async throws -> FundamentosQuizProgressResponseDTO {
+        let request = try authorizedRequest(path: "api/native/v1/fundamentos/quiz/progress", method: "GET")
+        let (status, data) = try await perform(request)
+        try throwIfUnauthorized(status)
+        guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
+        return try decodeFundamentosQuizProgress(data: data)
+    }
+}

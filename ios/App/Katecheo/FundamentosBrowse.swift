@@ -1076,6 +1076,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
     private var pdfCard: FundamentosCardControl?
     private var pdfCardContent: FundamentosMaterialCardView?
     private var shareCard: FundamentosCardControl?
+    private var quizCardContent: FundamentosMaterialCardView?
     private var previewURL: URL?
     private var pdfTask: Task<Void, Never>?
 
@@ -1122,6 +1123,7 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         FundamentosNavBar.settleInlineBarAfterTransition(for: self)
+        refreshQuizProgress()
     }
 
     // MARK: Layout
@@ -1261,6 +1263,21 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             symbol: "sparkle.magnifyingglass",
             id: "fundamentos.lesson.ask"
         ) { [weak self] in self?.ask() })
+        // Quiz pilot (board idea #6): Ciclo 1 lessons only — the server
+        // serves draft quizzes for pilot cycles; other cycles arrive in
+        // later phases, so the card stays hidden there for now.
+        if lesson.cycleNumber == 1 {
+            let quizContent = FundamentosMaterialCardView(
+                title: FundamentosL10n.s("Quiz da lição"),
+                subtitle: FundamentosL10n.s("Teste o que você aprendeu"),
+                symbol: "rectangle.stack"
+            )
+            let quiz = FundamentosCardControl(content: quizContent) { [weak self] in self?.openQuiz() }
+            quiz.accessibilityLabel = quizContent.accessibilitySummary
+            quiz.accessibilityIdentifier = "fundamentos.lesson.quiz"
+            quizCardContent = quizContent
+            tiles.append(quiz)
+        }
         if !tiles.isEmpty {
             stack.addArrangedSubview(FundamentosCardGrid.make(
                 cards: tiles,
@@ -1363,6 +1380,50 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             return
         }
         push()
+    }
+
+    /// Quiz entry: points and progress belong to an account, so it takes
+    /// the same sign-in gate as "ask about this lesson".
+    private func openQuiz() {
+        KCHaptics.light()
+        let push: () -> Void = { [weak self] in
+            guard let self else { return }
+            let quiz = FundamentosQuizViewController(lesson: lesson)
+            quiz.testing_disableAutoState = self.testing_disableAutoState
+            self.navigationController?.pushViewController(quiz, animated: true)
+        }
+        guard NativeAPIClient.hasBearer || testing_disableAutoState else {
+            let signIn = NativeSignInViewController()
+            signIn.onSignedIn = {
+                NotificationCenter.default.post(name: .nativeSessionDidChange, object: nil)
+                push()
+            }
+            let nav = UINavigationController(rootViewController: signIn)
+            nav.modalPresentationStyle = .fullScreen
+            present(nav, animated: true)
+            return
+        }
+        push()
+    }
+
+    /// The quiz card subtitle mirrors the server-side progress (best score,
+    /// completion) whenever the lesson screen comes back into view.
+    private func refreshQuizProgress() {
+        guard let content = quizCardContent,
+              NativeAPIClient.hasBearer, !testing_disableAutoState
+        else { return }
+        let key = lesson.lessonKey
+        Task { @MainActor [weak self] in
+            guard let progress = try? await NativeAPIClient.fetchFundamentosQuizProgress(),
+                  let self,
+                  let row = progress.lessons.first(where: { $0.lessonKey == key })
+            else { return }
+            if row.completed {
+                content.setSubtitle(FundamentosL10n.s("Concluído · \(row.bestCorrect) de 12 · \(row.bestPoints) pts"))
+            } else if row.attempts > 0 {
+                content.setSubtitle(FundamentosL10n.s("Melhor: \(row.bestCorrect) de 12"))
+            }
+        }
     }
 
     private func setPDFBusy(_ busy: Bool) {

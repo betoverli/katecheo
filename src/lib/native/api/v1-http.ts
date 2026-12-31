@@ -226,6 +226,16 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
       return respond(result.body, 200, headers);
     }
 
+    // Public lesson quiz (no bearer — same public content as the lesson;
+    // the payload never carries the answer key, and generation is bounded
+    // server-side). Attempts/progress are per-user and dispatched below.
+    if (route.kind === "fundamentos-quiz") {
+      const fundApi = await import("./v1-fundamentos.server");
+      const url = new URL(request.url);
+      const result = await fundApi.getFundamentosQuiz(route.lessonKey, url.searchParams.get("locale"));
+      return respond(result.body, result.status, { "Cache-Control": "no-store" });
+    }
+
     // Public reading plans catalog (same data as /api/plans).
     if (route.kind === "plans") {
       const plansApi = await import("./v1-plans.server");
@@ -937,9 +947,20 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
       route.kind === "fundamentos-ask" ||
       route.kind === "fundamentos-status" ||
       route.kind === "fundamentos-conversations" ||
-      route.kind === "fundamentos-conversation"
+      route.kind === "fundamentos-conversation" ||
+      route.kind === "fundamentos-quiz-attempts" ||
+      route.kind === "fundamentos-quiz-progress"
     ) {
       const fundApi = await import("./v1-fundamentos.server");
+      if (route.kind === "fundamentos-quiz-progress") {
+        return respond(await fundApi.getFundamentosQuizProgress(user.id), 200, { "Cache-Control": "no-store" });
+      }
+      if (route.kind === "fundamentos-quiz-attempts") {
+        const payload = await readAndParse(request, fundApi.fundamentosQuizAttemptSchema, respond);
+        if (payload instanceof Response) return payload;
+        const result = await fundApi.submitFundamentosQuizAttempt(user.id, route.lessonKey, payload);
+        return respond(result.body, result.status, { "Cache-Control": "no-store" });
+      }
       if (route.kind === "fundamentos-status") {
         return respond(await fundApi.fundamentosStatusForUser(user.id), 200, { "Cache-Control": "no-store" });
       }

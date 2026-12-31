@@ -29,6 +29,13 @@ import {
   listConversations,
   loadTurns,
 } from "@/lib/fundamentos/conversations.server";
+import { QUIZ_QUESTIONS_PER_LESSON } from "@/lib/fundamentos/quiz";
+import {
+  ensureLessonQuiz,
+  quizProgressForUser,
+  quizPublicPayload,
+  recordQuizAttempt,
+} from "@/lib/fundamentos/quiz.server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -536,4 +543,84 @@ export async function fundamentosLesson(
     console.error("[fundamentos] lesson failed", error);
     return { status: 503, body: { ok: false, error: "lesson_unavailable" } };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Lesson quiz (board idea #6 — pilot: Ciclo 1, pt)
+// ---------------------------------------------------------------------------
+
+export const fundamentosQuizAttemptSchema = z.object({
+  /** Chosen option index per question, in order; null (or -1) = unanswered. */
+  answers: z.array(z.number().int().min(-1).max(3).nullable()).length(QUIZ_QUESTIONS_PER_LESSON),
+  locale: z.string().max(32).optional(),
+});
+
+/**
+ * Public quiz for a lesson: the questions WITHOUT the answer key (the
+ * server scores attempts). Generates + stores the quiz on first request
+ * when missing — bounded exactly like lesson translation (stored once,
+ * daily generation quota). Drafts are served only for pilot-cycle
+ * lessons, flagged `status: "pilot"`; published quizzes serve anywhere.
+ */
+export async function getFundamentosQuiz(
+  lessonKeyRaw: string,
+  localeRaw?: string | null,
+): Promise<{ status: number; body: unknown }> {
+  const parsed = fundLessonKeySchema.safeParse(lessonKeyRaw);
+  if (!parsed.success) return { status: 404, body: { ok: false, error: "lesson_not_found" } };
+  const locale = normalizeFundLocale(localeRaw);
+  try {
+    const sql = await getSql();
+    const ensured = await ensureLessonQuiz(sql, parsed.data, locale);
+    if (!ensured) return { status: 404, body: { ok: false, error: "quiz_unavailable" } };
+    return { status: 200, body: quizPublicPayload(ensured, parsed.data, locale) };
+  } catch (error) {
+    console.error("[fundamentos] quiz fetch failed", error);
+    return { status: 503, body: { ok: false, error: "quiz_unavailable" } };
+  }
+}
+
+/** Score + persist an attempt for the signed-in user; reveals the key only now. */
+export async function submitFundamentosQuizAttempt(
+  userId: string,
+  lessonKeyRaw: string,
+  payload: z.infer<typeof fundamentosQuizAttemptSchema>,
+): Promise<{ status: number; body: unknown }> {
+  const parsed = fundLessonKeySchema.safeParse(lessonKeyRaw);
+  if (!parsed.success) return { status: 404, body: { ok: false, error: "lesson_not_found" } };
+  const locale = normalizeFundLocale(payload.locale);
+  try {
+    const sql = await getSql();
+    const answers = payload.answers.map((a) => (a === null || a < 0 ? null : a));
+    const result = await recordQuizAttempt(sql, userId, parsed.data, locale, answers);
+    if (!result) return { status: 404, body: { ok: false, error: "quiz_unavailable" } };
+    const { perQuestion, ...rest } = result;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        lessonKey: parsed.data,
+        locale,
+        correctCount: rest.correctCount,
+        points: rest.points,
+        completed: rest.completed,
+        perQuestion: result.reveal.map((r, i) => ({
+          correct: perQuestion[i],
+          correctIndex: r.correctIndex,
+          justification: r.justification,
+        })),
+        progress: rest.progress,
+      },
+    };
+  } catch (error) {
+    console.error("[fundamentos] quiz attempt failed", error);
+    return { status: 503, body: { ok: false, error: "quiz_unavailable" } };
+  }
+}
+
+/** Per-lesson quiz progress + points total for the signed-in user. */
+export async function getFundamentosQuizProgress(userId: string) {
+  const sql = await getSql();
+  const { lessons, totalPoints } = await quizProgressForUser(sql, userId);
+  return { ok: true as const, lessons, totalPoints };
 }

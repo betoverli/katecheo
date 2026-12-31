@@ -1170,6 +1170,100 @@ final class FundamentosScreenTests: XCTestCase {
         try? image.pngData()?.write(to: url, options: .atomic)
         NSLog("fundamentos artifact written: %@", url.path)
     }
+
+    // MARK: - Quiz (board idea #6 — pilot)
+
+    private static let quizJSON = """
+    {"ok":true,"lessonKey":"L1","locale":"pt","status":"pilot","questions":[
+      {"prompt":"Segundo a lição, o que é o conselho de Deus?","options":["A amplitude dos pensamentos de Deus","Um conjunto de regras humanas","A opinião dos líderes","Um tema só do Antigo Testamento"],"blockIndex":11,"ref":null,"difficulty":"easy"},
+      {"prompt":"Qual salmo mostra a grandeza dos pensamentos de Deus?","options":["Salmo 1","Salmo 23","Salmo 139","Salmo 90"],"blockIndex":7,"ref":"Sl 139","difficulty":"easy"}
+    ]}
+    """
+
+    private func quizFixture(questionCount: Int = 12) -> FundamentosQuizDTO {
+        FundamentosQuizDTO(
+            ok: true,
+            lessonKey: "L1",
+            locale: "pt",
+            status: "pilot",
+            questions: (0..<questionCount).map { i in
+                NativeAPIClient.FundamentosQuizQuestionDTO(
+                    prompt: "Pergunta \(i + 1) sobre o ensino da lição?",
+                    options: ["Alternativa A", "Alternativa B", "Alternativa C", "Alternativa D"],
+                    blockIndex: i,
+                    ref: i == 0 ? "Mt 28:18-20" : nil,
+                    difficulty: "medium"
+                )
+            }
+        )
+    }
+
+    func testQuiz_decodeContract() throws {
+        let dto = try NativeAPIClient.decodeFundamentosQuiz(data: Data(Self.quizJSON.utf8))
+        XCTAssertEqual(dto.status, "pilot")
+        XCTAssertEqual(dto.questions.count, 2)
+        XCTAssertEqual(dto.questions[1].ref, "Sl 139")
+        // The pre-attempt payload must not carry an answer key: decoding a
+        // payload that includes one still exposes no correctIndex property.
+        XCTAssertThrowsError(try NativeAPIClient.decodeFundamentosQuiz(data: Data("{\"ok\":false}".utf8)))
+
+        let attemptJSON = """
+        {"ok":true,"lessonKey":"L1","locale":"pt","correctCount":9,"points":96,"completed":true,
+         "perQuestion":[{"correct":true,"correctIndex":0,"justification":"Porque a lição define assim."}],
+         "progress":{"lessonKey":"L1","locale":"pt","bestCorrect":9,"bestPoints":96,"attempts":1,"completed":true}}
+        """
+        let attempt = try NativeAPIClient.decodeFundamentosQuizAttempt(data: Data(attemptJSON.utf8))
+        XCTAssertEqual(attempt.correctCount, 9)
+        XCTAssertTrue(attempt.completed)
+        XCTAssertEqual(attempt.perQuestion[0].correctIndex, 0)
+        XCTAssertEqual(attempt.progress.bestPoints, 96)
+
+        let progressJSON = """
+        {"ok":true,"lessons":[{"lessonKey":"L1","locale":"pt","bestCorrect":9,"bestPoints":96,"attempts":1,"completed":true}],"totalPoints":96}
+        """
+        let progress = try NativeAPIClient.decodeFundamentosQuizProgress(data: Data(progressJSON.utf8))
+        XCTAssertEqual(progress.totalPoints, 96)
+        XCTAssertEqual(progress.lessons.first?.completed, true)
+    }
+
+    func testQuiz_lessonScreenShowsQuizCardOnlyForPilotCycle() throws {
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        let catalog = try decodeCatalog()
+        let pilot = FundamentosLessonViewController(lesson: catalog.cycles[0].lessons[0])
+        pilot.testing_disableAutoState = true
+        pilot.loadViewIfNeeded()
+        let card = Self.find("fundamentos.lesson.quiz", in: pilot.view)
+        XCTAssertNotNil(card, "Ciclo 1 lessons carry the quiz card in the pilot")
+        XCTAssertTrue(card is FundamentosCardControl, "quiz entry reuses the Fundamentos card shell")
+
+        let later = FundamentosLessonViewController(lesson: catalog.cycles[1].lessons[1])
+        later.testing_disableAutoState = true
+        later.loadViewIfNeeded()
+        XCTAssertNil(Self.find("fundamentos.lesson.quiz", in: later.view), "non-pilot cycles have no quiz card yet")
+    }
+
+    func testQuiz_cardFlowRendersAndAdvances() throws {
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        let catalog = try decodeCatalog()
+        let quiz = FundamentosQuizViewController(lesson: catalog.cycles[0].lessons[0])
+        quiz.testing_disableAutoState = true
+        quiz.testing_show(quiz: quizFixture())
+        quiz.view.layoutIfNeeded()
+        XCTAssertNotNil(Self.find("fundamentos.quiz.prompt", in: quiz.view))
+        XCTAssertNotNil(Self.find("fundamentos.quiz.ref", in: quiz.view), "first card carries a reference pill")
+        let progress = try XCTUnwrap(Self.find("fundamentos.quiz.progress", in: quiz.view) as? UILabel)
+        XCTAssertTrue(progress.text?.contains("1") ?? false)
+        for i in 0..<4 {
+            XCTAssertNotNil(Self.find("fundamentos.quiz.option.\(i)", in: quiz.view), "option \(i)")
+        }
+        // Tapping an option locks it and deals the next card.
+        let option = try XCTUnwrap(Self.find("fundamentos.quiz.option.0", in: quiz.view) as? FundamentosCardControl)
+        option.sendActions(for: .touchUpInside)
+        quiz.view.layoutIfNeeded()
+        let next = try XCTUnwrap(Self.find("fundamentos.quiz.progress", in: quiz.view) as? UILabel)
+        XCTAssertTrue(next.text?.contains("2") ?? false, "advanced to card 2, got: \(next.text ?? "nil")")
+        XCTAssertNil(Self.find("fundamentos.quiz.ref", in: quiz.view), "second card has no reference pill")
+    }
 }
 
 // CI re-run: iPad chrome UI test flake no run anterior.
