@@ -19,6 +19,7 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import type { Sql } from "@/lib/db";
 import type { Locale } from "@/lib/bible/books";
+import { quizBadgesEarned, type BadgeId } from "@/lib/badges";
 import { consumeQuota } from "@/lib/rate-limit";
 import { fundConfig } from "./config";
 import { readLessonBlocks } from "./blocks-store.server";
@@ -428,6 +429,48 @@ export async function quizProgressForUser(
     if (isUndefinedTable(error)) return { lessons: [], totalPoints: 0 };
     throw error;
   }
+}
+
+export type QuizBadgeStats = {
+  /** Lessons whose quiz the user completed (≥9/12), per fund_quiz_progress. */
+  completedLessonKeys: string[];
+  /** Every lesson key of Ciclo 1 (the cycle badge needs the full set). */
+  cycle1LessonKeys: string[];
+  totalPoints: number;
+};
+
+/**
+ * Facts behind the quiz badges and points shown on profiles. Always read
+ * from fund_quiz_progress (server-scored attempts) — badges are derived
+ * from these facts, never stored from a client claim.
+ */
+export async function quizBadgeStatsForUser(sql: Sql, userId: string): Promise<QuizBadgeStats> {
+  const progress = await quizProgressForUser(sql, userId);
+  let cycle1LessonKeys: string[] = [];
+  try {
+    const rows = await sql<{ lesson_key: string }>`
+      select lesson_key from fund_lessons where cycle_number = 1 order by lesson_key`;
+    cycle1LessonKeys = rows.map((r) => r.lesson_key);
+  } catch (error) {
+    if (!isUndefinedTable(error)) throw error;
+  }
+  return {
+    completedLessonKeys: progress.lessons.filter((l) => l.completed).map((l) => l.lessonKey),
+    cycle1LessonKeys,
+    totalPoints: progress.totalPoints,
+  };
+}
+
+/** Quiz badges earned by a user + their quiz points total (profile shelf). */
+export async function quizBadgesForUser(
+  sql: Sql,
+  userId: string,
+): Promise<{ badges: BadgeId[]; totalPoints: number }> {
+  const stats = await quizBadgeStatsForUser(sql, userId);
+  return {
+    badges: quizBadgesEarned(stats.completedLessonKeys, stats.cycle1LessonKeys),
+    totalPoints: stats.totalPoints,
+  };
 }
 
 /** Public (pre-attempt) view of a servable quiz. */

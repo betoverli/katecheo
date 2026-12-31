@@ -5,6 +5,9 @@
 import { getSql, type Sql } from "@/lib/db";
 import { allowRequest } from "@/lib/rate-limit";
 import { noteSpeakerIds, type Note, type Speaker } from "@/lib/notebook";
+import { BADGE_COPY, type BadgeId } from "@/lib/badges";
+import type { Locale } from "@/lib/bible/books";
+import { quizBadgesForUser } from "@/lib/fundamentos/quiz.server";
 import { type NoteDocumentV1 } from "./note-document";
 import { documentFromRow, speakerFromRow } from "./v1.server";
 import { blockedIdsForUser, isEitherBlocked } from "./v1-moderation.server";
@@ -215,9 +218,46 @@ export type NativePeopleHit = NativeLinkPerson & {
   status: "none" | "self" | "incoming" | "outgoing" | "accepted";
 };
 
+/** One earned quiz badge, copy localized server-side for the app locale. */
+export type NativePublicBadge = { id: BadgeId; name: string; hint: string };
+
 export type NativePublicProfile = NativeLinkPerson & {
   status: "none" | "self" | "incoming" | "outgoing" | "accepted";
+  /** Quiz badges derived from the user's server-scored quiz progress. */
+  quizBadges: NativePublicBadge[];
+  /** Sum of the user's best quiz points per lesson. */
+  quizPoints: number;
 };
+
+function normalizeProfileLocale(raw?: string | null): Locale {
+  return raw === "en" || raw === "es" ? raw : "pt";
+}
+
+/**
+ * The profile's quiz shelf facts for a user: badges derived server-side
+ * from fund_quiz_progress (never from a client claim), copy localized.
+ * A quiz read failure degrades to an empty shelf, never a broken profile.
+ */
+async function quizShelfForUser(
+  sql: Sql,
+  userId: string,
+  locale: Locale,
+): Promise<{ quizBadges: NativePublicBadge[]; quizPoints: number }> {
+  try {
+    const { badges, totalPoints } = await quizBadgesForUser(sql, userId);
+    return {
+      quizBadges: badges.map((id) => ({
+        id,
+        name: BADGE_COPY[id].names[locale],
+        hint: BADGE_COPY[id].hints[locale],
+      })),
+      quizPoints: totalPoints,
+    };
+  } catch (error) {
+    console.error("[social] quiz shelf failed", userId, error);
+    return { quizBadges: [], quizPoints: 0 };
+  }
+}
 
 /**
  * Read-only public profile for another user (Amigos → profile).
@@ -226,20 +266,23 @@ export type NativePublicProfile = NativeLinkPerson & {
 export async function getPublicProfileForUser(
   viewerId: string,
   targetUserIdRaw: string,
+  localeRaw?: string | null,
 ): Promise<NativePublicProfile | null> {
   const targetUserId = String(targetUserIdRaw ?? "").trim();
   if (!targetUserId || targetUserId.length > 80) return null;
+  const locale = normalizeProfileLocale(localeRaw);
   if (targetUserId === viewerId) {
-    const self = await prefsById(await getSql(), viewerId);
+    const sql = await getSql();
+    const self = await prefsById(sql, viewerId);
     if (!self) return null;
-    return { ...person(self), status: "self" };
+    return { ...person(self), status: "self", ...(await quizShelfForUser(sql, viewerId, locale)) };
   }
   const sql = await getSql();
   if (await isEitherBlocked(viewerId, targetUserId, sql)) return null;
   const pref = await prefsById(sql, targetUserId);
   if (!pref) return null;
   const status = await pairStatus(sql, viewerId, targetUserId);
-  return { ...person(pref), status };
+  return { ...person(pref), status, ...(await quizShelfForUser(sql, targetUserId, locale)) };
 }
 
 /** Same as web `searchPeople` (handle/name, min 2 chars, shared Neon rate limit). Hides users without a handle (L1). */

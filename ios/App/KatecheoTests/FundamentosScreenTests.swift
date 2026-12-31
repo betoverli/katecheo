@@ -1264,6 +1264,58 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertTrue(next.text?.contains("2") ?? false, "advanced to card 2, got: \(next.text ?? "nil")")
         XCTAssertNil(Self.find("fundamentos.quiz.ref", in: quiz.view), "second card has no reference pill")
     }
+
+    func testQuiz_materialCardAccentWellAndCompletedSeal() {
+        let content = FundamentosMaterialCardView(title: "Quiz", subtitle: nil, symbol: "rectangle.stack")
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        XCTAssertEqual(
+            content.testing_wellBackgroundColor?.resolvedColor(with: light),
+            KCDesign.groupedBackground.resolvedColor(with: light),
+            "material cards start with the neutral grouped well"
+        )
+        content.setWellAccent(true)
+        XCTAssertEqual(
+            content.testing_wellBackgroundColor?.resolvedColor(with: light),
+            KCDesign.accentSoft.resolvedColor(with: light),
+            "the accent treatment is the existing accentSoft token"
+        )
+        XCTAssertEqual(content.testing_currentSymbol, "rectangle.stack")
+        content.setSymbol("checkmark.seal.fill")
+        XCTAssertEqual(content.testing_currentSymbol, "checkmark.seal.fill", "completion swaps the well symbol to the seal check")
+    }
+
+    func testQuiz_lessonScreenQuizCardStandsOut() throws {
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        let catalog = try decodeCatalog()
+        let pilot = FundamentosLessonViewController(lesson: catalog.cycles[0].lessons[0])
+        pilot.testing_disableAutoState = true
+        pilot.loadViewIfNeeded()
+        let card = try XCTUnwrap(Self.find("fundamentos.lesson.quiz", in: pilot.view) as? FundamentosCardControl)
+        let content = try XCTUnwrap(card.subviews.compactMap { $0 as? FundamentosMaterialCardView }.first)
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        XCTAssertEqual(
+            content.testing_wellBackgroundColor?.resolvedColor(with: light),
+            KCDesign.accentSoft.resolvedColor(with: light),
+            "the quiz entry carries the accent well, unlike the neutral material cards"
+        )
+        XCTAssertTrue(
+            content.accessibilitySummary.contains("12 perguntas"),
+            "not-completed subtitle invites play with the question count, got: \(content.accessibilitySummary)"
+        )
+    }
+
+    func testQuiz_lessonCardCompletionIndicator() throws {
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        let catalog = try decodeCatalog()
+        let cardView = FundamentosLessonCardView(lesson: catalog.cycles[0].lessons[0])
+        XCTAssertNotNil(Self.find("fundamentos.lesson.quizDone", in: cardView))
+        XCTAssertTrue(cardView.testing_quizDoneHidden, "no check before the server progress says completed")
+        cardView.setQuizCompleted(true)
+        XCTAssertFalse(cardView.testing_quizDoneHidden, "completed quiz shows the accent check on the lesson card")
+        XCTAssertTrue(cardView.accessibilitySummary.contains("Quiz concluído"))
+        cardView.setQuizCompleted(false)
+        XCTAssertTrue(cardView.testing_quizDoneHidden)
+    }
 }
 
 // CI re-run: iPad chrome UI test flake no run anterior.
