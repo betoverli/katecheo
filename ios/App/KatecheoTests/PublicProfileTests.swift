@@ -179,3 +179,83 @@ final class PublicProfileTests: XCTestCase {
         XCTAssertEqual(pointsLabel?.text, String(localized: "Pontos do quiz: \(96)"))
     }
 }
+
+/// The signed-in Perfil tab carries the same Selos shelf as the public
+/// profile (Beto looked for his badges there and found nothing).
+@MainActor
+final class ProfileQuizShelfTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        LocalSessionCache.clearMe()
+        NativeAPIClient.testAuthToken = "test-bearer-profile-shelf"
+    }
+
+    override func tearDown() {
+        NativeAPIClient.testAuthToken = nil
+        LocalSessionCache.clearMe()
+        super.tearDown()
+    }
+
+    private func table(of vc: ProfileViewController) -> UITableView {
+        vc.view.subviews.compactMap { $0 as? UITableView }.first!
+    }
+
+    private func selosSection(of vc: ProfileViewController, in table: UITableView) -> Int {
+        (0..<vc.numberOfSections(in: table)).first {
+            vc.tableView(table, titleForHeaderInSection: $0) == String(localized: "Selos")
+        } ?? -1
+    }
+
+    private func find(_ id: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == id { return view }
+        for sub in view.subviews {
+            if let hit = find(id, in: sub) { return hit }
+        }
+        return nil
+    }
+
+    func testOwnProfile_showsSelosSectionWithPointsAndBadgeRows() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+        vc.testing_applyQuizShelf(
+            [
+                NativeAPIClient.PublicBadgeDTO(id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1."),
+                NativeAPIClient.PublicBadgeDTO(id: "quiz_cycle_1", name: "Temas Panorâmicos", hint: "Conclua os quizzes do Ciclo 1."),
+            ],
+            points: 196
+        )
+
+        let section = selosSection(of: vc, in: table)
+        XCTAssertGreaterThanOrEqual(section, 0, "signed-in Perfil gains a Selos section")
+        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: section), 3, "points row + one row per badge")
+
+        let pointsCell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: section))
+        XCTAssertEqual(
+            (pointsCell.contentConfiguration as? UIListContentConfiguration)?.text,
+            String(localized: "Pontos do quiz: \(196)")
+        )
+        let badgeCell = vc.tableView(table, cellForRowAt: IndexPath(row: 1, section: section))
+        XCTAssertNotNil(find("profile.badge.quiz_l1", in: badgeCell), "badge row reuses the public shelf row")
+        let cycleCell = vc.tableView(table, cellForRowAt: IndexPath(row: 2, section: section))
+        XCTAssertNotNil(find("profile.badge.quiz_cycle_1", in: cycleCell))
+    }
+
+    func testOwnProfile_emptyShelfShowsHintRow() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+        vc.testing_applyQuizShelf([], points: 0)
+
+        let section = selosSection(of: vc, in: table)
+        XCTAssertGreaterThanOrEqual(section, 0, "Selos section renders even before any badge")
+        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: section), 1)
+        let cell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: section))
+        let config = cell.contentConfiguration as? UIListContentConfiguration
+        XCTAssertEqual(config?.text, String(localized: "Nenhum selo ainda"))
+        XCTAssertEqual(
+            config?.secondaryText,
+            String(localized: "Conclua um quiz de lição do Ciclo 1 para ganhar o primeiro selo.")
+        )
+    }
+}

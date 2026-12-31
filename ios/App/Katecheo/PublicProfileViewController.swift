@@ -170,11 +170,14 @@ final class PublicProfileViewController: UIViewController {
         }
 
         for badge in quizBadges {
-            shelfStack.addArrangedSubview(badgeRow(badge))
+            shelfStack.addArrangedSubview(Self.quizBadgeRow(badge))
         }
     }
 
-    private func badgeRow(_ badge: NativeAPIClient.PublicBadgeDTO) -> UIView {
+    /// One badge row (accent-soft well + rosette + name/hint). Shared with
+    /// the signed-in Perfil tab's Selos section so both shelves render the
+    /// exact same row.
+    static func quizBadgeRow(_ badge: NativeAPIClient.PublicBadgeDTO) -> UIView {
         let well = UIView()
         well.backgroundColor = KCDesign.accentSoft
         well.layer.cornerRadius = KCDesign.Radius.sm
