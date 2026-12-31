@@ -72,6 +72,9 @@ export type NativeV1Route =
   | { kind: "fundamentos-ask" }
   | { kind: "fundamentos-catalog" }
   | { kind: "fundamentos-lesson"; lessonKey: string }
+  | { kind: "fundamentos-quiz"; lessonKey: string }
+  | { kind: "fundamentos-quiz-attempts"; lessonKey: string }
+  | { kind: "fundamentos-quiz-progress" }
   | { kind: "fundamentos-status" }
   | { kind: "fundamentos-conversations" }
   | { kind: "fundamentos-conversation"; conversationId: string }
@@ -224,6 +227,15 @@ export function matchNativeV1Route(splat: string): NativeV1Route {
   if (a === "fundamentos" && b === "lessons" && c && parts.length === 3) {
     return { kind: "fundamentos-lesson", lessonKey: c };
   }
+  if (a === "fundamentos" && b === "lessons" && c && d === "quiz" && parts.length === 4) {
+    return { kind: "fundamentos-quiz", lessonKey: c };
+  }
+  if (a === "fundamentos" && b === "lessons" && c && d === "quiz" && parts[4] === "attempts" && parts.length === 5) {
+    return { kind: "fundamentos-quiz-attempts", lessonKey: c };
+  }
+  if (a === "fundamentos" && b === "quiz" && c === "progress" && parts.length === 3) {
+    return { kind: "fundamentos-quiz-progress" };
+  }
   if (a === "fundamentos" && b === "status" && parts.length === 2) return { kind: "fundamentos-status" };
   if (a === "fundamentos" && b === "conversations" && parts.length === 2) return { kind: "fundamentos-conversations" };
   if (a === "fundamentos" && b === "conversations" && c && parts.length === 3) {
@@ -254,7 +266,12 @@ export function isPublicNativeAuthRoute(route: NativeV1Route): boolean {
     route.kind === "fundamentos-catalog" ||
     // Same public content as the catalog (the apostila PDFs are public);
     // translation cost is bounded server-side by the segment cache + daily budget.
-    route.kind === "fundamentos-lesson"
+    route.kind === "fundamentos-lesson" ||
+    // Quiz questions are the same public lesson content, rephrased; the
+    // answer key is never in this payload and generation is bounded
+    // server-side (stored once per lesson, daily quota). Attempts and
+    // progress stay behind the bearer — they are per-user data.
+    route.kind === "fundamentos-quiz"
   );
 }
 
@@ -379,6 +396,11 @@ export function methodAllowed(route: NativeV1Route, method: string): boolean {
     case "plans-join":
       return m === "POST";
     case "fundamentos-ask":
+      return m === "POST";
+    case "fundamentos-quiz":
+    case "fundamentos-quiz-progress":
+      return m === "GET";
+    case "fundamentos-quiz-attempts":
       return m === "POST";
     case "fundamentos-status":
     case "fundamentos-conversations":

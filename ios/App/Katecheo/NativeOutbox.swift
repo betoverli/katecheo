@@ -14,6 +14,7 @@ enum NativeOutbox {
         case speakerDelete
         case prefsPatch
         case collectionUpsert
+        case quizAttempt
     }
 
     struct Job: Codable, Equatable {
@@ -149,6 +150,15 @@ enum NativeOutbox {
         }
     }
 
+    /// Quiz attempts are never coalesced or dropped: each one is a scored
+    /// attempt the server must record (re-attempts are worth half by design).
+    static func enqueueQuizAttempt(_ attempt: FundamentosQuizAttemptJob) {
+        guard let payload = try? JSONEncoder().encode(attempt) else { return }
+        mutate { jobs in
+            jobs.append(makeJob(type: .quizAttempt, payload: payload))
+        }
+    }
+
     /// Import path: enqueue without coalescing deletes (import never enqueues deletes).
     static func enqueueImported(jobs incoming: [Job]) {
         guard !incoming.isEmpty else { return }
@@ -169,10 +179,10 @@ enum NativeOutbox {
                     if let id = collectionId(in: job) {
                         jobs.removeAll { $0.type == .collectionUpsert && collectionId(in: $0) == id }
                     }
-                case .noteDelete, .speakerDelete:
-                    continue // import never queues deletes
+                case .noteDelete, .speakerDelete, .quizAttempt:
+                    continue // import never queues deletes or quiz attempts
                 }
-                if job.type != .noteDelete && job.type != .speakerDelete {
+                if job.type != .noteDelete && job.type != .speakerDelete && job.type != .quizAttempt {
                     jobs.append(job)
                 }
             }
@@ -296,6 +306,13 @@ enum NativeOutbox {
         case .collectionUpsert:
             let collection = try JSONDecoder().decode(NativeAPIClient.UserCollectionDTO.self, from: job.payload)
             _ = try await NativeAPIClient.upsertMyCollection(collection)
+        case .quizAttempt:
+            let attempt = try JSONDecoder().decode(FundamentosQuizAttemptJob.self, from: job.payload)
+            _ = try await NativeAPIClient.submitFundamentosQuizAttempt(
+                lessonKey: attempt.lessonKey,
+                answers: attempt.answers,
+                locale: attempt.locale
+            )
         }
     }
 

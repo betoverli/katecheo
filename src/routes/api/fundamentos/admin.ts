@@ -9,6 +9,7 @@
  *   POST {action:"unanswered", days?, includeAdmin?, limit?}  → questions without an answer, grouped with counts
  *   GET  ?view=unanswered&days=30                             → same, as JSON
  *   POST {action:"conversation", conversationId} / {action:"conversations"} / {action:"delete", conversationId}
+ *   POST {action:"quiz-generate", lessonKey, locale?} → generate + validate + store a lesson quiz (draft)
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { getSql } from "@/lib/db";
@@ -94,6 +95,16 @@ export const Route = createFileRoute("/api/fundamentos/admin")({
           }
           if (body.action === "sync") {
             return json({ ok: true, report: await runDailyMaintenance(sql, { callbackUrl: null, budgetMs: 120_000 }) });
+          }
+          if (body.action === "quiz-generate" && typeof body.lessonKey === "string") {
+            // Ops trigger for quiz generation (the native GET also generates
+            // lazily). Generates + validates + stores as draft; reports the
+            // stored status/model without exposing the answer key beyond a count.
+            const { generateLessonQuiz, readStoredQuiz } = await import("@/lib/fundamentos/quiz.server");
+            const locale = normalizeFundLocale(String(body.locale ?? "pt"));
+            const stored = (await readStoredQuiz(sql, body.lessonKey, locale)) ?? (await generateLessonQuiz(sql, body.lessonKey, locale));
+            if (!stored) return json({ ok: false, error: "quiz_generation_failed" }, 502);
+            return json({ ok: true, lessonKey: body.lessonKey, locale, status: stored.status, model: stored.model, questions: stored.questions.length });
           }
           return json({ ok: false, error: "unknown_action" }, 400);
         } catch (error) {

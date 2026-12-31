@@ -153,6 +153,15 @@ describe("matchNativeV1Route", () => {
       kind: "fundamentos-lesson",
       lessonKey: "special-o-curriculo",
     });
+    assert.deepEqual(matchNativeV1Route("fundamentos/lessons/L1/quiz"), {
+      kind: "fundamentos-quiz",
+      lessonKey: "L1",
+    });
+    assert.deepEqual(matchNativeV1Route("fundamentos/lessons/L1/quiz/attempts"), {
+      kind: "fundamentos-quiz-attempts",
+      lessonKey: "L1",
+    });
+    assert.deepEqual(matchNativeV1Route("fundamentos/quiz/progress"), { kind: "fundamentos-quiz-progress" });
     assert.deepEqual(matchNativeV1Route("plans/mark"), { kind: "plans-mark" });
     assert.deepEqual(matchNativeV1Route("plans/reset"), { kind: "plans-reset" });
     assert.deepEqual(matchNativeV1Route("plans/start"), { kind: "plans-start" });
@@ -309,5 +318,15 @@ describe("isPublicNativeAuthRoute", () => {
     assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-lesson", lessonKey: "L147" }), true);
     assert.equal(methodAllowed({ kind: "fundamentos-lesson", lessonKey: "L147" }, "GET"), true);
     assert.equal(methodAllowed({ kind: "fundamentos-lesson", lessonKey: "L147" }, "POST"), false);
+    // Quiz questions are public (no answer key in the payload); attempts and
+    // progress are per-user and stay behind the bearer.
+    assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-quiz", lessonKey: "L1" }), true);
+    assert.equal(methodAllowed({ kind: "fundamentos-quiz", lessonKey: "L1" }, "GET"), true);
+    assert.equal(methodAllowed({ kind: "fundamentos-quiz", lessonKey: "L1" }, "POST"), false);
+    assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-quiz-attempts", lessonKey: "L1" }), false);
+    assert.equal(methodAllowed({ kind: "fundamentos-quiz-attempts", lessonKey: "L1" }, "POST"), true);
+    assert.equal(methodAllowed({ kind: "fundamentos-quiz-attempts", lessonKey: "L1" }, "GET"), false);
+    assert.equal(isPublicNativeAuthRoute({ kind: "fundamentos-quiz-progress" }), false);
+    assert.equal(methodAllowed({ kind: "fundamentos-quiz-progress" }, "GET"), true);
   });
 });

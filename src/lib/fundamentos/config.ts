@@ -39,6 +39,27 @@ export const fundConfig = {
   get translateDailyLimit() {
     return num("FUNDAMENTOS_TRANSLATE_DAILY_LIMIT", 3000);
   },
+  /** Quiz generation model: defaults to the chat model (same fidelity bar as translations). */
+  get quizModel() {
+    return str("FUNDAMENTOS_QUIZ_MODEL", this.chatModel);
+  },
+  /**
+   * Lesson cycles whose DRAFT quizzes the native endpoints may serve as
+   * pilot content (Phase 1: Ciclo 1 in pt, TestFlight review surface).
+   * Published quizzes are served for any lesson regardless of this list.
+   */
+  get quizPilotCycles(): number[] {
+    const raw = str("FUNDAMENTOS_QUIZ_PILOT_CYCLES", "1");
+    const cycles = raw
+      .split(",")
+      .map((v) => Number(v.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    return cycles.length ? cycles : [1];
+  },
+  /** Daily cap on quiz generations (one per lesson+locale, ever — this only bounds abuse/retries). */
+  get quizDailyLimit() {
+    return num("FUNDAMENTOS_QUIZ_DAILY_LIMIT", 40);
+  },
   get embedModel() {
     return str("FUNDAMENTOS_EMBED_MODEL", "google/text-multilingual-embedding-002");
   },
