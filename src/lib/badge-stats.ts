@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { planById } from "@/lib/bible/reading-plans";
-import { type BadgeId } from "@/lib/badges";
+import { quizBadgesEarned, type BadgeId } from "@/lib/badges";
+import { quizBadgeStatsForUser } from "@/lib/fundamentos/quiz.server";
 import { progressFromMarks } from "@/lib/plan-marks";
 import { getSql } from "@/lib/db";
 
@@ -31,7 +32,15 @@ function daysRead(progress: Record<string, number[]>): number {
   return count;
 }
 
-function earnedFrom(stats: { plans: number; days: number; invites: number; lists: number; shared: number }): BadgeId[] {
+function earnedFrom(stats: {
+  plans: number;
+  days: number;
+  invites: number;
+  lists: number;
+  shared: number;
+  quizCompleted: string[];
+  quizCycle1: string[];
+}): BadgeId[] {
   const out: BadgeId[] = [];
   const add = (id: BadgeId, ok: boolean) => {
     if (ok) out.push(id);
@@ -50,6 +59,7 @@ function earnedFrom(stats: { plans: number; days: number; invites: number; lists
   add("list_1", stats.lists >= 1);
   add("list_5", stats.lists >= 5);
   add("share_1", stats.shared >= 1);
+  out.push(...quizBadgesEarned(stats.quizCompleted, stats.quizCycle1));
   return out;
 }
 
@@ -68,12 +78,21 @@ async function statsFor(sql: Awaited<ReturnType<typeof getSql>>, userId: string)
     select count(*)::int as n from user_collections
     where user_id = ${userId} and visibility <> ${"private"}
   `;
+  // Quiz facts come from server-scored progress; a missing quiz schema
+  // (older environment) simply means no quiz badges yet.
+  const quiz = await quizBadgeStatsForUser(sql, userId).catch(() => ({
+    completedLessonKeys: [] as string[],
+    cycle1LessonKeys: [] as string[],
+    totalPoints: 0,
+  }));
   return {
     plans: completedPlans(progress),
     days: daysRead(progress),
     invites: Number(invites[0]?.n ?? 0),
     lists: Number(lists[0]?.n ?? 0),
     shared: Number(shared[0]?.n ?? 0),
+    quizCompleted: quiz.completedLessonKeys,
+    quizCycle1: quiz.cycle1LessonKeys,
   };
 }
 

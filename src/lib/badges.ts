@@ -15,6 +15,12 @@ export const BADGE_IDS = [
   "list_1",
   "list_5",
   "share_1",
+  "quiz_l1",
+  "quiz_l2",
+  "quiz_l3",
+  "quiz_l4",
+  "quiz_l5",
+  "quiz_cycle_1",
 ] as const;
 
 export type BadgeId = (typeof BADGE_IDS)[number];
@@ -83,4 +89,85 @@ export const BADGE_COPY: Record<
     names: { pt: "O semeador", en: "The sower", es: "El sembrador" },
     hints: { pt: "Compartilhe uma coleção.", en: "Share a collection.", es: "Comparte una colección." },
   },
+  quiz_l1: {
+    names: { pt: "O conselho de Deus", en: "The Counsel of God", es: "El consejo de Dios" },
+    hints: {
+      pt: "Conclua o quiz da Lição 1 com pelo menos 9 acertos.",
+      en: "Finish the Lesson 1 quiz with at least 9 correct answers.",
+      es: "Completa el quiz de la Lección 1 con al menos 9 aciertos.",
+    },
+  },
+  quiz_l2: {
+    names: { pt: "Aprender, crescer e servir", en: "Learn, Grow and Serve", es: "Aprender, crecer y servir" },
+    hints: {
+      pt: "Conclua o quiz da Lição 2 com pelo menos 9 acertos.",
+      en: "Finish the Lesson 2 quiz with at least 9 correct answers.",
+      es: "Completa el quiz de la Lección 2 con al menos 9 aciertos.",
+    },
+  },
+  quiz_l3: {
+    names: { pt: "Por que Jesus veio ao mundo?", en: "Why Did Jesus Come into the World?", es: "¿Por qué vino Jesús al mundo?" },
+    hints: {
+      pt: "Conclua o quiz da Lição 3 com pelo menos 9 acertos.",
+      en: "Finish the Lesson 3 quiz with at least 9 correct answers.",
+      es: "Completa el quiz de la Lección 3 con al menos 9 aciertos.",
+    },
+  },
+  quiz_l4: {
+    names: { pt: "O nascimento da igreja", en: "The Birth of the Church", es: "El nacimiento de la iglesia" },
+    hints: {
+      pt: "Conclua o quiz da Lição 4 com pelo menos 9 acertos.",
+      en: "Finish the Lesson 4 quiz with at least 9 correct answers.",
+      es: "Completa el quiz de la Lección 4 con al menos 9 aciertos.",
+    },
+  },
+  quiz_l5: {
+    names: { pt: "Porta, caminho e alvo", en: "Door, Path and Goal", es: "Puerta, camino y meta" },
+    hints: {
+      pt: "Conclua o quiz da Lição 5 com pelo menos 9 acertos.",
+      en: "Finish the Lesson 5 quiz with at least 9 correct answers.",
+      es: "Completa el quiz de la Lección 5 con al menos 9 aciertos.",
+    },
+  },
+  quiz_cycle_1: {
+    names: { pt: "Temas Panorâmicos", en: "Panoramic Themes", es: "Temas panorámicos" },
+    hints: {
+      pt: "Conclua os quizzes de todas as lições do Ciclo 1.",
+      en: "Finish the quizzes of every Cycle 1 lesson.",
+      es: "Completa los quizzes de todas las lecciones del Ciclo 1.",
+    },
+  },
 };
+
+/** Lesson key → the badge its quiz awards (quiz pilot scope: Ciclo 1). */
+export const QUIZ_LESSON_BADGE_BY_LESSON: Record<string, BadgeId> = {
+  L1: "quiz_l1",
+  L2: "quiz_l2",
+  L3: "quiz_l3",
+  L4: "quiz_l4",
+  L5: "quiz_l5",
+};
+
+export const QUIZ_CYCLE_1_BADGE_ID: BadgeId = "quiz_cycle_1";
+
+/**
+ * Quiz badges earned from server-side quiz progress: one per completed
+ * lesson quiz (completion = ≥9/12, as recorded in fund_quiz_progress),
+ * plus the Ciclo 1 badge when every lesson of the cycle is completed.
+ * Pure derivation — callers supply the facts read from the database;
+ * nothing here trusts a client claim.
+ */
+export function quizBadgesEarned(
+  completedLessonKeys: Iterable<string>,
+  cycle1LessonKeys: readonly string[],
+): BadgeId[] {
+  const done = new Set(completedLessonKeys);
+  const out: BadgeId[] = [];
+  for (const [lessonKey, badgeId] of Object.entries(QUIZ_LESSON_BADGE_BY_LESSON)) {
+    if (done.has(lessonKey)) out.push(badgeId);
+  }
+  if (cycle1LessonKeys.length > 0 && cycle1LessonKeys.every((key) => done.has(key))) {
+    out.push(QUIZ_CYCLE_1_BADGE_ID);
+  }
+  return out;
+}

@@ -142,4 +142,40 @@ final class PublicProfileTests: XCTestCase {
         XCTAssertEqual(dto.asPerson.userId, "u1")
         XCTAssertEqual(dto.asPerson.handle, "ana")
     }
+
+    func testPublicProfileDTO_decodesQuizShelf() throws {
+        let json = """
+        {"ok":true,"user":{"userId":"u1","handle":"ana","firstName":"Ana","lastName":"Silva","avatarId":"book","avatarUrl":"","status":"accepted","quizBadges":[{"id":"quiz_l1","name":"O conselho de Deus","hint":"Conclua o quiz da Lição 1."},{"id":"quiz_cycle_1","name":"Temas Panorâmicos","hint":"Conclua os quizzes do Ciclo 1."}],"quizPoints":196}}
+        """
+        let dto = try NativeAPIClient.decodePublicProfile(data: Data(json.utf8))
+        XCTAssertEqual(dto.quizPoints, 196)
+        XCTAssertEqual(dto.quizBadges.map(\.id), ["quiz_l1", "quiz_cycle_1"])
+        XCTAssertEqual(dto.quizBadges.first?.name, "O conselho de Deus")
+    }
+
+    func testPublicProfileScreen_showsBadgeShelf() {
+        let person = NativeAPIClient.LinkPersonDTO(
+            userId: "u1", handle: "ana", firstName: "Ana", lastName: "Silva",
+            avatarId: "book", avatarUrl: ""
+        )
+        let vc = PublicProfileViewController(person: person, friendshipStatus: "accepted")
+        vc.loadViewIfNeeded()
+        vc.testing_apply(person: person)
+        vc.testing_applyBadges(
+            [NativeAPIClient.PublicBadgeDTO(id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.")],
+            points: 96
+        )
+
+        func find(_ id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            for sub in view.subviews {
+                if let hit = find(id, in: sub) { return hit }
+            }
+            return nil
+        }
+        XCTAssertNotNil(find("profile.badge.quiz_l1", in: vc.view), "earned badge renders a shelf row")
+        XCTAssertNotNil(find("profile.quizPoints", in: vc.view), "quiz points total renders next to the badges")
+        let pointsLabel = find("profile.quizPoints", in: vc.view) as? UILabel
+        XCTAssertEqual(pointsLabel?.text, String(localized: "Pontos do quiz: \(96)"))
+    }
 }

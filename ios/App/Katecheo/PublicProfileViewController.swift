@@ -4,22 +4,29 @@ import UIKit
 final class PublicProfileViewController: UIViewController {
     private var person: NativeAPIClient.LinkPersonDTO
     private var friendshipStatus: String
+    private var quizBadges: [NativeAPIClient.PublicBadgeDTO]
+    private var quizPoints: Int
     private let onRelationshipChanged: (() -> Void)?
 
     private let avatarView = KCAvatarView()
     private let nameLabel = UILabel()
     private let handleLabel = UILabel()
     private let stack = UIStackView()
+    private let shelfStack = UIStackView()
     private var moreButton: UIBarButtonItem!
     private var loading = false
 
     init(
         person: NativeAPIClient.LinkPersonDTO,
         friendshipStatus: String = "accepted",
+        quizBadges: [NativeAPIClient.PublicBadgeDTO] = [],
+        quizPoints: Int = 0,
         onRelationshipChanged: (() -> Void)? = nil
     ) {
         self.person = person
         self.friendshipStatus = friendshipStatus
+        self.quizBadges = quizBadges
+        self.quizPoints = quizPoints
         self.onRelationshipChanged = onRelationshipChanged
         super.init(nibName: nil, bundle: nil)
     }
@@ -31,6 +38,8 @@ final class PublicProfileViewController: UIViewController {
         self.init(
             person: profile.asPerson,
             friendshipStatus: profile.status,
+            quizBadges: profile.quizBadges,
+            quizPoints: profile.quizPoints,
             onRelationshipChanged: onRelationshipChanged
         )
     }
@@ -89,6 +98,19 @@ final class PublicProfileViewController: UIViewController {
         stack.addArrangedSubview(nameLabel)
         stack.addArrangedSubview(handleLabel)
 
+        // Quiz badges shelf: full-width, left-aligned block under the
+        // handle — header, points total and one row per earned badge.
+        // Hidden until the profile payload carries at least one badge.
+        shelfStack.axis = .vertical
+        shelfStack.alignment = .leading
+        shelfStack.spacing = KCDesign.Space.sm
+        shelfStack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(shelfStack)
+        stack.setCustomSpacing(KCDesign.Space.lg, after: handleLabel)
+        NSLayoutConstraint.activate([
+            shelfStack.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * KCDesign.Space.lg),
+        ])
+
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -96,6 +118,7 @@ final class PublicProfileViewController: UIViewController {
         ])
 
         applyPerson()
+        applyBadges()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -108,6 +131,93 @@ final class PublicProfileViewController: UIViewController {
         self.person = person
         self.friendshipStatus = status
         applyPerson()
+    }
+
+    /// Test seam — apply a badge shelf fixture without network.
+    func testing_applyBadges(_ badges: [NativeAPIClient.PublicBadgeDTO], points: Int) {
+        self.quizBadges = badges
+        self.quizPoints = points
+        applyBadges()
+    }
+
+    /// Rebuild the badges shelf from the current payload. Each badge row
+    /// reuses the app's icon-badge language (accent-soft well, accent
+    /// symbol) with the badge name and its earning hint.
+    private func applyBadges() {
+        shelfStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard !quizBadges.isEmpty else {
+            shelfStack.isHidden = true
+            return
+        }
+        shelfStack.isHidden = false
+
+        let header = UILabel()
+        header.text = String(localized: "Selos").uppercased(with: Locale.current)
+        header.font = KCDesign.sectionHeader()
+        header.adjustsFontForContentSizeCategory = true
+        header.textColor = .secondaryLabel
+        header.accessibilityTraits = .header
+        shelfStack.addArrangedSubview(header)
+
+        if quizPoints > 0 {
+            let points = UILabel()
+            points.text = String(localized: "Pontos do quiz: \(quizPoints)")
+            points.font = KCDesign.caption()
+            points.adjustsFontForContentSizeCategory = true
+            points.textColor = .secondaryLabel
+            points.accessibilityIdentifier = "profile.quizPoints"
+            shelfStack.addArrangedSubview(points)
+        }
+
+        for badge in quizBadges {
+            shelfStack.addArrangedSubview(badgeRow(badge))
+        }
+    }
+
+    private func badgeRow(_ badge: NativeAPIClient.PublicBadgeDTO) -> UIView {
+        let well = UIView()
+        well.backgroundColor = KCDesign.accentSoft
+        well.layer.cornerRadius = KCDesign.Radius.sm
+        well.layer.cornerCurve = .continuous
+        well.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: "rosette"))
+        icon.tintColor = KCDesign.accent
+        icon.contentMode = .scaleAspectFit
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(icon)
+        NSLayoutConstraint.activate([
+            well.widthAnchor.constraint(equalToConstant: 36),
+            well.heightAnchor.constraint(equalToConstant: 36),
+            icon.centerXAnchor.constraint(equalTo: well.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+        ])
+
+        let name = UILabel()
+        name.text = badge.name
+        name.font = KCDesign.preferred(.subheadline, weight: .semibold)
+        name.adjustsFontForContentSizeCategory = true
+        name.textColor = .label
+        name.numberOfLines = 2
+        let hint = UILabel()
+        hint.text = badge.hint
+        hint.font = KCDesign.caption()
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = .secondaryLabel
+        hint.numberOfLines = 2
+        let texts = UIStackView(arrangedSubviews: [name, hint])
+        texts.axis = .vertical
+        texts.spacing = 2
+        texts.alignment = .leading
+
+        let row = UIStackView(arrangedSubviews: [well, texts])
+        row.axis = .horizontal
+        row.spacing = KCDesign.Space.sm
+        row.alignment = .center
+        row.accessibilityIdentifier = "profile.badge.\(badge.id)"
+        row.isAccessibilityElement = true
+        row.accessibilityLabel = "\(badge.name). \(badge.hint)"
+        return row
     }
 
     private func applyPerson() {
@@ -132,7 +242,10 @@ final class PublicProfileViewController: UIViewController {
             await MainActor.run {
                 self.person = profile.asPerson
                 self.friendshipStatus = profile.status
+                self.quizBadges = profile.quizBadges
+                self.quizPoints = profile.quizPoints
                 self.applyPerson()
+                self.applyBadges()
             }
         } catch {
             if case NativeAPIClient.APIError.http(404, _) = error {

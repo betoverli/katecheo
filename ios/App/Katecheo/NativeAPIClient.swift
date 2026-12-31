@@ -270,6 +270,13 @@ enum NativeAPIClient {
         let error: String?
     }
 
+    /// One earned quiz badge on a public profile, copy localized by the server.
+    struct PublicBadgeDTO: Codable, Equatable {
+        var id: String
+        var name: String
+        var hint: String
+    }
+
     /// Read-only public profile (`GET /users/:userId`). Blocks → 404 / missing.
     struct PublicProfileDTO: Codable, Equatable {
         var userId: String
@@ -280,6 +287,10 @@ enum NativeAPIClient {
         var avatarUrl: String
         /// `none` | `self` | `incoming` | `outgoing` | `accepted`
         var status: String
+        /// Quiz badges derived server-side from the user's quiz progress.
+        var quizBadges: [PublicBadgeDTO] = []
+        /// Sum of the user's best quiz points per lesson.
+        var quizPoints: Int = 0
 
         var displayName: String {
             let name = [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ")
@@ -905,10 +916,21 @@ enum NativeAPIClient {
         return decoded.people ?? []
     }
 
+    static func decodePublicProfile(data: Data) throws -> PublicProfileDTO {
+        guard let decoded = try? JSONDecoder().decode(PublicProfileResponse.self, from: data),
+              let user = decoded.user
+        else { throw APIError.decoding }
+        return user
+    }
+
     /// Public profile for another user. Missing / blocked → `APIError.http(404, …)`.
     static func getPublicProfile(userId: String) async throws -> PublicProfileDTO {
         let encoded = userId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? userId
-        let request = try authorizedRequest(path: "api/native/v1/users/\(encoded)", method: "GET")
+        let request = try authorizedRequest(
+            path: "api/native/v1/users/\(encoded)",
+            method: "GET",
+            query: [URLQueryItem(name: "locale", value: AppLocale.apiCode)]
+        )
         let (status, data) = try await perform(request)
         try throwIfUnauthorized(status)
         if status == 404 {
@@ -917,10 +939,7 @@ enum NativeAPIClient {
         guard status >= 200, status < 300 else {
             throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
-        guard let decoded = try? JSONDecoder().decode(PublicProfileResponse.self, from: data),
-              let user = decoded.user
-        else { throw APIError.decoding }
-        return user
+        return try decodePublicProfile(data: data)
     }
 
     static func listNotifications(

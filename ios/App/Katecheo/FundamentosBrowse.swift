@@ -697,14 +697,17 @@ final class FundamentosCycleCardView: UIView {
 final class FundamentosMaterialCardView: UIView {
     private(set) var accessibilitySummary = ""
     private let titleText: String
+    private let wellView = UIView()
     private let iconView = UIImageView()
     private let subtitleLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
+    private(set) var currentSymbol: String
 
     init(title: String, subtitle: String?, symbol: String) {
         titleText = title
+        currentSymbol = symbol
         super.init(frame: .zero)
-        let well = UIView()
+        let well = wellView
         well.backgroundColor = KCDesign.groupedBackground
         well.layer.cornerRadius = KCDesign.Radius.sm
         well.layer.cornerCurve = .continuous
@@ -773,11 +776,33 @@ final class FundamentosMaterialCardView: UIView {
             iconView.isHidden = false
         }
     }
+
+    /// Accent treatment for a special card (the lesson quiz): the icon well
+    /// takes the soft accent fill the app already uses for selected chips
+    /// and icon badges, so the card stands out from the neutral material
+    /// cards in both light and dark mode.
+    func setWellAccent(_ on: Bool) {
+        wellView.backgroundColor = on ? KCDesign.accentSoft : KCDesign.groupedBackground
+    }
+
+    /// Swap the well symbol (a completed quiz shows the seal check).
+    func setSymbol(_ symbol: String) {
+        currentSymbol = symbol
+        iconView.image = UIImage(systemName: symbol)
+    }
+
+    // Test seams.
+    var testing_wellBackgroundColor: UIColor? { wellView.backgroundColor }
+    var testing_currentSymbol: String { currentSymbol }
 }
 
 /// Lesson card: cover thumbnail, "Lição N" overline, title, teacher, availability badges.
 final class FundamentosLessonCardView: UIView {
     private(set) var accessibilitySummary = ""
+    private var baseSummary = ""
+    private var hasAvailabilityBadges = false
+    private let badgesRow = UIStackView()
+    private let quizDoneIcon = UIImageView()
 
     init(lesson: FundamentosLesson) {
         super.init(frame: .zero)
@@ -824,7 +849,7 @@ final class FundamentosLessonCardView: UIView {
             authorRow.isHidden = true
         }
 
-        let badges = UIStackView()
+        let badges = badgesRow
         badges.axis = .horizontal
         badges.spacing = KCDesign.Space.xs
         badges.alignment = .center
@@ -840,7 +865,18 @@ final class FundamentosLessonCardView: UIView {
         if lesson.pdfUrl != nil { badge("doc.text", FundamentosL10n.s("Apostila")) }
         if lesson.source("edited") != nil { badge("play.rectangle", FundamentosL10n.s("Vídeo")) }
         if lesson.source("live") != nil { badge("dot.radiowaves.left.and.right", FundamentosL10n.s("Live")) }
-        badges.isHidden = badges.arrangedSubviews.isEmpty
+        hasAvailabilityBadges = !available.isEmpty
+        // Quiz completion rides the same badges row: an accent check that
+        // only appears once the server-side progress says the lesson's
+        // quiz is concluded (set via setQuizCompleted).
+        quizDoneIcon.image = UIImage(systemName: "checkmark.circle.fill")
+        quizDoneIcon.tintColor = KCDesign.accent
+        quizDoneIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption1)
+        quizDoneIcon.isAccessibilityElement = false
+        quizDoneIcon.accessibilityIdentifier = "fundamentos.lesson.quizDone"
+        quizDoneIcon.isHidden = true
+        badges.addArrangedSubview(quizDoneIcon)
+        badges.isHidden = !hasAvailabilityBadges
 
         let texts = UIStackView(arrangedSubviews: [overline, title, authorRow, badges])
         texts.axis = .vertical
@@ -860,11 +896,27 @@ final class FundamentosLessonCardView: UIView {
             texts.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
         ])
-        accessibilitySummary = ([overline.text ?? "", title.text ?? "", author.text ?? ""] + available)
+        baseSummary = ([overline.text ?? "", title.text ?? "", author.text ?? ""] + available)
             .filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilitySummary = baseSummary
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Show/hide the accent quiz check in the badges row. Driven by the
+    /// server-side quiz progress the cycle screen fetches — the card
+    /// itself never decides completion.
+    func setQuizCompleted(_ completed: Bool) {
+        quizDoneIcon.isHidden = !completed
+        badgesRow.isHidden = !(hasAvailabilityBadges || completed)
+        let quizWord = FundamentosL10n.s("Quiz concluído")
+        accessibilitySummary = completed
+            ? (baseSummary.isEmpty ? quizWord : baseSummary + ", " + quizWord)
+            : baseSummary
+    }
+
+    // Test seam.
+    var testing_quizDoneHidden: Bool { quizDoneIcon.isHidden }
 }
 
 /// Equal-width card grid (2 columns, 3 on wide screens — same breakpoints as Reading).
@@ -902,6 +954,7 @@ enum FundamentosCardGrid {
 final class FundamentosCycleViewController: UIViewController {
     let cycle: FundamentosCycle
     var testing_disableAutoState = false
+    private var lessonCardViews: [String: FundamentosLessonCardView] = [:]
 
     init(cycle: FundamentosCycle) {
         self.cycle = cycle
@@ -938,6 +991,7 @@ final class FundamentosCycleViewController: UIViewController {
 
         let cards: [UIView] = cycle.lessons.map { lesson in
             let content = FundamentosLessonCardView(lesson: lesson)
+            lessonCardViews[lesson.lessonKey] = content
             let card = FundamentosCardControl(content: content) { [weak self] in
                 guard let self else { return }
                 let detail = FundamentosLessonViewController(lesson: lesson)
@@ -972,9 +1026,27 @@ final class FundamentosCycleViewController: UIViewController {
         ])
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshQuizCompletion()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         FundamentosNavBar.settleInlineBarAfterTransition(for: self)
+    }
+
+    /// Mark the lessons whose quiz the signed-in user already concluded —
+    /// the accent check on the lesson card comes from the server-side
+    /// progress, refreshed every time the cycle comes back into view.
+    private func refreshQuizCompletion() {
+        guard NativeAPIClient.hasBearer, !testing_disableAutoState else { return }
+        Task { @MainActor [weak self] in
+            guard let progress = try? await NativeAPIClient.fetchFundamentosQuizProgress() else { return }
+            for row in progress.lessons where row.completed {
+                self?.lessonCardViews[row.lessonKey]?.setQuizCompleted(true)
+            }
+        }
     }
 }
 
@@ -1269,9 +1341,13 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
         if lesson.cycleNumber == 1 {
             let quizContent = FundamentosMaterialCardView(
                 title: FundamentosL10n.s("Quiz da lição"),
-                subtitle: FundamentosL10n.s("Teste o que você aprendeu"),
+                subtitle: FundamentosL10n.s("12 perguntas · ganhe o badge da lição"),
                 symbol: "rectangle.stack"
             )
+            // The quiz is the one material card that is a game with a badge
+            // at stake: it carries the accent well so it does not blend in
+            // with the neutral document/media cards around it.
+            quizContent.setWellAccent(true)
             let quiz = FundamentosCardControl(content: quizContent) { [weak self] in self?.openQuiz() }
             quiz.accessibilityLabel = quizContent.accessibilitySummary
             quiz.accessibilityIdentifier = "fundamentos.lesson.quiz"
@@ -1419,6 +1495,9 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
                   let row = progress.lessons.first(where: { $0.lessonKey == key })
             else { return }
             if row.completed {
+                // Unmistakable completion: seal check in the accent well and
+                // "Concluído" leading the subtitle with score and points.
+                content.setSymbol("checkmark.seal.fill")
                 content.setSubtitle(FundamentosL10n.s("Concluído · \(row.bestCorrect) de 12 · \(row.bestPoints) pts"))
             } else if row.attempts > 0 {
                 content.setSubtitle(FundamentosL10n.s("Melhor: \(row.bestCorrect) de 12"))

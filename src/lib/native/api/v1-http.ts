@@ -491,7 +491,8 @@ export async function handleNativeV1Request(request: Request, splat: string): Pr
 
     if (route.kind === "user-profile") {
       const social = await import("./v1-social.server");
-      const profile = await social.getPublicProfileForUser(user.id, route.userId);
+      const url = new URL(request.url);
+      const profile = await social.getPublicProfileForUser(user.id, route.userId, url.searchParams.get("locale"));
       if (!profile) return respond({ ok: false, error: "missing" }, 404);
       return respond({ ok: true, user: profile });
     }
