@@ -507,6 +507,29 @@
         }
       }
     },
+    "%lld pts": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pts"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pts"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pts"
+          }
+        }
+      }
+    },
     "%lld dispositivo(s)": {
       "extractionState": "manual",
       "localizations": {
@@ -22493,6 +22516,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "12 preguntas · gana la insignia de la lección"
+          }
+        }
+      }
+    },
+    "Pontos do quiz": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pontos do quiz"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quiz points"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puntos del quiz"
           }
         }
       }

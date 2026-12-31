@@ -193,11 +193,36 @@ final class PublicProfileTests: XCTestCase {
         XCTAssertNotNil(find("profile.badgeGrid", in: vc.view), "badges render as a grid, not rows")
         XCTAssertNotNil(find("profile.badge.quiz_l1", in: vc.view), "earned badge renders a grid card")
         XCTAssertNotNil(find("profile.badge.quiz_l2", in: vc.view), "unearned badge still renders (dimmed)")
+        // The card surface is never dimmed — only the content inside is.
         XCTAssertEqual(find("profile.badge.quiz_l1", in: vc.view)?.alpha ?? -1, 1, accuracy: 0.001)
-        XCTAssertEqual(find("profile.badge.quiz_l2", in: vc.view)?.alpha ?? 1, 0.45, accuracy: 0.001, "unearned badges are dimmed but legible")
-        XCTAssertNotNil(find("profile.quizPoints", in: vc.view), "quiz points total renders next to the badges")
-        let pointsLabel = find("profile.quizPoints", in: vc.view) as? UILabel
-        XCTAssertEqual(pointsLabel?.text, String(localized: "Pontos do quiz: \(96)"))
+        XCTAssertEqual(find("profile.badge.quiz_l2", in: vc.view)?.alpha ?? -1, 1, accuracy: 0.001, "card surface keeps full strength for unearned badges")
+        // Square cells: every card carries a height == width constraint.
+        for id in ["profile.badge.quiz_l1", "profile.badge.quiz_l2"] {
+            let card = find(id, in: vc.view)
+            XCTAssertTrue(
+                card?.constraints.contains { $0.firstAttribute == .height && $0.secondAttribute == .width } ?? false,
+                "\(id) is square"
+            )
+        }
+        // Centered composition + content-only dimming inside each card.
+        func badgeContent(_ id: String) -> QuizBadgeCardView? {
+            guard let card = find(id, in: vc.view) else { return nil }
+            return card.subviews.compactMap { $0 as? QuizBadgeCardView }.first
+        }
+        let earned = badgeContent("profile.badge.quiz_l1")
+        XCTAssertEqual(earned?.testing_stackAlignment, .center)
+        XCTAssertEqual(earned?.testing_stackIsCentered, true)
+        XCTAssertEqual(earned?.testing_wellAlpha ?? -1, 1, accuracy: 0.001)
+        XCTAssertEqual(earned?.testing_numberAlpha ?? -1, 1, accuracy: 0.001)
+        let unearned = badgeContent("profile.badge.quiz_l2")
+        XCTAssertEqual(unearned?.testing_wellAlpha ?? -1, 0.5, accuracy: 0.001, "unearned well/glyph dimmed, surface untouched")
+        XCTAssertEqual(unearned?.testing_numberAlpha ?? -1, 0.5, accuracy: 0.001, "unearned number dimmed, surface untouched")
+        // Points render as the thin-outline box: label left, value right.
+        let pointsBox = find("profile.quizPoints", in: vc.view) as? QuizPointsBoxView
+        XCTAssertNotNil(pointsBox, "quiz points render as the outline box, not a plain label")
+        XCTAssertEqual(pointsBox?.testing_labelText, String(localized: "Pontos do quiz"))
+        XCTAssertEqual(pointsBox?.testing_valueText, String(format: String(localized: "%lld pts"), 96))
+        XCTAssertEqual(pointsBox?.testing_borderWidth ?? -1, 1, accuracy: 0.001)
     }
 }
 
@@ -253,15 +278,47 @@ final class ProfileQuizShelfTests: XCTestCase {
 
         let pointsCell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
         XCTAssertEqual(pointsCell.accessibilityIdentifier, "perfil.quizPoints")
-        XCTAssertEqual(
-            (pointsCell.contentConfiguration as? UIListContentConfiguration)?.text,
-            String(localized: "Pontos do quiz: \(196)")
+        XCTAssertNil(
+            pointsCell.contentConfiguration as? UIListContentConfiguration,
+            "points row is no longer a filled grouped cell"
         )
+        let pointsBox = find("profile.quizPoints", in: pointsCell) as? QuizPointsBoxView
+        XCTAssertNotNil(pointsBox, "points row carries the thin-outline box")
+        XCTAssertEqual(pointsBox?.testing_labelText, String(localized: "Pontos do quiz"))
+        XCTAssertEqual(pointsBox?.testing_valueText, String(format: String(localized: "%lld pts"), 196))
         let gridCell = vc.tableView(table, cellForRowAt: IndexPath(row: 1, section: 0))
         XCTAssertNotNil(find("profile.badgeGrid", in: gridCell), "own profile reuses the badge grid")
         XCTAssertNotNil(find("profile.badge.quiz_l1", in: gridCell))
         XCTAssertNotNil(find("profile.badge.quiz_cycle_1", in: gridCell))
-        XCTAssertEqual(find("profile.badge.quiz_cycle_1", in: gridCell)?.alpha ?? 1, 0.45, accuracy: 0.001)
+        // Surface stays at full strength; only the cycle card's content dims.
+        XCTAssertEqual(find("profile.badge.quiz_cycle_1", in: gridCell)?.alpha ?? -1, 1, accuracy: 0.001)
+        let cycleCard = find("profile.badge.quiz_cycle_1", in: gridCell)
+        let cycleContent = cycleCard?.subviews.compactMap { $0 as? QuizBadgeCardView }.first
+        XCTAssertEqual(cycleContent?.testing_wellAlpha ?? -1, 0.5, accuracy: 0.001)
+        XCTAssertEqual(cycleContent?.testing_numberAlpha ?? -1, 0.5, accuracy: 0.001)
+    }
+
+    func testOwnProfile_tabControlSpansHeaderWidth() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        guard let tabs = find("perfil.tabs", in: vc.view) else {
+            XCTFail("Selos | Amigos selector renders in the header")
+            return
+        }
+        // The width constraint is installed on the common ancestor (the
+        // header stack); walk the whole tree looking for it.
+        var found = false
+        func walk(_ view: UIView) {
+            for constraint in view.constraints
+            where constraint.firstItem === tabs
+                && constraint.firstAttribute == .width
+                && constraint.secondAttribute == .width {
+                found = true
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(vc.view)
+        XCTAssertTrue(found, "selector is pinned to the header margins width — full width, not a centered pill")
     }
 
     func testOwnProfile_emptyShelfShowsHintRow() {
