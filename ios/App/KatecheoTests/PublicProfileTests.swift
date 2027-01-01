@@ -192,19 +192,17 @@ final class PublicProfileTests: XCTestCase {
         }
         XCTAssertNotNil(find("profile.badgeGrid", in: vc.view), "badges render as a grid, not rows")
         XCTAssertNotNil(find("profile.badge.quiz_l1", in: vc.view), "earned badge renders a grid card")
-        XCTAssertNotNil(find("profile.badge.quiz_l2", in: vc.view), "unearned badge still renders (dimmed)")
-        // The card surface is never dimmed — only the content inside is.
+        // TROPHY SHELF (Beto, 1 Jan 2027 — spec change superseding the
+        // v1.4.0 show-all-dimming spec): unearned badges do NOT render.
+        XCTAssertNil(find("profile.badge.quiz_l2", in: vc.view), "trophy shelf: unearned badge does not render")
         XCTAssertEqual(find("profile.badge.quiz_l1", in: vc.view)?.alpha ?? -1, 1, accuracy: 0.001)
-        XCTAssertEqual(find("profile.badge.quiz_l2", in: vc.view)?.alpha ?? -1, 1, accuracy: 0.001, "card surface keeps full strength for unearned badges")
         // Square cells: every card carries a height == width constraint.
-        for id in ["profile.badge.quiz_l1", "profile.badge.quiz_l2"] {
-            let card = find(id, in: vc.view)
-            XCTAssertTrue(
-                card?.constraints.contains { $0.firstAttribute == .height && $0.secondAttribute == .width } ?? false,
-                "\(id) is square"
-            )
-        }
-        // Centered composition + content-only dimming inside each card.
+        let card = find("profile.badge.quiz_l1", in: vc.view)
+        XCTAssertTrue(
+            card?.constraints.contains { $0.firstAttribute == .height && $0.secondAttribute == .width } ?? false,
+            "quiz_l1 is square"
+        )
+        // Centered composition inside the earned card.
         func badgeContent(_ id: String) -> QuizBadgeCardView? {
             guard let card = find(id, in: vc.view) else { return nil }
             return card.subviews.compactMap { $0 as? QuizBadgeCardView }.first
@@ -214,15 +212,54 @@ final class PublicProfileTests: XCTestCase {
         XCTAssertEqual(earned?.testing_stackIsCentered, true)
         XCTAssertEqual(earned?.testing_wellAlpha ?? -1, 1, accuracy: 0.001)
         XCTAssertEqual(earned?.testing_numberAlpha ?? -1, 1, accuracy: 0.001)
-        let unearned = badgeContent("profile.badge.quiz_l2")
-        XCTAssertEqual(unearned?.testing_wellAlpha ?? -1, 0.5, accuracy: 0.001, "unearned well/glyph dimmed, surface untouched")
-        XCTAssertEqual(unearned?.testing_numberAlpha ?? -1, 0.5, accuracy: 0.001, "unearned number dimmed, surface untouched")
         // Points render as the thin-outline box: label left, value right.
         let pointsBox = find("profile.quizPoints", in: vc.view) as? QuizPointsBoxView
         XCTAssertNotNil(pointsBox, "quiz points render as the outline box, not a plain label")
         XCTAssertEqual(pointsBox?.testing_labelText, String(localized: "Pontos do quiz"))
         XCTAssertEqual(pointsBox?.testing_valueText, String(format: String(localized: "%lld pts"), 96))
         XCTAssertEqual(pointsBox?.testing_borderWidth ?? -1, 1, accuracy: 0.001)
+        // Build 714 regression (Beto): the box's top border rendered as a
+        // straight hairline wider than the box, top corners square. The
+        // outline is now a shape-layer stroke of the bounds' rounded
+        // rect: no backing-layer border at all, border layer frame ==
+        // bounds, path == the bounds inset by half the stroke width.
+        XCTAssertEqual(pointsBox?.testing_layerBorderWidth ?? -1, 0, accuracy: 0.001, "backing layer draws no border")
+        pointsBox?.frame = CGRect(x: 0, y: 0, width: 320, height: 44)
+        pointsBox?.layoutIfNeeded()
+        XCTAssertEqual(pointsBox?.testing_borderLayerFrame, pointsBox?.bounds, "border layer frame equals the box's bounds")
+        let pathBounds = pointsBox?.testing_borderPathBounds ?? .zero
+        XCTAssertEqual(pathBounds.width, 319, accuracy: 1.0, "border path spans the bounds (inset by half the stroke)")
+        XCTAssertEqual(pathBounds.height, 43, accuracy: 1.0, "border path spans the bounds (inset by half the stroke)")
+    }
+
+    /// Trophy shelf on the public profile: with badges registered but
+    /// NONE earned, the whole shelf (header, points, grid) stays hidden.
+    func testPublicProfileScreen_hidesShelfWhenNothingEarned() {
+        let person = NativeAPIClient.LinkPersonDTO(
+            userId: "u1", handle: "ana", firstName: "Ana", lastName: "Silva",
+            avatarId: "book", avatarUrl: ""
+        )
+        let vc = PublicProfileViewController(person: person, friendshipStatus: "accepted")
+        vc.loadViewIfNeeded()
+        vc.testing_apply(person: person)
+        vc.testing_applyBadges(
+            [
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.",
+                    earned: false, lessonKey: "l1"
+                ),
+            ],
+            points: 0
+        )
+        func find(_ id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            for sub in view.subviews {
+                if let hit = find(id, in: sub) { return hit }
+            }
+            return nil
+        }
+        XCTAssertNil(find("profile.badgeGrid", in: vc.view), "no earned badge → no grid")
+        XCTAssertNil(find("profile.quizPoints", in: vc.view), "no earned badge → no points box")
     }
 }
 
@@ -289,13 +326,10 @@ final class ProfileQuizShelfTests: XCTestCase {
         let gridCell = vc.tableView(table, cellForRowAt: IndexPath(row: 1, section: 0))
         XCTAssertNotNil(find("profile.badgeGrid", in: gridCell), "own profile reuses the badge grid")
         XCTAssertNotNil(find("profile.badge.quiz_l1", in: gridCell))
-        XCTAssertNotNil(find("profile.badge.quiz_cycle_1", in: gridCell))
-        // Surface stays at full strength; only the cycle card's content dims.
-        XCTAssertEqual(find("profile.badge.quiz_cycle_1", in: gridCell)?.alpha ?? -1, 1, accuracy: 0.001)
-        let cycleCard = find("profile.badge.quiz_cycle_1", in: gridCell)
-        let cycleContent = cycleCard?.subviews.compactMap { $0 as? QuizBadgeCardView }.first
-        XCTAssertEqual(cycleContent?.testing_wellAlpha ?? -1, 0.5, accuracy: 0.001)
-        XCTAssertEqual(cycleContent?.testing_numberAlpha ?? -1, 0.5, accuracy: 0.001)
+        // TROPHY SHELF (Beto, 1 Jan 2027 — spec change superseding the
+        // v1.4.0 show-all-dimming spec): the unearned cycle badge does
+        // NOT render in the grid anymore.
+        XCTAssertNil(find("profile.badge.quiz_cycle_1", in: gridCell), "trophy shelf: unearned cycle badge does not render")
     }
 
     func testBadgeGrid_cycleBadgeLabelUsesOwnCycleNumber() {
@@ -360,8 +394,35 @@ final class ProfileQuizShelfTests: XCTestCase {
         XCTAssertEqual(config?.text, String(localized: "Nenhum selo ainda"))
         XCTAssertEqual(
             config?.secondaryText,
-            String(localized: "Conclua um quiz de lição do Ciclo 1 para ganhar o primeiro selo.")
+            String(localized: "Conclua um quiz de lição para ganhar o primeiro selo.")
         )
+    }
+
+    /// Trophy shelf empty state: badges registered but NONE earned yet
+    /// also shows the single hint row (not an empty points + grid pair).
+    func testOwnProfile_onlyUnearnedBadgesShowsHintRow() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+        vc.testing_applyQuizShelf(
+            [
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.",
+                    earned: false, lessonKey: "l1"
+                ),
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_cycle_1", name: "Temas Panorâmicos", hint: "Conclua os quizzes do Ciclo 1.",
+                    earned: false, lessonKey: nil
+                ),
+            ],
+            points: 0
+        )
+
+        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: 0), 1, "nothing earned → hint row only")
+        let cell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        let config = cell.contentConfiguration as? UIListContentConfiguration
+        XCTAssertEqual(config?.text, String(localized: "Nenhum selo ainda"))
+        XCTAssertNil(find("profile.badgeGrid", in: cell), "no grid while nothing is earned")
     }
 
     func testOwnProfile_barButtonsOpenSettingsAndAccount() {
@@ -507,6 +568,15 @@ final class ProfileQuizShelfTests: XCTestCase {
             $0.firstItem === pointsBox && $0.firstAttribute == .bottom
         }
         XCTAssertEqual(bottomGap?.constant ?? 0, -KCDesign.Space.md, accuracy: 0.001)
+
+        // Build 714 regression (Beto): flush against the row's top edge,
+        // the table's first-row hairline crossed the box's top border as
+        // a straight line wider than the box. The box now sits Space.xs
+        // off that boundary, and its cell draws no separator.
+        let topGap = pointsCell.contentView.constraints.first {
+            $0.firstItem === pointsBox && $0.firstAttribute == .top
+        }
+        XCTAssertEqual(topGap?.constant ?? -1, KCDesign.Space.xs, accuracy: 0.001, "box lifted off the row's top boundary")
     }
 
     /// Build 713 spacing follow-up (Beto): selector → first block sat

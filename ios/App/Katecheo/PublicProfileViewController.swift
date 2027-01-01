@@ -99,9 +99,8 @@ final class PublicProfileViewController: UIViewController {
         stack.addArrangedSubview(handleLabel)
 
         // Quiz badges: full-width, left-aligned block under the handle —
-        // header, points total and the badge GRID (every badge, earned in
-        // full accent, locked dimmed). Hidden only while the payload
-        // carries no badges at all.
+        // header, points total and the badge GRID (earned badges only —
+        // trophy shelf). Hidden while the payload carries no EARNED badge.
         shelfStack.axis = .vertical
         shelfStack.alignment = .leading
         shelfStack.spacing = KCDesign.Space.sm
@@ -146,7 +145,10 @@ final class PublicProfileViewController: UIViewController {
     /// shows the detail sheet without a navigation action).
     private func applyBadges() {
         shelfStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard !quizBadges.isEmpty else {
+        // Trophy shelf: nothing earned → nothing to show. The whole block
+        // (header, points, grid) hides, exactly like the no-badges-at-all
+        // case — a shelf of locked squares is not a shelf.
+        guard quizBadges.contains(where: { $0.earned }) else {
             shelfStack.isHidden = true
             return
         }
@@ -414,17 +416,28 @@ final class QuizBadgeCardView: UIView {
 /// metrics (1pt KCDesign.separator border, Radius.md corner, no fill),
 /// label on the left, value on the right. Replaces the filled full-width
 /// slab the points used to render as above the badge grid.
+///
+/// The outline is an explicit CAShapeLayer stroke of the rounded rect of
+/// the view's OWN bounds — never the backing layer's border. On build 714
+/// the box sat flush against the top edge of its table row and the top
+/// border rendered as a straight hairline running wider than the box,
+/// its top corners square while the bottom corners rounded (Beto): the
+/// backing-layer border is drawn by the layer tree at the cell boundary,
+/// where the table's own first-row hairline geometry takes over. A shape
+/// path is one continuous rounded rectangle by construction, and its
+/// frame is pinned to the bounds on every layout pass.
 final class QuizPointsBoxView: UIView {
     private let label = UILabel()
     private let value = UILabel()
+    private let borderLayer = CAShapeLayer()
 
     init(points: Int) {
         super.init(frame: .zero)
         backgroundColor = .clear
-        layer.borderWidth = 1
-        layer.borderColor = KCDesign.separator.cgColor
-        layer.cornerRadius = KCDesign.Radius.md
-        layer.cornerCurve = .continuous
+        borderLayer.fillColor = UIColor.clear.cgColor
+        borderLayer.lineWidth = 1
+        borderLayer.strokeColor = KCDesign.separator.cgColor
+        layer.addSublayer(borderLayer)
         accessibilityIdentifier = "profile.quizPoints"
 
         label.text = String(localized: "Pontos do quiz")
@@ -454,22 +467,44 @@ final class QuizPointsBoxView: UIView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The border layer IS the bounds: frame pinned every layout, path
+        // = the rounded rect inset by half the stroke width so the full
+        // 1pt stroke lands inside the view on all four sides.
+        borderLayer.frame = bounds
+        let rect = bounds.insetBy(dx: borderLayer.lineWidth / 2, dy: borderLayer.lineWidth / 2)
+        borderLayer.path = UIBezierPath(
+            roundedRect: rect,
+            cornerRadius: max(KCDesign.Radius.md - borderLayer.lineWidth / 2, 0)
+        ).cgPath
+        // Re-resolve the dynamic separator color against the current trait.
+        borderLayer.strokeColor = KCDesign.separator.cgColor
+    }
+
     // Test seams.
     var testing_labelText: String? { label.text }
     var testing_valueText: String? { value.text }
-    var testing_borderWidth: CGFloat { layer.borderWidth }
+    var testing_borderWidth: CGFloat { borderLayer.lineWidth }
+    var testing_borderLayerFrame: CGRect { borderLayer.frame }
+    var testing_borderPathBounds: CGRect { borderLayer.path?.boundingBox ?? .zero }
+    var testing_layerBorderWidth: CGFloat { layer.borderWidth }
 }
 
 /// The badge grid: the app's existing card grid (FundamentosCardGrid +
 /// FundamentosCardControl shells) at 3 columns on compact width — Beto's
 /// call — scaling up on regular widths through the same breakpoint the
 /// Fundamentos grids use (FundamentosCardGrid.columns(for:) + 1, since
-/// badge squares are smaller than lesson cards). Every badge is always
-/// present and every cell is square (height = width): earned squares
-/// render in full accent; unearned ones keep the card surface at full
-/// strength with only their content dimmed (see QuizBadgeCardView).
-/// Rebuilds itself when the column count changes
-/// (rotation / iPad sheet resizing).
+/// badge squares are smaller than lesson cards). TROPHY SHELF (Beto,
+/// 1 Jan 2027, superseding the v1.4.0 show-all spec): only EARNED badges
+/// render — with every cycle registered the full inventory runs to ~180
+/// mostly-empty squares, and the profile is a shelf of what was actually
+/// conquered. The filter lives here, at grid construction, so both
+/// profiles (own Selos tab, public profile) share it; the payload keeps
+/// sending every badge with its earned flag, and the cache-first paint
+/// filters the cached payload the same way. Every cell is square
+/// (height = width) and renders in full accent. Rebuilds itself when
+/// the column count changes (rotation / iPad sheet resizing).
 final class QuizBadgeGridView: UIView {
     private let badges: [NativeAPIClient.PublicBadgeDTO]
     private let onTap: (NativeAPIClient.PublicBadgeDTO) -> Void
@@ -479,7 +514,8 @@ final class QuizBadgeGridView: UIView {
         badges: [NativeAPIClient.PublicBadgeDTO],
         onTap: @escaping (NativeAPIClient.PublicBadgeDTO) -> Void
     ) {
-        self.badges = badges
+        // Earned-only, per the trophy-shelf spec in the class docstring.
+        self.badges = badges.filter { $0.earned }
         self.onTap = onTap
         super.init(frame: .zero)
         // Build eagerly so the cards exist before the first layout pass

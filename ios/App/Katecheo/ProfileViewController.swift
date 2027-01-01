@@ -40,6 +40,13 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     /// payload for `me` (the server derives them from quiz progress).
     private var quizBadges: [NativeAPIClient.PublicBadgeDTO] = []
     private var quizPoints: Int = 0
+    /// Trophy shelf (Beto, 1 Jan 2027): the Selos tab renders only EARNED
+    /// badges — the payload keeps the full inventory, the tab shows what
+    /// was conquered. The empty state keys off this, not the raw payload:
+    /// a user with badges registered but none earned sees the hint row.
+    private var earnedQuizBadges: [NativeAPIClient.PublicBadgeDTO] {
+        quizBadges.filter { $0.earned }
+    }
     private var selectedTab: ProfileTab = .selos
     /// Amigos tab data (same listLinks payload FriendsActivity uses).
     private var friends: [NativeAPIClient.LinkPersonDTO] = []
@@ -568,9 +575,9 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         guard signedIn else { return GuestRow.allCases.count }
         switch selectedTab {
         case .selos:
-            // Points row + grid row; a single hint row while the payload
-            // carries no badges (same posture as the pre-grid shelf).
-            return quizBadges.isEmpty ? 1 : 2
+            // Points row + grid row; a single hint row while no badge is
+            // EARNED yet (trophy shelf — see earnedQuizBadges).
+            return earnedQuizBadges.isEmpty ? 1 : 2
         case .amigos:
             switch friendSection(at: section) {
             case .search: return 1
@@ -665,11 +672,11 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     }
 
     private func selosCell(at indexPath: IndexPath) -> UITableViewCell {
-        if quizBadges.isEmpty {
+        if earnedQuizBadges.isEmpty {
             let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
             var config = cell.defaultContentConfiguration()
             config.text = String(localized: "Nenhum selo ainda")
-            config.secondaryText = String(localized: "Conclua um quiz de lição do Ciclo 1 para ganhar o primeiro selo.")
+            config.secondaryText = String(localized: "Conclua um quiz de lição para ganhar o primeiro selo.")
             config.image = UIImage(systemName: "rosette")
             cell.contentConfiguration = config
             cell.accessoryType = .none
@@ -684,7 +691,10 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             // the grid below, which is what Beto rejected.
             let cell = tableView.dequeueReusableCell(withIdentifier: "gridCell", for: indexPath)
             cell.backgroundColor = .clear
-            cell.contentView.backgroundColor = .clear
+            // Opaque screen color (what the clear cell showed anyway): any
+            // hairline the table draws UNDER the content view in this row
+            // is covered, so nothing can cross the points box's border.
+            cell.contentView.backgroundColor = KCDesign.screenBackground
             cell.selectionStyle = .none
             cell.accessoryType = .none
             cell.accessoryView = nil
@@ -701,7 +711,13 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             NSLayoutConstraint.activate([
                 box.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
                 box.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
-                box.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
+                // Space.xs off the row's top edge: flush against it, the
+                // table's first-row hairline crossed the box's top border
+                // as a straight line wider than the box (Beto, build 714).
+                // The box's own outline is a shape-layer rounded rect
+                // (QuizPointsBoxView); this lift keeps every table-drawn
+                // line off it.
+                box.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: KCDesign.Space.xs),
                 box.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -KCDesign.Space.md),
             ])
             return cell
