@@ -49,12 +49,17 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         let fundamentos = UINavigationController(rootViewController: FundamentosViewController())
         KCChrome.style(navigationController: fundamentos)
         fundamentos.navigationBar.prefersLargeTitles = true
+        // One shared tree instance for both states, passed through the
+        // designated initializer (the Caderno tab's pattern): assigning
+        // `selectedImage` in a separate statement makes the tab item read
+        // back a different UIImage instance than `image`.
+        let fundamentosTreeImage = FundamentosTreeArtwork.image
         fundamentos.tabBarItem = UITabBarItem(
             title: String(localized: "Fundamentos"),
-            image: FundamentosTreeArtwork.image,
-            tag: 4
+            image: fundamentosTreeImage,
+            selectedImage: fundamentosTreeImage
         )
-        fundamentos.tabBarItem.selectedImage = FundamentosTreeArtwork.image
+        fundamentos.tabBarItem.tag = 4
         fundamentos.tabBarItem.accessibilityLabel = String(localized: "Fundamentos")
         fundamentos.tabBarItem.accessibilityIdentifier = "tab.fundamentos"
 
