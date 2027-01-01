@@ -224,12 +224,24 @@ final class PublicProfileTests: XCTestCase {
         // rect: no backing-layer border at all, border layer frame ==
         // bounds, path == the bounds inset by half the stroke width.
         XCTAssertEqual(pointsBox?.testing_layerBorderWidth ?? -1, 0, accuracy: 0.001, "backing layer draws no border")
-        pointsBox?.frame = CGRect(x: 0, y: 0, width: 320, height: 44)
-        pointsBox?.layoutIfNeeded()
-        XCTAssertEqual(pointsBox?.testing_borderLayerFrame, pointsBox?.bounds, "border layer frame equals the box's bounds")
-        let pathBounds = pointsBox?.testing_borderPathBounds ?? .zero
-        XCTAssertEqual(pathBounds.width, 319, accuracy: 1.0, "border path spans the bounds (inset by half the stroke)")
-        XCTAssertEqual(pathBounds.height, 43, accuracy: 1.0, "border path spans the bounds (inset by half the stroke)")
+        // Assert the invariant against the box's ACTUAL laid-out bounds.
+        // The box is constraint-driven inside the profile layout, so a
+        // hand-set frame is overwritten by the parent's layout pass —
+        // build index 36 failed here with the production path at 353×33,
+        // exactly bounds−stroke for the real 354×34 box, while this test
+        // still expected the 319×43 of an imposed 320×44 frame. The
+        // production view was right; the expectations were the stale
+        // side. Force a full layout, then read the same bounds the path
+        // was built from.
+        vc.view.layoutIfNeeded()
+        guard let pointsBox = pointsBox else {
+            XCTFail("quiz points box missing")
+            return
+        }
+        XCTAssertEqual(pointsBox.testing_borderLayerFrame, pointsBox.bounds, "border layer frame equals the box's bounds")
+        let pathBounds = pointsBox.testing_borderPathBounds
+        XCTAssertEqual(pathBounds.width, pointsBox.bounds.width - pointsBox.testing_borderWidth, accuracy: 1.0, "border path spans the bounds (inset by half the stroke)")
+        XCTAssertEqual(pathBounds.height, pointsBox.bounds.height - pointsBox.testing_borderWidth, accuracy: 1.0, "border path spans the bounds (inset by half the stroke)")
     }
 
     /// Trophy shelf on the public profile: with badges registered but
