@@ -165,6 +165,79 @@ final class NativeSWRCacheTests: XCTestCase {
         XCTAssertNil(NativeSWR.loadReadingPayload(locale: "en"), "invalidate clears every locale")
     }
 
+    // MARK: - Links / public profile (Perfil tabs cache-first paint)
+
+    /// Build 713 regression: the Perfil Selos shelf and the Amigos lists
+    /// were fetched fresh on every open — first paint showed no badges /
+    /// an empty friends list, then the real data popped in seconds
+    /// later. Both payloads now ride the SWR cache like every other GET.
+    func testLinks_secondPass_skipsNetworkWithinTTL() async throws {
+        MockNativeURLProtocol.linksJSON = Self.linksWithFriendPayload
+        let first = try await NativeAPIClient.listLinks()
+        XCTAssertEqual(first.friends.map(\.userId), ["u2"])
+        XCTAssertEqual(countExact("/api/native/v1/links"), 1)
+        NativeSWR.resetProbe()
+        let second = try await NativeAPIClient.listLinks()
+        XCTAssertEqual(second.friends.map(\.userId), ["u2"])
+        XCTAssertEqual(countExact("/api/native/v1/links"), 0, "second pass within TTL must not refetch")
+        _ = try await NativeAPIClient.listLinks(force: true)
+        XCTAssertEqual(countExact("/api/native/v1/links"), 1, "force (pull-to-refresh) always revalidates")
+    }
+
+    func testPublicProfile_secondPass_skipsNetworkWithinTTL() async throws {
+        MockNativeURLProtocol.userProfileJSON = Self.userProfilePayload
+        let first = try await NativeAPIClient.getPublicProfile(userId: "u1")
+        XCTAssertEqual(first.quizPoints, 196)
+        XCTAssertEqual(first.quizBadges.map(\.id), ["quiz_l1"])
+        XCTAssertEqual(countExact("/api/native/v1/users/u1"), 1)
+        NativeSWR.resetProbe()
+        let second = try await NativeAPIClient.getPublicProfile(userId: "u1")
+        XCTAssertEqual(second.quizPoints, 196)
+        XCTAssertEqual(countExact("/api/native/v1/users/u1"), 0, "second pass within TTL must not refetch")
+        _ = try await NativeAPIClient.getPublicProfile(userId: "u1", force: true)
+        XCTAssertEqual(countExact("/api/native/v1/users/u1"), 1)
+    }
+
+    /// The disk mirrors are what the Perfil tabs seed from on a cold
+    /// start: links round-trip as-is; profile payloads are keyed by
+    /// locale (badge names are server-localized) and both mirrors are
+    /// account-scoped (cleared on account switch).
+    func testLinksAndProfile_diskMirrors_roundTripAndLocaleKeying() {
+        let pack = NativeSWR.LinksPack(
+            friends: [NativeAPIClient.LinkPersonDTO(
+                userId: "u2", handle: "ana", firstName: "Ana", lastName: "Silva",
+                avatarId: "book", avatarUrl: ""
+            )],
+            incoming: [],
+            outgoing: []
+        )
+        NativeSWR.saveLinks(pack)
+        XCTAssertEqual(NativeSWR.loadLinks(), pack)
+
+        let profile = NativeAPIClient.PublicProfileDTO(
+            userId: "u1", handle: "ana", firstName: "Ana", lastName: "Silva",
+            avatarId: "book", avatarUrl: "", status: "self",
+            quizBadges: [NativeAPIClient.PublicBadgeDTO(
+                id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.",
+                earned: true, lessonKey: "l1"
+            )],
+            quizPoints: 196
+        )
+        NativeSWR.savePublicProfile(profile, userId: "u1", locale: "pt")
+        XCTAssertEqual(NativeSWR.loadPublicProfile(userId: "u1", locale: "pt"), profile)
+        XCTAssertNil(
+            NativeSWR.loadPublicProfile(userId: "u1", locale: "en"),
+            "a payload cached under one locale must never paint under another"
+        )
+
+        NativeSWR.clearAccountScoped()
+        XCTAssertNil(NativeSWR.loadLinks(), "links mirror is account-scoped")
+        XCTAssertNil(
+            NativeSWR.loadPublicProfile(userId: "u1", locale: "pt"),
+            "profile mirrors are account-scoped"
+        )
+    }
+
     // MARK: - Single note short TTL
 
     func testGetNote_shortTTL_skipsRepeat() async throws {
@@ -335,6 +408,8 @@ final class NativeSWRCacheTests: XCTestCase {
     private static let themesPayload = ##"{"ok":true,"kind":"index","themeTotal":1,"categories":[],"themes":[{"id":"faith","name":"Faith","count":1}]}"##
     private static let plansPayload = ##"{"ok":true,"kind":"index","planTotal":1,"categories":[],"plans":[{"id":"gospels-30","name":"Gospels","days":30}]}"##
     private static let linksPayload = ##"{"ok":true,"friends":[],"incoming":[],"outgoing":[]}"##
+    private static let linksWithFriendPayload = ##"{"ok":true,"friends":[{"userId":"u2","handle":"ana","firstName":"Ana","lastName":"Silva","avatarId":"book","avatarUrl":""}],"incoming":[],"outgoing":[]}"##
+    private static let userProfilePayload = ##"{"ok":true,"user":{"userId":"u1","handle":"ana","firstName":"Ana","lastName":"Silva","avatarId":"book","avatarUrl":"","status":"self","quizBadges":[{"id":"quiz_l1","name":"O conselho de Deus","hint":"Conclua o quiz da Lição 1.","earned":true,"lessonKey":"l1"}],"quizPoints":196}}"##
     private static let summaryPayload = ##"{"ok":true,"items":[],"unread":0,"byKind":{}}"##
     private static let providersPayload = ##"{"ok":true,"google":true,"apple":true,"email":true}"##
 }
@@ -358,6 +433,7 @@ final class MockNativeURLProtocol: URLProtocol {
     static var plansJSON: String?
     static var catalogVersionsJSON: String?
     static var linksJSON: String?
+    static var userProfileJSON: String?
     static var summaryJSON: String?
     static var notificationsJSON: String?
     static var notificationsPage2JSON: String?
@@ -413,6 +489,7 @@ final class MockNativeURLProtocol: URLProtocol {
         plansJSON = nil
         catalogVersionsJSON = nil
         linksJSON = nil
+        userProfileJSON = nil
         summaryJSON = nil
         notificationsJSON = nil
         notificationsPage2JSON = nil
@@ -504,6 +581,8 @@ final class MockNativeURLProtocol: URLProtocol {
             body = Self.plansJSON
         } else if path.hasSuffix("/links") {
             body = Self.linksJSON
+        } else if path.contains("/users/") {
+            body = Self.userProfileJSON
         } else if path.contains("/notifications/summary") {
             body = Self.summaryJSON
         } else if path.contains("/notifications/read"), method == "POST" {

@@ -107,10 +107,12 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         // Paint immediately from cache so the tab never flashes empty while networking.
         if NativeAPIClient.hasBearer, let cached = LocalSessionCache.loadMe() {
             me = cached
+            seedCachedTabData()
             updateHeader()
             tableView.reloadData()
             layoutHeader()
         } else {
+            seedCachedTabData()
             updateHeader()
         }
 
@@ -135,6 +137,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             }
             if me == nil, NativeAPIClient.hasBearer, let cached = LocalSessionCache.loadMe() {
                 me = cached
+                seedCachedTabData()
                 updateHeader()
                 tableView.reloadData()
                 layoutHeader()
@@ -290,11 +293,12 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             // Keep cached identity on screen while refreshing in the background.
             if me == nil, let cached = LocalSessionCache.loadMe() {
                 me = cached
+                seedCachedTabData()
                 updateHeader()
                 tableView.reloadData()
             }
+            let force = refresh.isRefreshing
             do {
-                let force = refresh.isRefreshing
                 me = try await NativeAPIClient.getMe(force: force)
                 LocalSessionCache.showOfflineHint = false
                 loadError = nil
@@ -316,12 +320,42 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
                 loadError = me == nil ? error.localizedDescription : nil
             }
             if let me {
-                await loadQuizShelf(userId: me.id)
-                await loadFriends()
+                await loadQuizShelf(userId: me.id, force: force)
+                await loadFriends(force: force)
             }
             updateHeader()
             tableView.reloadData()
             layoutHeader()
+        }
+    }
+
+    /// Cache-first seed for both internal tabs (stale-while-revalidate,
+    /// the same posture as `me`): paint the last-known Selos shelf and
+    /// Amigos lists from SWR memory / disk BEFORE the network answers,
+    /// so opening Perfil never flashes the empty shelf or an empty
+    /// friends list and then pops the real data in seconds later
+    /// (Beto, build 713). Only fills still-empty state — fresher data
+    /// already on screen is never overwritten by the seed.
+    private func seedCachedTabData() {
+        guard NativeAPIClient.hasBearer else { return }
+        if quizBadges.isEmpty, let me {
+            let locale = AppLocale.apiCode
+            let cached: NativeAPIClient.PublicProfileDTO? =
+                NativeSWR.cachedValue(.publicProfile("\(me.id)|\(locale)"))
+                ?? NativeSWR.loadPublicProfile(userId: me.id, locale: locale)
+            if let cached {
+                quizBadges = cached.quizBadges
+                quizPoints = cached.quizPoints
+            }
+        }
+        if friends.isEmpty, incoming.isEmpty, outgoing.isEmpty {
+            let pack: NativeSWR.LinksPack? =
+                NativeSWR.cachedValue(.links) ?? NativeSWR.loadLinks()
+            if let pack {
+                friends = pack.friends
+                incoming = pack.incoming
+                outgoing = pack.outgoing
+            }
         }
     }
 
@@ -330,9 +364,9 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     /// badges/points from fund_quiz_progress — nothing is computed or
     /// trusted client-side). Soft-fails: a shelf read error keeps
     /// whatever is already on screen.
-    private func loadQuizShelf(userId: String) async {
+    private func loadQuizShelf(userId: String, force: Bool = false) async {
         do {
-            let profile = try await NativeAPIClient.getPublicProfile(userId: userId)
+            let profile = try await NativeAPIClient.getPublicProfile(userId: userId, force: force)
             quizBadges = profile.quizBadges
             quizPoints = profile.quizPoints
         } catch {
@@ -342,12 +376,12 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
 
     /// Amigos tab data — the same listLinks payload (and failure posture:
     /// keep what's on screen) FriendsActivity uses.
-    private func loadFriends() async {
+    private func loadFriends(force: Bool = false) async {
         guard signedIn, !friendsLoading else { return }
         friendsLoading = true
         defer { friendsLoading = false }
         do {
-            let pack = try await NativeAPIClient.listLinks()
+            let pack = try await NativeAPIClient.listLinks(force: force)
             friends = pack.friends
             incoming = pack.incoming
             outgoing = pack.outgoing
@@ -557,6 +591,25 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         }
     }
 
+    /// Breathing room between the header (Selos | Amigos selector) and
+    /// the first block of each tab — the points box on Selos, the
+    /// "Buscar amigos" row on Amigos. Both sat flush under the selector
+    /// (Beto, build 713: "tudo muito colado"). The spacer is Space.md —
+    /// the same gap Fundamentos' content stack uses between stacked
+    /// blocks — on top of the standard section top padding.
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard signedIn, section == 0 else { return nil }
+        let spacer = UIView()
+        spacer.backgroundColor = .clear
+        spacer.accessibilityIdentifier = "perfil.sectionSpacer"
+        return spacer
+    }
+
+    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        guard signedIn, section == 0 else { return UITableView.automaticDimension }
+        return KCDesign.Space.md
+    }
+
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         guard let header = view as? UITableViewHeaderFooterView else { return }
         header.textLabel?.font = KCDesign.sectionHeader()
@@ -570,6 +623,13 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
 
     /// Tag of the embedded badge grid inside a reused cell.
     private static let badgeGridViewTag = 7_102
+
+    /// Separator pushed entirely off-screen: the clear Selos cells draw
+    /// their own chrome (outline box, cards), so the stock hairline must
+    /// not appear at their boundaries.
+    private static let hiddenSeparatorInset = UIEdgeInsets(
+        top: 0, left: 0, bottom: 0, right: .greatestFiniteMagnitude
+    )
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if !signedIn {
@@ -628,6 +688,10 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
             cell.selectionStyle = .none
             cell.accessoryType = .none
             cell.accessoryView = nil
+            // No table separator on the clear cells: the row-0 separator
+            // drew a hairline across the top of the badge grid, visible
+            // behind the cards' rounded corners (Beto, build 713).
+            cell.separatorInset = Self.hiddenSeparatorInset
             cell.accessibilityIdentifier = "perfil.quizPoints"
             cell.contentView.viewWithTag(Self.badgeGridViewTag)?.removeFromSuperview()
             let box = QuizPointsBoxView(points: quizPoints)
@@ -638,7 +702,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
                 box.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
                 box.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
                 box.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
-                box.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -KCDesign.Space.sm),
+                box.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -KCDesign.Space.md),
             ])
             return cell
         }
@@ -651,6 +715,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         cell.selectionStyle = .none
         cell.accessoryType = .none
         cell.accessoryView = nil
+        cell.separatorInset = Self.hiddenSeparatorInset
         cell.accessibilityIdentifier = nil
         cell.contentView.viewWithTag(Self.badgeGridViewTag)?.removeFromSuperview()
         let grid = QuizBadgeGridView(badges: quizBadges) { [weak self] badge in

@@ -383,4 +383,134 @@ final class ProfileQuizShelfTests: XCTestCase {
         let config = cell.contentConfiguration as? UIListContentConfiguration
         XCTAssertEqual(config?.text, String(localized: "Nenhum amigo ainda"))
     }
+
+    /// Build 713 regression (Beto): opening Perfil showed the empty
+    /// shelf / empty friends list first and the real data seconds later.
+    /// The tabs now seed from the SWR disk mirrors in viewDidLoad —
+    /// before any network — exactly like `me` already did.
+    func testOwnProfile_seedsCachedShelfAndFriendsBeforeNetwork() throws {
+        let meJSON = """
+        {"id":"u1","email":"a@b.c","displayName":"Ana Silva","prefs":{"locale":"pt","copyLocale":"pt","appId":"youversion","translationId":"NVI","preferNative":false,"copyFormat":"text","citeBook":"name","citeSep":"colon","booksCompact":false,"theme":"system","avatarId":"","avatarUrl":"","handle":"ana","firstName":"Ana","lastName":"Silva","profileEmail":"a@b.c"},"notify":{"reading":true,"friends":true,"shares":true,"groups":true}}
+        """
+        let me = try JSONDecoder().decode(NativeAPIClient.MeDTO.self, from: Data(meJSON.utf8))
+        LocalSessionCache.saveMe(me)
+        defer { LocalSessionCache.clearMe() }
+
+        let badge = NativeAPIClient.PublicBadgeDTO(
+            id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.",
+            earned: true, lessonKey: "l1"
+        )
+        let profile = NativeAPIClient.PublicProfileDTO(
+            userId: "u1", handle: "ana", firstName: "Ana", lastName: "Silva",
+            avatarId: "book", avatarUrl: "", status: "self",
+            quizBadges: [badge], quizPoints: 196
+        )
+        NativeSWR.savePublicProfile(profile, userId: "u1", locale: AppLocale.apiCode)
+        let friend = NativeAPIClient.LinkPersonDTO(
+            userId: "u2", handle: "bia", firstName: "Bia", lastName: "Reis",
+            avatarId: "book", avatarUrl: ""
+        )
+        NativeSWR.saveLinks(NativeSWR.LinksPack(friends: [friend], incoming: [], outgoing: []))
+        defer { NativeSWR.clearAccountScoped() }
+
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+
+        // Selos paints the cached shelf immediately: points row + grid row.
+        XCTAssertEqual(vc.tableView(table, numberOfRowsInSection: 0), 2, "cached shelf paints before the network")
+        let pointsCell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        let pointsBox = find("profile.quizPoints", in: pointsCell) as? QuizPointsBoxView
+        XCTAssertEqual(pointsBox?.testing_valueText, String(format: String(localized: "%lld pts"), 196))
+        let gridCell = vc.tableView(table, cellForRowAt: IndexPath(row: 1, section: 0))
+        XCTAssertNotNil(find("profile.badge.quiz_l1", in: gridCell), "cached earned badge is on screen at first paint")
+
+        // Amigos paints the cached friends list immediately too.
+        vc.testing_selectTab(index: 1)
+        XCTAssertEqual(vc.numberOfSections(in: table), 2)
+        let friendCell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
+        let config = friendCell.contentConfiguration as? UIListContentConfiguration
+        XCTAssertEqual(config?.text, "Bia Reis")
+    }
+
+    /// Build 713 framing follow-ups (Beto): a hairline ran behind the
+    /// first badge row, and the points box outline looked cut at the
+    /// edges. The clear Selos cells must hide the stock separator, and
+    /// the box must span exactly the grid's horizontal extent (both are
+    /// pinned to the same contentView edges) with a Space.md gap below.
+    func testOwnProfile_selosCells_hideSeparatorsAndShareHorizontalAnchors() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+        vc.testing_applyQuizShelf(
+            [
+                NativeAPIClient.PublicBadgeDTO(
+                    id: "quiz_l1", name: "O conselho de Deus", hint: "Conclua o quiz da Lição 1.",
+                    earned: true, lessonKey: "l1"
+                ),
+            ],
+            points: 196
+        )
+
+        let pointsCell = vc.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        let gridCell = vc.tableView(table, cellForRowAt: IndexPath(row: 1, section: 0))
+        XCTAssertEqual(pointsCell.separatorInset.right, .greatestFiniteMagnitude, "points cell draws no separator over the grid")
+        XCTAssertEqual(gridCell.separatorInset.right, .greatestFiniteMagnitude, "grid cell draws no separator")
+
+        func assertPinnedToContentEdges(_ view: UIView?, in cell: UITableViewCell, _ label: String) {
+            guard let view else { XCTFail("\(label) missing"); return }
+            let cons = cell.contentView.constraints.filter { $0.firstItem === view }
+            XCTAssertTrue(
+                cons.contains { $0.firstAttribute == .leading && $0.secondItem === cell.contentView && $0.secondAttribute == .leading && $0.constant == 0 },
+                "\(label) leading edge == grid's (contentView edge)"
+            )
+            XCTAssertTrue(
+                cons.contains { $0.firstAttribute == .trailing && $0.secondItem === cell.contentView && $0.secondAttribute == .trailing && $0.constant == 0 },
+                "\(label) trailing edge == grid's (contentView edge)"
+            )
+        }
+        let pointsBox = find("profile.quizPoints", in: pointsCell)
+        assertPinnedToContentEdges(pointsBox, in: pointsCell, "points box")
+        // The view pinned to the grid cell's edges is the QuizBadgeGridView
+        // itself (the "profile.badgeGrid" identifier lives on its inner stack).
+        let gridView = gridCell.contentView.subviews.compactMap { $0 as? QuizBadgeGridView }.first
+        assertPinnedToContentEdges(gridView, in: gridCell, "badge grid")
+
+        // Points → grid gap is Space.md, the stacked-block standard.
+        let bottomGap = pointsCell.contentView.constraints.first {
+            $0.firstItem === pointsBox && $0.firstAttribute == .bottom
+        }
+        XCTAssertEqual(bottomGap?.constant ?? 0, -KCDesign.Space.md, accuracy: 0.001)
+    }
+
+    /// Build 713 spacing follow-up (Beto): selector → first block sat
+    /// flush on both tabs. Section 0 now carries a Space.md spacer
+    /// header; titled sections keep their stock headers.
+    func testOwnProfile_sectionZeroSpacer_givesBlocksAir() {
+        let vc = ProfileViewController()
+        vc.loadViewIfNeeded()
+        let table = table(of: vc)
+
+        XCTAssertEqual(
+            vc.tableView(table, heightForHeaderInSection: 0),
+            KCDesign.Space.md,
+            accuracy: 0.001,
+            "Selos: Space.md of air under the selector"
+        )
+        XCTAssertNotNil(vc.tableView(table, viewForHeaderInSection: 0))
+
+        vc.testing_applyFriends(friends: [], incoming: [], outgoing: [])
+        vc.testing_selectTab(index: 1)
+        XCTAssertEqual(
+            vc.tableView(table, heightForHeaderInSection: 0),
+            KCDesign.Space.md,
+            accuracy: 0.001,
+            "Amigos: the search row gets the same air under the selector"
+        )
+        XCTAssertNotNil(vc.tableView(table, viewForHeaderInSection: 0))
+        XCTAssertNil(
+            vc.tableView(table, viewForHeaderInSection: 1),
+            "titled sections keep the stock header (no spacer view)"
+        )
+    }
 }

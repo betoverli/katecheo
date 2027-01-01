@@ -825,7 +825,23 @@ enum NativeAPIClient {
         return notes
     }
 
-    static func listLinks() async throws -> (friends: [LinkPersonDTO], incoming: [LinkPersonDTO], outgoing: [LinkPersonDTO]) {
+    /// Friends / pending links, SWR-cached (memory + disk mirror) so the
+    /// Perfil Amigos tab and FriendsActivity paint the last-known lists
+    /// instantly and revalidate in the background. Link mutations
+    /// (accept / decline / remove / request / block) invalidate the key.
+    static func listLinks(force: Bool = false) async throws -> (friends: [LinkPersonDTO], incoming: [LinkPersonDTO], outgoing: [LinkPersonDTO]) {
+        let pack = try await NativeSWR.fetch(
+            key: .links,
+            ttl: NativeSWR.TTL.links,
+            force: force,
+            loadDisk: { NativeSWR.loadLinks() },
+            saveDisk: { NativeSWR.saveLinks($0) },
+            network: { try await listLinksUncached() }
+        )
+        return (pack.friends, pack.incoming, pack.outgoing)
+    }
+
+    private static func listLinksUncached() async throws -> NativeSWR.LinksPack {
         let request = try authorizedRequest(path: "api/native/v1/links", method: "GET")
         let (status, data) = try await perform(request)
         try throwIfUnauthorized(status)
@@ -835,7 +851,11 @@ enum NativeAPIClient {
         guard let decoded = try? JSONDecoder().decode(LinksResponse.self, from: data) else {
             throw APIError.decoding
         }
-        return (decoded.friends ?? [], decoded.incoming ?? [], decoded.outgoing ?? [])
+        return NativeSWR.LinksPack(
+            friends: decoded.friends ?? [],
+            incoming: decoded.incoming ?? [],
+            outgoing: decoded.outgoing ?? []
+        )
     }
 
     static func acceptLink(handle: String) async throws {
@@ -847,6 +867,7 @@ enum NativeAPIClient {
         guard status >= 200, status < 300 else {
             throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
+        NativeSWR.invalidate(.links)
     }
 
     static func declineLink(handle: String) async throws {
@@ -858,6 +879,7 @@ enum NativeAPIClient {
         guard status >= 200, status < 300 else {
             throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
+        NativeSWR.invalidate(.links)
     }
 
     /// Unfriend — deletes the accepted link for both users (+ shared grants).
@@ -870,6 +892,7 @@ enum NativeAPIClient {
         guard status >= 200, status < 300 else {
             throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
+        NativeSWR.invalidate(.links)
     }
 
     /// Web `requestLink` — by @handle. Errors: missing / limit / rate (no user enumeration beyond web).
@@ -885,6 +908,7 @@ enum NativeAPIClient {
             let err = decoded?.error ?? (String(data: data, encoding: .utf8) ?? "")
             throw APIError.http(status, err)
         }
+        NativeSWR.invalidate(.links)
         return decoded?.status ?? "outgoing"
     }
 
@@ -918,6 +942,8 @@ enum NativeAPIClient {
         guard status >= 200, status < 300 else {
             throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
+        NativeSWR.invalidate(.links)
+        NativeSWR.invalidatePublicProfiles()
     }
 
     static func unblockUser(userId: String) async throws {
@@ -927,6 +953,8 @@ enum NativeAPIClient {
         guard status >= 200, status < 300 else {
             throw APIError.http(status, String(data: data, encoding: .utf8) ?? "")
         }
+        NativeSWR.invalidate(.links)
+        NativeSWR.invalidatePublicProfiles()
     }
 
     static func listBlockedUsers() async throws -> [BlockedPersonDTO] {
@@ -967,7 +995,23 @@ enum NativeAPIClient {
     }
 
     /// Public profile for another user. Missing / blocked → `APIError.http(404, …)`.
-    static func getPublicProfile(userId: String) async throws -> PublicProfileDTO {
+    /// SWR-cached per user + locale (badge names are localized server-side):
+    /// the Perfil Selos tab paints the last-known badges/points instantly
+    /// and revalidates in the background instead of flashing the empty
+    /// shelf on every open (Beto, build 713).
+    static func getPublicProfile(userId: String, force: Bool = false) async throws -> PublicProfileDTO {
+        let locale = AppLocale.apiCode
+        return try await NativeSWR.fetch(
+            key: .publicProfile("\(userId)|\(locale)"),
+            ttl: NativeSWR.TTL.profile,
+            force: force,
+            loadDisk: { NativeSWR.loadPublicProfile(userId: userId, locale: locale) },
+            saveDisk: { NativeSWR.savePublicProfile($0, userId: userId, locale: locale) },
+            network: { try await getPublicProfileUncached(userId: userId) }
+        )
+    }
+
+    private static func getPublicProfileUncached(userId: String) async throws -> PublicProfileDTO {
         let encoded = userId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? userId
         let request = try authorizedRequest(
             path: "api/native/v1/users/\(encoded)",
@@ -1796,6 +1840,9 @@ enum NativeAPIClient {
         else { throw APIError.decoding }
         LocalSessionCache.saveMe(me)
         NativeSWR.invalidate(.me, .prefs)
+        // The public-profile payload mirrors name / handle / avatar —
+        // a profile edit must not leave the cached copy painting stale.
+        NativeSWR.invalidatePublicProfiles()
         NativeSWR.markFetched(.me, value: me)
         NativeSWR.markFetched(.prefs, value: me.prefs)
         NativeSWR.savePrefs(me.prefs)
@@ -3217,7 +3264,12 @@ extension NativeAPIClient {
         let (status, data) = try await perform(request)
         try throwIfUnauthorized(status)
         guard status >= 200, status < 300 else { throw APIError.http(status, String(data: data, encoding: .utf8) ?? "") }
-        return try decodeFundamentosQuizAttempt(data: data)
+        let attempt = try decodeFundamentosQuizAttempt(data: data)
+        // A scored attempt changes the server-derived badges/points on
+        // the profile payloads — drop the cached copies so the Perfil
+        // Selos tab revalidates instead of painting the pre-quiz shelf.
+        NativeSWR.invalidatePublicProfiles()
+        return attempt
     }
 
     /// Per-lesson quiz progress + points total of the signed-in user.

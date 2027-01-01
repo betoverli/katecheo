@@ -17,6 +17,8 @@ enum NativeSWR {
         case authProviders
         case themesCatalog
         case readingCatalog
+        case links
+        case publicProfile(String)
 
         var description: String {
             switch self {
@@ -32,6 +34,8 @@ enum NativeSWR {
             case .authProviders: return "authProviders"
             case .themesCatalog: return "themesCatalog"
             case .readingCatalog: return "readingCatalog"
+            case .links: return "links"
+            case .publicProfile(let id): return "publicProfile:\(id)"
             }
         }
 
@@ -50,6 +54,10 @@ enum NativeSWR {
         static let groupNotes: TimeInterval = 30
         static let prefs: TimeInterval = 180
         static let me: TimeInterval = 180
+        /// Friends list (Perfil Amigos tab / FriendsActivity / activity sync).
+        static let links: TimeInterval = 180
+        /// Public profile payload (own Selos shelf + friend profiles).
+        static let profile: TimeInterval = 180
         static let note: TimeInterval = 45
         /// Bible books never expire by time — only by `bibleBooksBundleVersion`.
         static let bibleBooks: TimeInterval = .greatestFiniteMagnitude
@@ -128,6 +136,25 @@ enum NativeSWR {
             offlineFallbackKeys.remove(k)
             // Drop coalesce handle so the next fetch starts a post-mutation GET.
             // The old Task may still finish; `epoch` prevents it from writing cache.
+            inFlight.removeValue(forKey: k)
+            epoch[k, default: 0] &+= 1
+        }
+    }
+
+    /// Drop every cached public-profile payload (memory + freshness).
+    /// Used when the signed-in user's server-derived profile data changes
+    /// (quiz attempt scored, profile edited): the payloads are keyed per
+    /// user + locale, and the mutation paths don't know which cached
+    /// profiles they affect, so all of them revalidate on next read.
+    /// Disk mirrors are left in place — `fetch` only serves disk on a
+    /// network failure or while a key is fresh, and freshness is gone.
+    static func invalidatePublicProfiles() {
+        lock.lock(); defer { lock.unlock() }
+        let prefix = "publicProfile:"
+        for k in fetchedAt.keys.filter({ $0.hasPrefix(prefix) }) {
+            fetchedAt.removeValue(forKey: k)
+            memory.removeValue(forKey: k)
+            offlineFallbackKeys.remove(k)
             inFlight.removeValue(forKey: k)
             epoch[k, default: 0] &+= 1
         }
@@ -364,10 +391,11 @@ enum NativeSWR {
     }
 
     private static func clearAccountDiskCaches() {
-        let names = ["granted-v1.json", "prefs-v1.json"]
+        let names = ["granted-v1.json", "prefs-v1.json", "links-v1.json"]
         for name in names {
             try? FileManager.default.removeItem(at: swrDirectory.appendingPathComponent(name))
         }
+        removeSwrFiles(withPrefix: "profile-")
     }
 
     private static func clearPublicDiskCaches() {
@@ -406,6 +434,56 @@ enum NativeSWR {
               let prefs = try? JSONDecoder().decode(NativeAPIClient.PrefsDTO.self, from: data)
         else { return nil }
         return prefs
+    }
+
+    // MARK: - Links / public profile disk mirrors (account-scoped)
+
+    /// Codable form of the `listLinks` tuple so it can ride SWR memory +
+    /// the disk mirror (Perfil Amigos tab paints from this before the
+    /// network answers — Beto, build 713: friends tab loaded slowly from
+    /// an empty first paint).
+    struct LinksPack: Codable, Equatable {
+        var friends: [NativeAPIClient.LinkPersonDTO]
+        var incoming: [NativeAPIClient.LinkPersonDTO]
+        var outgoing: [NativeAPIClient.LinkPersonDTO]
+    }
+
+    static func saveLinks(_ pack: LinksPack) {
+        guard let data = try? JSONEncoder().encode(pack) else { return }
+        try? data.write(to: swrDirectory.appendingPathComponent("links-v1.json"), options: .atomic)
+    }
+
+    static func loadLinks() -> LinksPack? {
+        guard let data = try? Data(contentsOf: swrDirectory.appendingPathComponent("links-v1.json")),
+              let pack = try? JSONDecoder().decode(LinksPack.self, from: data)
+        else { return nil }
+        return pack
+    }
+
+    /// Public-profile payloads are keyed by user + locale, exactly like
+    /// the themes/reading catalogs: badge names are localized server-side,
+    /// so an unkeyed file would serve one language's badges under another.
+    private static func publicProfileFileName(userId: String, locale: String) -> String {
+        let safe = userId.unicodeScalars.map { scalar -> Character in
+            CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_"
+                ? Character(scalar)
+                : "_"
+        }
+        return "profile-\(String(safe))-\(locale)-v1.json"
+    }
+
+    static func savePublicProfile(_ profile: NativeAPIClient.PublicProfileDTO, userId: String, locale: String) {
+        guard let data = try? JSONEncoder().encode(profile) else { return }
+        let name = publicProfileFileName(userId: userId, locale: locale)
+        try? data.write(to: swrDirectory.appendingPathComponent(name), options: .atomic)
+    }
+
+    static func loadPublicProfile(userId: String, locale: String) -> NativeAPIClient.PublicProfileDTO? {
+        let name = publicProfileFileName(userId: userId, locale: locale)
+        guard let data = try? Data(contentsOf: swrDirectory.appendingPathComponent(name)),
+              let profile = try? JSONDecoder().decode(NativeAPIClient.PublicProfileDTO.self, from: data)
+        else { return nil }
+        return profile
     }
 
     static func saveBibleBooks(_ books: [NativeAPIClient.BibleBookDTO], locale: String) {
