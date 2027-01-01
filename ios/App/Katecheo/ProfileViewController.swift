@@ -209,9 +209,6 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
         tabControl.accessibilityIdentifier = "perfil.tabs"
         tabControl.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            tabControl.widthAnchor.constraint(equalTo: headerStack.layoutMarginsGuide.widthAnchor),
-        ])
 
         headerStack.addArrangedSubview(avatarView)
         headerStack.addArrangedSubview(nameRow)
@@ -219,6 +216,16 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         headerStack.addArrangedSubview(emailLabel)
         headerStack.addArrangedSubview(tabControl)
         headerStack.setCustomSpacing(KCDesign.Space.md, after: emailLabel)
+
+        // The width pin must be activated only AFTER the control is inside
+        // the header stack: activating a constraint whose items share no
+        // common ancestor throws NSGenericException ("no common ancestor")
+        // and crashes viewDidLoad — the #196 regression that failed every
+        // Profile test on the simulator step. Installed here, the nearest
+        // common ancestor is the header stack itself.
+        NSLayoutConstraint.activate([
+            tabControl.widthAnchor.constraint(equalTo: headerStack.layoutMarginsGuide.widthAnchor),
+        ])
 
         let container = UIView()
         headerStack.translatesAutoresizingMaskIntoConstraints = false
