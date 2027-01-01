@@ -6,9 +6,14 @@
  *
  * Generation philosophy mirrors the translation salvage (PRs #185–#188):
  * the primary model answers with a structured object; the reply is only
- * stored after validateQuiz passes; a rejected reply is retried once with
- * the issues fed back, then the alternate model family gets one attempt.
- * Nothing is ever served that did not validate.
+ * stored after validateQuiz passes; a rejected reply is retried with the
+ * issues fed back, then salvaged per-question (only the flagged questions
+ * are rewritten, with the exact copied span / length numbers as feedback),
+ * then the alternate model family gets the same treatment. Quote blocks
+ * are paraphrase-shielded in every prompt — their text never reaches the
+ * model — so quote-dense lessons (L6/L8/L18, stuck on the Bible-verbatim
+ * rule) can generate without the validator ever being loosened. Nothing
+ * is ever served that did not validate.
  *
  * Cost guard: generation happens at most once per lesson+locale (the
  * result is stored), behind the global daily quota — the same bounded
@@ -34,12 +39,15 @@ import { fetchPdfBlocks } from "./pdf.server";
 import type { LessonBlock } from "./lesson-blocks";
 import {
   balanceAnswerKey,
+  generationBlockLine,
+  repairFeedback,
   scoreAttempt,
   toPublicQuestion,
   validateQuiz,
   QUIZ_QUESTIONS_PER_LESSON,
   type QuizQuestion,
   type QuizScore,
+  type QuizValidationIssue,
 } from "./quiz";
 import { quizSeedFor } from "./quiz-seed";
 
@@ -100,21 +108,35 @@ export async function isPilotLesson(sql: Sql, lessonKey: string): Promise<boolea
 // Generation
 // ---------------------------------------------------------------------------
 
-const generatedQuizSchema = z.object({
-  questions: z
-    .array(
-      z.object({
-        prompt: z.string().trim().min(1),
-        options: z.array(z.string().trim().min(1)).length(4),
-        correctIndex: z.number().int().min(0).max(3),
-        justification: z.string().trim().min(1),
-        blockIndex: z.number().int().min(0),
-        ref: z.string().trim().max(40).nullable(),
-        difficulty: z.enum(["easy", "medium", "hard"]),
-      }),
-    )
-    .length(QUIZ_QUESTIONS_PER_LESSON),
+const generatedQuestionSchema = z.object({
+  prompt: z.string().trim().min(1),
+  options: z.array(z.string().trim().min(1)).length(4),
+  correctIndex: z.number().int().min(0).max(3),
+  justification: z.string().trim().min(1),
+  blockIndex: z.number().int().min(0),
+  ref: z.string().trim().max(40).nullable(),
+  difficulty: z.enum(["easy", "medium", "hard"]),
 });
+
+const generatedQuizSchema = z.object({
+  questions: z.array(generatedQuestionSchema).length(QUIZ_QUESTIONS_PER_LESSON),
+});
+
+const generatedSingleQuestionSchema = z.object({ question: generatedQuestionSchema });
+
+type GeneratedQuestion = z.infer<typeof generatedQuestionSchema>;
+
+function toQuizQuestion(q: GeneratedQuestion): QuizQuestion {
+  return {
+    prompt: q.prompt,
+    options: q.options,
+    correctIndex: q.correctIndex,
+    justification: q.justification,
+    blockIndex: q.blockIndex,
+    ref: q.ref?.trim() ? q.ref.trim() : null,
+    difficulty: q.difficulty ?? "medium",
+  };
+}
 
 export function quizGenerationSystemPrompt(): string {
   return [
@@ -123,7 +145,7 @@ export function quizGenerationSystemPrompt(): string {
     "Regras inegociáveis:",
     "- NUNCA copie o texto da Bíblia: nada de citação literal da Escritura nas perguntas ou alternativas. Teste o ensino da lição com paráfrases; quando fizer sentido, indique só a referência curta (ex.: Mt 28:18-20) no campo ref.",
     "- Toda resposta correta precisa estar ancorada num bloco da lição: blockIndex é o índice (0-based) do bloco que sustenta a resposta, e justification é uma frase curta ligando a resposta ao conteúdo desse bloco.",
-    "- Blocos do tipo quote e table são contexto: nunca transforme o texto deles em pergunta nem copie trechos deles.",
+    "- Blocos do tipo quote chegam BLINDADOS (o texto da citação é omitido de propósito): nunca copie nem parafraseie de perto a passagem; pergunte sobre o ENSINO da lição em torno dela e ancore a pergunta num bloco de ensino. Blocos table são contexto: nunca transforme o texto deles em pergunta nem copie trechos deles.",
     "- Alternativas plausíveis e de comprimentos parecidos: a correta pode ter no máximo ~1,5× o comprimento da distratora mais longa. Encurte a correta (só o essencial) e alongue as distratoras com detalhes plausíveis do mesmo nível. Em pelo menos metade das perguntas, uma distratora deve ser a alternativa mais longa.",
     "- Misture dificuldades: cerca de 4 fáceis, 6 médias e 2 difíceis. Varie a posição da alternativa correta.",
     "- Escreva em português brasileiro, no tom da lição.",
@@ -135,10 +157,7 @@ export function quizGenerationPrompt(
   blocks: LessonBlock[],
   feedback?: string[],
 ): string {
-  const lines = blocks.map((b, i) => {
-    const text = (b.text ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
-    return `[${i}] (${b.kind}) ${text}`;
-  });
+  const lines = blocks.map((b, i) => generationBlockLine(b, i));
   return [
     `Lição: ${lessonTitle}`,
     "",
@@ -155,15 +174,7 @@ export function quizGenerationPrompt(
 function parseGeneratedQuiz(raw: unknown): QuizQuestion[] | null {
   const parsed = generatedQuizSchema.safeParse(raw);
   if (!parsed.success) return null;
-  return parsed.data.questions.map((q) => ({
-    prompt: q.prompt,
-    options: q.options,
-    correctIndex: q.correctIndex,
-    justification: q.justification,
-    blockIndex: q.blockIndex,
-    ref: q.ref?.trim() ? q.ref.trim() : null,
-    difficulty: q.difficulty ?? "medium",
-  }));
+  return parsed.data.questions.map(toQuizQuestion);
 }
 
 async function generateWithModel(
@@ -183,6 +194,129 @@ async function generateWithModel(
     providerOptions: { google: { thinkingConfig: { thinkingBudget: 0 } } },
   });
   return parseGeneratedQuiz(result.output);
+}
+
+/**
+ * Rewrite ONE rejected question with its exact repair feedback (the copied
+ * span, the length numbers, the broken anchor). Quote blocks stay shielded
+ * here too, so the rewrite cannot re-copy what it cannot see. Returns null
+ * when the call fails or the reply is off-schema — the caller keeps the
+ * original question and the round simply makes no progress on it.
+ */
+async function rewriteQuestion(
+  model: string,
+  lessonTitle: string,
+  blocks: LessonBlock[],
+  original: QuizQuestion,
+  feedback: string[],
+  otherPrompts: string[],
+): Promise<QuizQuestion | null> {
+  const lines = blocks.map((b, i) => generationBlockLine(b, i));
+  const prompt = [
+    `Lição: ${lessonTitle}`,
+    "",
+    "Blocos da lição (índice, tipo, texto):",
+    ...lines,
+    "",
+    "Pergunta atual (rejeitada pela validação):",
+    JSON.stringify(original, null, 1),
+    "",
+    "Problemas a corrigir nesta pergunta:",
+    ...feedback.map((f) => `- ${f}`),
+    "",
+    "Enunciados das outras perguntas do quiz (não repita o tema nem a resposta):",
+    ...otherPrompts.map((p) => `- ${p}`),
+    "",
+    "Reescreva SOMENTE esta pergunta, mantendo o tema e a dificuldade, corrigindo todos os problemas. Responda com o objeto JSON {\"question\": {...}}.",
+  ].join("\n");
+  try {
+    const result = await generateText({
+      model,
+      system: quizGenerationSystemPrompt(),
+      prompt,
+      output: Output.object({ schema: generatedSingleQuestionSchema }),
+      temperature: 0,
+      maxRetries: 1,
+      abortSignal: AbortSignal.timeout(90_000),
+      providerOptions: { google: { thinkingConfig: { thinkingBudget: 0 } } },
+    });
+    const parsed = generatedSingleQuestionSchema.safeParse(result.output);
+    return parsed.success ? toQuizQuestion(parsed.data.question) : null;
+  } catch (error) {
+    console.error("[fundamentos] quiz question rewrite threw", model, error);
+    return null;
+  }
+}
+
+/**
+ * Per-question salvage of a rejected draft (the translation saga's move,
+ * PRs #185–#188: stop discarding the whole batch for one bad segment).
+ * Only the questions the validator flagged are rewritten, each with its
+ * exact feedback; the assembled quiz is re-validated after every round
+ * and returned ONLY when validateQuiz passes in full — the validator is
+ * never loosened, and a draft that never validates is never stored.
+ */
+async function salvageDraft(
+  model: string,
+  lessonTitle: string,
+  blocks: LessonBlock[],
+  blockShapes: Array<{ kind: string; text: string }>,
+  draft: { questions: QuizQuestion[]; issues: QuizValidationIssue[] },
+  rounds: number,
+): Promise<QuizQuestion[] | null> {
+  let questions = draft.questions;
+  let issues = draft.issues;
+  for (let round = 0; round < rounds; round++) {
+    const bad = new Set<number>();
+    for (const issue of issues) if (issue.question !== null) bad.add(issue.question);
+    // Quiz-level lengths rule (correct answer longest in >60% of the
+    // questions): rewrite the excess longest-correct questions, asking for
+    // a distractor to become the longest option instead.
+    const longestRuleFired = issues.some((i) => i.rule === "lengths" && i.question === null);
+    const excessLongest = new Set<number>();
+    if (longestRuleFired) {
+      const longestIdx = questions
+        .map((q, i) => ({ i, correct: q.options[q.correctIndex]?.length ?? 0, maxOther: Math.max(0, ...q.options.filter((_, j) => j !== q.correctIndex).map((o) => o.length)) }))
+        .filter((x) => x.correct > x.maxOther)
+        .map((x) => x.i);
+      const allowed = Math.ceil(questions.length * 0.6);
+      for (const i of longestIdx.slice(allowed)) excessLongest.add(i);
+      for (const i of excessLongest) bad.add(i);
+    }
+    if (!bad.size) break;
+    const next = [...questions];
+    let changed = false;
+    for (const idx of bad) {
+      const feedback = repairFeedback(
+        issues.filter((i) => i.question === idx),
+        questions[idx],
+        blockShapes,
+      );
+      if (excessLongest.has(idx) && !issues.some((i) => i.question === idx && i.rule === "lengths")) {
+        feedback.push(
+          "nesta pergunta a correta é a alternativa mais longa do quiz inteiro vezes demais: faça uma DISTRATORA ser a mais longa, sem mudar a resposta certa",
+        );
+      }
+      if (!feedback.length) feedback.push("revalide esta pergunta contra todas as regras do sistema");
+      const fixed = await rewriteQuestion(
+        model,
+        lessonTitle,
+        blocks,
+        questions[idx],
+        feedback,
+        questions.filter((_, j) => j !== idx).map((q) => q.prompt),
+      );
+      if (fixed) {
+        next[idx] = fixed;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+    questions = next;
+    issues = validateQuiz(questions, blockShapes);
+    if (!issues.length) return questions;
+  }
+  return validateQuiz(questions, blockShapes).length ? null : questions;
 }
 
 /**
@@ -239,6 +373,7 @@ export async function generateLessonQuiz(
   }
 
   let lastIssues: string[] = [];
+  let lastDraft: { questions: QuizQuestion[]; issues: QuizValidationIssue[] } | null = null;
   const attempt = async (model: string, feedback?: string[]): Promise<QuizQuestion[] | null> => {
     let questions: QuizQuestion[] | null = null;
     try {
@@ -251,6 +386,7 @@ export async function generateLessonQuiz(
     const issues = validateQuiz(questions, blockShapes);
     if (issues.length) {
       lastIssues = issues.map((i) => `${i.rule}@${i.question ?? "-"}: ${i.detail}`);
+      lastDraft = { questions, issues };
       console.warn(
         "[fundamentos] quiz rejected by validation",
         lessonKey,
@@ -262,21 +398,55 @@ export async function generateLessonQuiz(
     return questions;
   };
 
+  /** Whole-quiz retry feedback from the last rejected draft: the issue
+   *  lines plus, for the Bible rule, the exact copied spans (repairFeedback)
+   *  so the model can rephrase what it actually wrote. */
+  const draftFeedback = (): string[] => {
+    const lines: string[] = [];
+    if (lastDraft) {
+      const flagged = new Set(lastDraft.issues.map((i) => i.question).filter((q) => q !== null));
+      for (const idx of flagged) {
+        lines.push(
+          ...repairFeedback(
+            lastDraft.issues.filter((i) => i.question === idx),
+            lastDraft.questions[idx],
+            blockShapes,
+          ).map((f) => `pergunta ${idx + 1}: ${f}`),
+        );
+      }
+    }
+    return [...lines.slice(0, 8), ...lastIssues.slice(0, 8)];
+  };
+
   const primary = fundConfig.quizModel;
+  const alternate = fundConfig.translateAltModel;
+  let modelUsed = primary;
   let questions = await attempt(primary);
   if (!questions) {
     // Retry with the REAL validation issues as feedback (the salvage ladder:
-    // primary again with corrections, then the alternate model family).
+    // primary again with corrections, then per-question salvage of the
+    // rejected draft, then the alternate model family, then its salvage).
     questions = await attempt(primary, [
       "respeite exatamente 12 perguntas, 4 alternativas e 1 correta por pergunta",
       "ancore cada resposta num blockIndex existente e nunca copie texto de blocos quote",
-      ...lastIssues.slice(0, 8),
+      ...draftFeedback(),
     ]);
   }
-  let modelUsed = primary;
+  if (!questions && lastDraft) {
+    questions = await salvageDraft(primary, lesson.title, blocks, blockShapes, lastDraft, 2);
+    if (questions) {
+      console.info("[fundamentos] quiz salvaged per-question", lessonKey, primary);
+    }
+  }
   if (!questions) {
-    modelUsed = fundConfig.translateAltModel;
-    questions = await attempt(modelUsed, lastIssues.slice(0, 8));
+    modelUsed = alternate;
+    questions = await attempt(alternate, draftFeedback());
+  }
+  if (!questions && lastDraft) {
+    questions = await salvageDraft(alternate, lesson.title, blocks, blockShapes, lastDraft, 1);
+    if (questions) {
+      console.info("[fundamentos] quiz salvaged per-question", lessonKey, alternate);
+    }
   }
   if (!questions) return null;
 

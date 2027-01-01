@@ -1142,6 +1142,28 @@ enum FundamentosNavBar {
 final class FundamentosLessonViewController: UIViewController, QLPreviewControllerDataSource {
     let lesson: FundamentosLesson
     var testing_disableAutoState = false
+    /// Test seam: overrides the catalog's quiz pilot-cycle list.
+    var testing_quizPilotCycles: [Int]? = nil
+
+    /// Fallback pilot cycles when the catalog has not loaded or was cached
+    /// before the server stamped the field — mirrors the server default
+    /// (fundConfig.quizPilotCycles: Ciclos 1–2).
+    static let fallbackQuizPilotCycles = [1, 2]
+
+    /// The pilot cycles that gate the quiz card: test seam → the cached
+    /// catalog's server-stamped list → the fallback above.
+    var quizPilotCycles: [Int] {
+        testing_quizPilotCycles
+            ?? FundamentosCatalogStore.cached()?.quizPilotCycles
+            ?? Self.fallbackQuizPilotCycles
+    }
+
+    /// Pure gate decision (testable): the quiz card exists exactly for
+    /// lessons whose cycle the server serves draft quizzes for.
+    static func showsQuizCard(cycleNumber: Int?, pilotCycles: [Int]) -> Bool {
+        guard let cycleNumber else { return false }
+        return pilotCycles.contains(cycleNumber)
+    }
 
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
@@ -1335,10 +1357,12 @@ final class FundamentosLessonViewController: UIViewController, QLPreviewControll
             symbol: "sparkle.magnifyingglass",
             id: "fundamentos.lesson.ask"
         ) { [weak self] in self?.ask() })
-        // Quiz pilot (board idea #6): Ciclo 1 lessons only — the server
-        // serves draft quizzes for pilot cycles; other cycles arrive in
-        // later phases, so the card stays hidden there for now.
-        if lesson.cycleNumber == 1 {
+        // Quiz pilot (board idea #6): the card shows for the cycles the
+        // SERVER marks as pilot in the catalog (quizPilotCycles) — the
+        // same list the quiz endpoints enforce, so the gate is data-driven
+        // and a new cycle opens without an app update. The fallback matches
+        // the server default for catalogs cached before the field existed.
+        if Self.showsQuizCard(cycleNumber: lesson.cycleNumber, pilotCycles: quizPilotCycles) {
             let quizContent = FundamentosMaterialCardView(
                 title: FundamentosL10n.s("Quiz da lição"),
                 subtitle: FundamentosL10n.s("12 perguntas · ganhe o badge da lição"),

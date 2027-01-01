@@ -3,8 +3,12 @@ import { test } from "node:test";
 import {
   balanceAnswerKey,
   cardPoints,
+  generationBlockLine,
   longestVerbatimRun,
+  longestVerbatimSpan,
   normalizeWords,
+  quoteReferenceTail,
+  repairFeedback,
   scoreAttempt,
   toPublicQuestion,
   validateQuiz,
@@ -160,6 +164,70 @@ test("answer-key balancing spreads positions and preserves the correct text", ()
   assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, `positions balanced: ${counts}`);
   // Deterministic: same seed, same result.
   assert.deepEqual(balanceAnswerKey(quiz, "L2:pt"), balanced);
+});
+
+test("verbatim span: returns the exact copied words for the repair feedback", () => {
+  const quote = "Bem-aventurado o homem que não anda segundo o conselho dos ímpios, nem se detém no caminho dos pecadores.";
+  const span = longestVerbatimSpan("Complete: bem-aventurado o homem que não anda segundo o conselho dos ímpios é quem…", [quote]);
+  assert.ok(span);
+  // 12 normalized words: the hyphen in "bem-aventurado" splits into two.
+  assert.equal(span.run, 12);
+  assert.equal(span.span, "bem aventurado o homem que não anda segundo o conselho dos ímpios");
+  assert.equal(longestVerbatimSpan("Uma pergunta sem relação com a passagem.", [quote]), null);
+  assert.equal(longestVerbatimSpan("Qualquer texto", []), null);
+});
+
+test("quote shielding: the generation prompt never carries quote text, only the reference", () => {
+  const quoteBlock = {
+    kind: "quote",
+    text: "É-me dado todo o poder no céu e na terra. Portanto ide, fazei discípulos de todas as nações. Mt 28:18-20",
+    refs: [{ text: "Mt 28:18-20" }],
+  };
+  const line = generationBlockLine(quoteBlock, 8);
+  assert.ok(line.startsWith("[8] (quote)"), "index and kind preserved for anchoring");
+  assert.ok(!line.includes("discípulos de todas") && !line.includes("poder no céu e na terra"), "quote text must not reach the model");
+  assert.ok(line.includes("Mt 28:18-20"), "the reference survives as a label");
+  // Without located refs, the trailing reference of the text is used.
+  const noRefs = generationBlockLine({ kind: "quote", text: quoteBlock.text }, 3);
+  assert.ok(noRefs.includes("Mt 28:18-20"));
+  assert.ok(!noRefs.includes("poder no céu"));
+  // Teaching blocks pass through (truncated) as before.
+  const teaching = generationBlockLine({ kind: "paragraph", text: "  A lição   ensina que…  " }, 2);
+  assert.equal(teaching, "[2] (paragraph) A lição ensina que…");
+});
+
+test("quoteReferenceTail extracts the trailing reference and nothing else", () => {
+  assert.equal(quoteReferenceTail("…conselho de Deus. At 20:20, 27, 31"), "At 20:20, 27, 31");
+  assert.equal(quoteReferenceTail("…na terra. Mt 28:18-20"), "Mt 28:18-20");
+  assert.equal(quoteReferenceTail("Um parágrafo de ensino sem referência alguma no fim da frase."), null);
+});
+
+test("repair feedback quotes the copied span and the length numbers", () => {
+  const copying = question({
+    prompt: "Complete: bem-aventurado o homem que não anda segundo o conselho dos ímpios é quem…",
+    options: ["Permanece no ensino", "Segue a multidão", "Ignora a lição", "Desiste cedo"],
+  });
+  const issues = validateQuiz([copying, ...validQuiz().slice(1)], blocks).filter((i) => i.question === 0);
+  assert.ok(issues.some((i) => i.rule === "bible-verbatim"));
+  const lines = repairFeedback(issues, copying, blocks);
+  assert.ok(
+    lines.some((l) => l.includes("bem aventurado o homem que não anda segundo o conselho dos ímpios")),
+    `feedback must name the span, got: ${lines.join(" | ")}`,
+  );
+  const longCorrect = question({
+    options: [
+      "Uma resposta correta bem mais longa e detalhada que todas as outras alternativas juntas aqui",
+      "Curta",
+      "Breve",
+      "Simples",
+    ],
+  });
+  const lengthIssues = validateQuiz([longCorrect, ...validQuiz().slice(1)], blocks).filter(
+    (i) => i.question === 0 && i.rule === "lengths",
+  );
+  assert.ok(lengthIssues.length > 0);
+  const lengthLines = repairFeedback(lengthIssues, longCorrect, blocks);
+  assert.ok(lengthLines.some((l) => l.includes("caracteres")), "length feedback carries the numbers");
 });
 
 test("normalizeWords strips accents, case and punctuation", () => {

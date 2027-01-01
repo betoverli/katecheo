@@ -740,7 +740,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
     }
 
     /// Badge sheet's jump: lesson badges push the lesson screen, the
-    /// cycle badge pushes the Ciclo 1 screen — both resolved from the
+    /// cycle badge pushes ITS OWN cycle's screen — both resolved from the
     /// shared Fundamentos catalog cache (refreshing it if cold).
     private func openBadgeTarget(_ badge: NativeAPIClient.PublicBadgeDTO) {
         Task { @MainActor in
@@ -761,7 +761,8 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
                     let detail = FundamentosLessonViewController(lesson: lesson)
                     navigationController?.pushViewController(detail, animated: true)
                 }
-            } else if let cycle = catalog.cycles.first(where: { $0.number == 1 }) {
+            } else if let n = QuizBadgeCardView.cycleNumber(for: badge),
+                      let cycle = catalog.cycles.first(where: { $0.number == n }) {
                 let screen = FundamentosCycleViewController(cycle: cycle)
                 navigationController?.pushViewController(screen, animated: true)
             }

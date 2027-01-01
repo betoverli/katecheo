@@ -1242,6 +1242,47 @@ final class FundamentosScreenTests: XCTestCase {
         XCTAssertNil(Self.find("fundamentos.lesson.quiz", in: later.view), "non-pilot cycles have no quiz card yet")
     }
 
+    func testQuiz_lessonScreenShowsQuizCardForCycle2WhenServerMarksItPilot() throws {
+        FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
+        // The gate is data-driven: with the server-stamped pilot list
+        // [1, 2], a Ciclo 2 lesson carries the card and a Ciclo 3 lesson
+        // does not — no app change needed when the server opens a cycle.
+        func bareLesson(_ key: String, cycle: Int) -> FundamentosLesson {
+            FundamentosCatalogLessonDTO(
+                lessonKey: key, number: nil, title: key, author: nil, authorAvatarUrl: nil,
+                description: nil, thumbUrl: nil, pdfUrl: nil, pageUrl: nil, spotifyUrl: nil,
+                cycleNumber: cycle, cycleTitle: nil, sources: []
+            )
+        }
+        let cycle2 = FundamentosLessonViewController(lesson: bareLesson("L7", cycle: 2))
+        cycle2.testing_disableAutoState = true
+        cycle2.testing_quizPilotCycles = [1, 2]
+        cycle2.loadViewIfNeeded()
+        XCTAssertNotNil(Self.find("fundamentos.lesson.quiz", in: cycle2.view), "Ciclo 2 is pilot: card shows")
+
+        let cycle3 = FundamentosLessonViewController(lesson: bareLesson("L30", cycle: 3))
+        cycle3.testing_disableAutoState = true
+        cycle3.testing_quizPilotCycles = [1, 2]
+        cycle3.loadViewIfNeeded()
+        XCTAssertNil(Self.find("fundamentos.lesson.quiz", in: cycle3.view), "Ciclo 3 is not pilot yet: no card")
+
+        // Pure decision: no cycle → never; listed cycle → always.
+        XCTAssertFalse(FundamentosLessonViewController.showsQuizCard(cycleNumber: nil, pilotCycles: [1, 2]))
+        XCTAssertTrue(FundamentosLessonViewController.showsQuizCard(cycleNumber: 2, pilotCycles: [1, 2]))
+        XCTAssertFalse(FundamentosLessonViewController.showsQuizCard(cycleNumber: 2, pilotCycles: [1]))
+    }
+
+    func testQuiz_catalogDecodesQuizPilotCycles() throws {
+        let withField = """
+        {"ok":true,"version":"x","lessonCount":0,"cycles":[],"extras":[],"quizPilotCycles":[1,2]}
+        """
+        let dto = try NativeAPIClient.decodeFundamentosCatalog(data: Data(withField.utf8))
+        XCTAssertEqual(dto.quizPilotCycles, [1, 2])
+        // Catalogs cached by older builds (no field) still decode.
+        let legacy = try decodeCatalog()
+        XCTAssertNil(legacy.quizPilotCycles)
+    }
+
     func testQuiz_cardFlowRendersAndAdvances() throws {
         FundamentosL10n.bundle = Self.bundle(for: "pt-BR")
         let catalog = try decodeCatalog()
