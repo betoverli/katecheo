@@ -420,7 +420,7 @@ final class QuizPointsBoxView: UIView {
         label.numberOfLines = 1
 
         value.text = String(format: String(localized: "%lld pts"), points)
-        value.font = KCDesign.preferred(.subheadline)
+        value.font = KCDesign.preferred(.subheadline, weight: .regular)
         value.adjustsFontForContentSizeCategory = true
         value.textColor = .secondaryLabel
         value.numberOfLines = 1
