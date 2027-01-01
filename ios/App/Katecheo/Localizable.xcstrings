@@ -2278,6 +2278,29 @@
         }
       }
     },
+    "Bem-vindo ao Fundamentos": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bem-vindo ao Fundamentos"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welcome to Fundamentos"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bienvenido a Fundamentos"
+          }
+        }
+      }
+    },
     "Buscar": {
       "extractionState": "manual",
       "localizations": {
@@ -3027,6 +3050,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Get started"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empezar"
+          }
+        }
+      }
+    },
+    "Começar no Fundamentos": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Começar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start"
           }
         },
         "es": {
@@ -13913,6 +13959,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Últimos 14 días"
+          }
+        }
+      }
+    },
+    "Um estudo para construir a fé sobre bases firmes. São 15 ciclos de lições para caminhar passo a passo: ler a lição, meditar nas referências e responder ao quiz ao final de cada uma.": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um estudo para construir a fé sobre bases firmes. São 15 ciclos de lições para caminhar passo a passo: ler a lição, meditar nas referências e responder ao quiz ao final de cada uma."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A study to build your faith on firm foundations. There are 15 cycles of lessons to walk through step by step: read the lesson, meditate on the references, and answer the quiz at the end of each one."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un estudio para construir la fe sobre bases firmes. Son 15 ciclos de lecciones para avanzar paso a paso: leer la lección, meditar en las referencias y responder el cuestionario al final de cada una."
           }
         }
       }

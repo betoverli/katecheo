@@ -678,6 +678,20 @@ final class FundamentosViewController: FundamentosBaseViewController, UISearchRe
         definesPresentationContext = true
     }
 
+    /// Set once the first-visit intro check ran — the intro auto-presents at
+    /// most once per launch, so a swipe-dismiss without "Começar" does not
+    /// re-present on the next appearance in the same session (the seen flag
+    /// still governs the next launch).
+    private var didCheckFundamentosIntro = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !didCheckFundamentosIntro else { return }
+        didCheckFundamentosIntro = true
+        guard !testing_disableAutoState else { return }
+        FundamentosIntroViewController.presentIfNeeded(from: self)
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // Pushed Fundamentos screens share this bar and settle it to an

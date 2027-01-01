@@ -51,9 +51,10 @@ final class NativeRootTabBarController: UITabBarController, UITabBarControllerDe
         fundamentos.navigationBar.prefersLargeTitles = true
         fundamentos.tabBarItem = UITabBarItem(
             title: String(localized: "Fundamentos"),
-            image: UIImage(systemName: "text.book.closed"),
+            image: FundamentosTreeArtwork.image,
             tag: 4
         )
+        fundamentos.tabBarItem.selectedImage = FundamentosTreeArtwork.image
         fundamentos.tabBarItem.accessibilityLabel = String(localized: "Fundamentos")
         fundamentos.tabBarItem.accessibilityIdentifier = "tab.fundamentos"
 

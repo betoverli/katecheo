@@ -501,7 +501,7 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         let settings = ProfileSettingsViewController(
             meProvider: { [weak self] in self?.me },
             onChanged: { [weak self] in self?.reload() },
-            onReplayIntro: { [weak self] in self?.presentOnboardingReplay() }
+            onReplayIntro: { [weak self] in self?.presentFundamentosIntro() }
         )
         navigationController?.pushViewController(settings, animated: true)
     }
@@ -1137,6 +1137,14 @@ final class ProfileViewController: UIViewController, UITableViewDelegate, UITabl
         }
         onboarding.modalPresentationStyle = .fullScreen
         present(onboarding, animated: true)
+    }
+
+    /// Configuração → "Ver introdução" (v1.4.4): replays the Fundamentos
+    /// first-visit intro on demand. The seen flag only gates the automatic
+    /// first-visit presentation — a manual replay always opens the sheet.
+    /// (Internal, not private, so tests can pin that behavior.)
+    func presentFundamentosIntro() {
+        FundamentosIntroViewController.present(from: self)
     }
 
     private func presentError(_ message: String) {
