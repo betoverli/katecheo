@@ -111,6 +111,7 @@
 		E4F1B01A2FED796500168560 /* NativeForgotPasswordForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F1B01B2FED796500168560 /* NativeForgotPasswordForm.swift */; };
 		TBAUTH2FED7965001685TB /* AuthSignInScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBAUTH1FED7965001685TB /* AuthSignInScreenTests.swift */; };
 		KA25FUNT2FED7965001685TB /* FundamentosScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KA25FUNT1FED7965001685TB /* FundamentosScreenTests.swift */; };
+		KCFIN22FED7965001685FI /* FundamentosIntroTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCFIN21FED7965001685FI /* FundamentosIntroTests.swift */; };
 		TBONB22FED7965001685TB /* OnboardingFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBONB21FED7965001685TB /* OnboardingFlowTests.swift */; };
 		TBSET12FED7965001685TB /* SettingsGuideTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBSET11FED7965001685TB /* SettingsGuideTests.swift */; };
 		TBNOTE12FED7965001685TB /* NoteRowPreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBNOTE11FED7965001685TB /* NoteRowPreviewTests.swift */; };
@@ -120,6 +121,7 @@
 		TBACBAR2FED7965001685TB /* NativeNoteEditorAccessoryBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBACBAR1FED7965001685TB /* NativeNoteEditorAccessoryBarTests.swift */; };
 		TBNTRANS2FED7965001685TB /* NoteTransitionLightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TBNTRANS1FED7965001685TB /* NoteTransitionLightTests.swift */; };
 		KCONB12FED7965001685V2 /* OnboardingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCONB11FED7965001685V2 /* OnboardingStore.swift */; };
+		KCFIN12FED7965001685FI /* FundamentosIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCFIN11FED7965001685FI /* FundamentosIntro.swift */; };
 		KCUISEED2FED7965001685V2 /* UITestSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCUISEED1FED7965001685V2 /* UITestSeed.swift */; };
 		KCONB22FED7965001685V2 /* OnboardingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCONB21FED7965001685V2 /* OnboardingViewController.swift */; };
 		KCSET12FED7965001685V2 /* SettingsGuideViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = KCSET11FED7965001685V2 /* SettingsGuideViewController.swift */; };
@@ -223,8 +225,10 @@
 		E4F1B01B2FED796500168560 /* NativeForgotPasswordForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeForgotPasswordForm.swift; sourceTree = "<group>"; };
 		TBAUTH1FED7965001685TB /* AuthSignInScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSignInScreenTests.swift; sourceTree = "<group>"; };
 		KA25FUNT1FED7965001685TB /* FundamentosScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosScreenTests.swift; sourceTree = "<group>"; };
+		KCFIN21FED7965001685FI /* FundamentosIntroTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosIntroTests.swift; sourceTree = "<group>"; };
 		TBONB21FED7965001685TB /* OnboardingFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingFlowTests.swift; sourceTree = "<group>"; };
 		KCONB11FED7965001685V2 /* OnboardingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingStore.swift; sourceTree = "<group>"; };
+		KCFIN11FED7965001685FI /* FundamentosIntro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentosIntro.swift; sourceTree = "<group>"; };
 		KCUISEED1FED7965001685V2 /* UITestSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSeed.swift; sourceTree = "<group>"; };
 		KCONB21FED7965001685V2 /* OnboardingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViewController.swift; sourceTree = "<group>"; };
 		KCSET11FED7965001685V2 /* SettingsGuideViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsGuideViewController.swift; sourceTree = "<group>"; };
@@ -410,6 +414,7 @@
 				E4F1B0192FED796500168560 /* NativeForgotPasswordViewController.swift */,
 				E4F1B01B2FED796500168560 /* NativeForgotPasswordForm.swift */,
 				KCONB11FED7965001685V2 /* OnboardingStore.swift */,
+				KCFIN11FED7965001685FI /* FundamentosIntro.swift */,
 				KCUISEED1FED7965001685V2 /* UITestSeed.swift */,
 				KCONB21FED7965001685V2 /* OnboardingViewController.swift */,
 				KCSET11FED7965001685V2 /* SettingsGuideViewController.swift */,
@@ -461,6 +466,7 @@
 				T5CONF21FED7965001685T5 /* ConfirmationDialogTests.swift */,
 				TBAUTH1FED7965001685TB /* AuthSignInScreenTests.swift */,
 				KA25FUNT1FED7965001685TB /* FundamentosScreenTests.swift */,
+				KCFIN21FED7965001685FI /* FundamentosIntroTests.swift */,
 				TBONB21FED7965001685TB /* OnboardingFlowTests.swift */,
 				TBSET11FED7965001685TB /* SettingsGuideTests.swift */,
 				BDLINK21FED7965001685BD /* BibleDeepLinkTests.swift */,
@@ -739,6 +745,7 @@
 				E4F1B0182FED796500168560 /* NativeForgotPasswordViewController.swift in Sources */,
 				E4F1B01A2FED796500168560 /* NativeForgotPasswordForm.swift in Sources */,
 				KCONB12FED7965001685V2 /* OnboardingStore.swift in Sources */,
+				KCFIN12FED7965001685FI /* FundamentosIntro.swift in Sources */,
 				KCUISEED2FED7965001685V2 /* UITestSeed.swift in Sources */,
 				KCONB22FED7965001685V2 /* OnboardingViewController.swift in Sources */,
 				KCSET12FED7965001685V2 /* SettingsGuideViewController.swift in Sources */,
@@ -782,6 +789,7 @@
 				T5CONF22FED7965001685T5 /* ConfirmationDialogTests.swift in Sources */,
 				TBAUTH2FED7965001685TB /* AuthSignInScreenTests.swift in Sources */,
 				KA25FUNT2FED7965001685TB /* FundamentosScreenTests.swift in Sources */,
+				KCFIN22FED7965001685FI /* FundamentosIntroTests.swift in Sources */,
 				TBONB22FED7965001685TB /* OnboardingFlowTests.swift in Sources */,
 				TBSET12FED7965001685TB /* SettingsGuideTests.swift in Sources */,
 				BDLINK22FED7965001685BD /* BibleDeepLinkTests.swift in Sources */,
@@ -964,7 +972,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.3;
+				MARKETING_VERSION = 1.4.4;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				KATECHEO_APNS_SANDBOX = YES;
 				KATECHEO_UNIVERSAL_LINKS = NO;
@@ -990,7 +998,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.3;
+				MARKETING_VERSION = 1.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.verse2note.app;
 				KATECHEO_APNS_SANDBOX = NO;
 				KATECHEO_UNIVERSAL_LINKS = YES;
@@ -1017,7 +1025,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.3;
+				MARKETING_VERSION = 1.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.verse2note.app.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -1041,7 +1049,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.3;
+				MARKETING_VERSION = 1.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.verse2note.app.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -1064,7 +1072,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.3;
+				MARKETING_VERSION = 1.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.verse2note.app.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -1087,7 +1095,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.4.3;
+				MARKETING_VERSION = 1.4.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.verse2note.app.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
