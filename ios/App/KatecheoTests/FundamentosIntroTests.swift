@@ -18,10 +18,23 @@ final class FundamentosIntroTests: XCTestCase {
         let item = tabs.viewControllers?[NativeRootTabBarController.fundamentosIndex].tabBarItem
         let tree = FundamentosTreeArtwork.image
         XCTAssertNotNil(tree, "the embedded Fundamentos tree artwork must decode")
-        XCTAssertEqual(item?.image, tree, "tab image is the stylized tree")
-        XCTAssertEqual(item?.selectedImage, tree, "selected image is the same tree")
+        // Compare pixels (pngData), never UIImage identity: UITabBarItem
+        // read-back does not preserve instance identity — UIKit can hand
+        // back a different UIImage instance for `image`/`selectedImage`
+        // even when production passed one shared instance (Codemagic
+        // build index 40 failed on exactly that identity assertion).
+        // The product invariant is "both tab states render the approved
+        // tree artwork" — a pixel claim, not an identity claim. Do not
+        // "fix" this back to XCTAssertEqual on the UIImages themselves.
+        let treePNG = tree?.pngData()
+        XCTAssertNotNil(treePNG, "the tree artwork encodes to PNG")
+        XCTAssertEqual(item?.image?.pngData(), treePNG, "tab image is the stylized tree")
+        XCTAssertEqual(item?.selectedImage?.pngData(), treePNG, "selected image is the same tree artwork")
+        XCTAssertEqual(item?.image?.pngData(), item?.selectedImage?.pngData(), "both tab states render identical pixels")
         XCTAssertEqual(item?.image?.renderingMode, .alwaysTemplate, "template image — the tab bar tints it like the SF symbols it replaces")
-        XCTAssertNotEqual(item?.image, UIImage(systemName: "text.book.closed"))
+        XCTAssertEqual(item?.selectedImage?.renderingMode, .alwaysTemplate, "selected image is also a template image")
+        XCTAssertEqual(item?.image?.size, item?.selectedImage?.size, "both states share the artwork's size")
+        XCTAssertNotEqual(item?.image?.pngData(), UIImage(systemName: "text.book.closed")?.pngData(), "not the old SF symbol")
         XCTAssertEqual(item?.accessibilityIdentifier, "tab.fundamentos")
         XCTAssertEqual(item?.accessibilityLabel, "Fundamentos")
     }
