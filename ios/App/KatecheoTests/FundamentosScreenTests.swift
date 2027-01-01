@@ -1248,7 +1248,7 @@ final class FundamentosScreenTests: XCTestCase {
         // [1, 2], a Ciclo 2 lesson carries the card and a Ciclo 3 lesson
         // does not — no app change needed when the server opens a cycle.
         func bareLesson(_ key: String, cycle: Int) -> FundamentosLesson {
-            FundamentosCatalogLessonDTO(
+            NativeAPIClient.FundamentosCatalogLessonDTO(
                 lessonKey: key, number: nil, title: key, author: nil, authorAvatarUrl: nil,
                 description: nil, thumbUrl: nil, pdfUrl: nil, pageUrl: nil, spotifyUrl: nil,
                 cycleNumber: cycle, cycleTitle: nil, sources: []
