@@ -386,11 +386,25 @@ final class QuizBadgeCardView: UIView {
         badge.lessonKey == nil ? "books.vertical.fill" : "rosette"
     }
 
+    /// The cycle number a cycle badge belongs to, parsed from its id
+    /// ("quiz_cycle_2" → 2; ids are minted by badges.ts,
+    /// QUIZ_CYCLE_BADGE_BY_CYCLE). Nil for lesson badges and unknown ids.
+    static func cycleNumber(for badge: NativeAPIClient.PublicBadgeDTO) -> Int? {
+        guard badge.lessonKey == nil else { return nil }
+        guard badge.id.hasPrefix("quiz_cycle_") else { return nil }
+        return Int(badge.id.dropFirst("quiz_cycle_".count))
+    }
+
     /// The only text in the square: the lesson number ("1"…"5"). The cycle
-    /// square has no lesson number, so it carries the cycle label instead.
+    /// square has no lesson number, so it carries the cycle label instead —
+    /// with the badge's OWN cycle number (the Ciclo 2 badge used to render
+    /// "Ciclo 1" here from a hard-coded literal).
     static func numberText(for badge: NativeAPIClient.PublicBadgeDTO) -> String {
         guard let lessonKey = badge.lessonKey else {
-            return String(localized: "Ciclo \(1)")
+            if let n = cycleNumber(for: badge) {
+                return String(localized: "Ciclo \(n)")
+            }
+            return badge.name
         }
         return String(lessonKey.drop { !$0.isNumber }.prefix { $0.isNumber || $0 == "." })
     }

@@ -298,6 +298,32 @@ final class ProfileQuizShelfTests: XCTestCase {
         XCTAssertEqual(cycleContent?.testing_numberAlpha ?? -1, 0.5, accuracy: 0.001)
     }
 
+    func testBadgeGrid_cycleBadgeLabelUsesOwnCycleNumber() {
+        // Regression (Beto, 1 Jan 2027): the Ciclo 2 cycle badge rendered
+        // "Ciclo 1" — the label was a hard-coded literal. The server payload
+        // was always right (quiz_cycle_2, "Jesus, sua vida e sua obra"); the
+        // square must derive the number from the badge's own id.
+        let cycle1 = NativeAPIClient.PublicBadgeDTO(
+            id: "quiz_cycle_1", name: "Temas Panorâmicos", hint: "Conclua os quizzes do Ciclo 1.",
+            earned: true, lessonKey: nil
+        )
+        let cycle2 = NativeAPIClient.PublicBadgeDTO(
+            id: "quiz_cycle_2", name: "Jesus, sua vida e sua obra", hint: "Conclua os quizzes do Ciclo 2.",
+            earned: false, lessonKey: nil
+        )
+        XCTAssertEqual(QuizBadgeCardView.numberText(for: cycle1), String(localized: "Ciclo \(1)"))
+        XCTAssertEqual(QuizBadgeCardView.numberText(for: cycle2), String(localized: "Ciclo \(2)"))
+        XCTAssertEqual(QuizBadgeCardView.cycleNumber(for: cycle1), 1)
+        XCTAssertEqual(QuizBadgeCardView.cycleNumber(for: cycle2), 2)
+        // Lesson badges keep the lesson number and carry no cycle number.
+        let lesson7 = NativeAPIClient.PublicBadgeDTO(
+            id: "quiz_l7", name: "Jesus é Homem", hint: "Conclua o quiz da Lição 7.",
+            earned: false, lessonKey: "l7"
+        )
+        XCTAssertEqual(QuizBadgeCardView.numberText(for: lesson7), "7")
+        XCTAssertNil(QuizBadgeCardView.cycleNumber(for: lesson7))
+    }
+
     func testOwnProfile_tabControlSpansHeaderWidth() {
         let vc = ProfileViewController()
         vc.loadViewIfNeeded()

@@ -2972,6 +2972,10 @@ extension NativeAPIClient {
         /// Lessons outside the numbered cycles (L1.1, specials).
         var extras: [FundamentosCatalogLessonDTO]
         var lessonCount: Int?
+        /// Cycles whose draft quizzes the server serves as pilot content
+        /// (stamped on the catalog by the server). Optional: catalogs cached
+        /// by older builds predate the field.
+        var quizPilotCycles: [Int]?
     }
 
     static func decodeFundamentosCatalog(data: Data) throws -> FundamentosCatalogDTO {

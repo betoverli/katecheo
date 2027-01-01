@@ -144,6 +144,138 @@ export function longestVerbatimRun(text: string, quoteTexts: string[]): number {
   return best;
 }
 
+/**
+ * The longest verbatim run of `text` against the quote blocks, WITH the
+ * copied span itself (original spelling) — the repair feedback quotes the
+ * span back to the model ("you copied these exact words — rephrase"), the
+ * same escalate-with-evidence move as the translation salvage (PRs
+ * #185–#188). Returns null when there is no run at all.
+ */
+export function longestVerbatimSpan(
+  text: string,
+  quoteTexts: string[],
+): { run: number; span: string } | null {
+  // Word tokens of the ORIGINAL text (accents kept for the span), each with
+  // its normalized form for comparison — the same normalization the
+  // validator applies, so the span lines up with the rule that fired.
+  const tokens: Array<{ raw: string; norm: string }> = [];
+  for (const raw of text.match(/[\p{L}\p{N}]+/gu) ?? []) {
+    const norm = raw
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "");
+    if (norm) tokens.push({ raw, norm });
+  }
+  if (!tokens.length || !quoteTexts.length) return null;
+  let best = 0;
+  let bestEnd = -1;
+  for (const quote of quoteTexts) {
+    const qw = normalizeWords(quote);
+    if (!qw.length) continue;
+    let prev = new Array<number>(qw.length + 1).fill(0);
+    for (let i = 1; i <= tokens.length; i++) {
+      const cur = new Array<number>(qw.length + 1).fill(0);
+      for (let j = 1; j <= qw.length; j++) {
+        if (tokens[i - 1].norm === qw[j - 1]) {
+          cur[j] = prev[j - 1] + 1;
+          if (cur[j] > best) {
+            best = cur[j];
+            bestEnd = i - 1;
+          }
+        }
+      }
+      prev = cur;
+    }
+  }
+  if (!best || bestEnd < 0) return null;
+  return { run: best, span: tokens.slice(bestEnd - best + 1, bestEnd + 1).map((t) => t.raw).join(" ") };
+}
+
+/**
+ * Best-effort trailing Bible reference of a quote block's text ("… Mt
+ * 28:18-20"). Only used to LABEL a shielded quote in the generation prompt
+ * when the block carries no located refs; never shown to users.
+ */
+export function quoteReferenceTail(text: string): string | null {
+  const tail = text.trim().slice(-48);
+  const m = tail.match(
+    /((?:[123]\s+)?[A-ZÀ-Þ][\p{L}]{0,3}\.?\s+\d{1,3}[:.]\d{1,3}(?:\s*[-–]\s*\d{1,3})?(?:\s*,\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?)*)\s*$/u,
+  );
+  return m ? m[1].replace(/\s+/g, " ").trim() : null;
+}
+
+/**
+ * One lesson block as the quiz generator sees it. Quote blocks are
+ * PARAPHRASE-SHIELDED: their text never enters the prompt (only the
+ * reference survives, as a label), so the model cannot copy Scripture it
+ * never saw — questions anchor on the lesson's teaching blocks around the
+ * passage instead. Indices are preserved, so anchors stay valid. Every
+ * other kind keeps the established truncated-text line.
+ */
+export function generationBlockLine(
+  block: { kind: string; text: string; refs?: Array<{ text: string }> },
+  index: number,
+): string {
+  if (block.kind === "quote") {
+    const ref = block.refs?.length
+      ? block.refs[block.refs.length - 1].text
+      : quoteReferenceTail(block.text ?? "");
+    return (
+      `[${index}] (quote) [citação da Escritura — texto omitido de propósito (blindagem): ` +
+      `nunca copie nem parafraseie de perto esta passagem; a lição a discute, pergunte sobre o ensino em torno dela` +
+      `${ref ? `; referência: ${ref}` : ""}]`
+    );
+  }
+  const text = (block.text ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
+  return `[${index}] (${block.kind}) ${text}`;
+}
+
+/**
+ * Repair feedback for ONE rejected question: the validator's issues for
+ * that question, enriched with the exact copied span for the Bible rule
+ * (recomputed, so the model sees the words it must not repeat) and with
+ * numeric length guidance. Pure — the server salvage feeds these lines to
+ * a single-question rewrite; the validator itself is never loosened.
+ */
+export function repairFeedback(
+  issues: QuizValidationIssue[],
+  question: QuizQuestion,
+  blocks: Array<{ kind: string; text: string }>,
+): string[] {
+  const lines: string[] = [];
+  const quoteTexts = blocks.filter((b) => b.kind === "quote").map((b) => b.text);
+  const fields: Array<[string, string]> = [
+    ["o enunciado", question.prompt],
+    ...question.options.map((o, j): [string, string] => [`a alternativa ${j + 1}`, o]),
+    ["a justificativa", question.justification],
+  ];
+  for (const [label, text] of fields) {
+    if (!text) continue;
+    const span = longestVerbatimSpan(text, quoteTexts);
+    if (span && span.run > MAX_QUOTE_RUN_WORDS) {
+      lines.push(
+        `${label} copiou literalmente ${span.run} palavras seguidas de uma citação bíblica: "${span.span}" — reescreva com palavras totalmente diferentes, testando o ENSINO da lição, nunca o texto da passagem`,
+      );
+    }
+  }
+  for (const issue of issues) {
+    if (issue.rule === "bible-verbatim") continue; // covered above, with the span
+    if (issue.rule === "lengths") {
+      const correctLen = question.options[question.correctIndex]?.length ?? 0;
+      const maxDistractor = Math.max(
+        0,
+        ...question.options.filter((_, j) => j !== question.correctIndex).map((o) => o.length),
+      );
+      lines.push(
+        `equilibre os comprimentos: a correta tem ${correctLen} caracteres e a distratora mais longa tem ${maxDistractor}; a correta deve ficar entre ~0,4× e ~1,5× da distratora mais longa — encurte a correta ao essencial e alongue as distratoras com detalhes plausíveis do mesmo nível`,
+      );
+      continue;
+    }
+    lines.push(issue.detail);
+  }
+  return lines;
+}
+
 export type QuizValidationIssue = { question: number | null; rule: string; detail: string };
 
 /**

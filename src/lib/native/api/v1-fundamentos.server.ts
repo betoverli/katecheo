@@ -273,6 +273,14 @@ const CATALOG_TTL_MS = 5 * 60 * 1000;
 export type FundCatalogResponse = FundCatalog & {
   locale: Locale;
   translationStatus: TranslationStatus;
+  /**
+   * Cycles whose draft quizzes the app may offer (the pilot list the quiz
+   * endpoints themselves enforce, fundConfig.quizPilotCycles). Stamped on
+   * every catalog response in fundamentosCatalog so the iOS quiz-card gate
+   * is data-driven instead of a hard-coded cycle number; older app builds
+   * ignore the field.
+   */
+  quizPilotCycles?: number[];
 };
 
 const catalogCache = new Map<Locale, { at: number; value: FundCatalogResponse }>();
@@ -319,9 +327,15 @@ export async function fundamentosCatalog(
 ): Promise<{ status: number; body: FundCatalogResponse | { ok: false; error: string } }> {
   const locale = normalizeFundLocale(opts.locale);
   const now = opts.now ?? Date.now();
+  // Stamp the quiz pilot cycles on every response (never cached into the
+  // stored value, so an env change takes effect without a cache flush).
+  const stamp = (value: FundCatalogResponse): FundCatalogResponse => ({
+    ...value,
+    quizPilotCycles: fundConfig.quizPilotCycles,
+  });
   const cached = catalogCache.get(locale);
   if (!opts.sql && cached && now - cached.at < CATALOG_TTL_MS) {
-    return { status: 200, body: cached.value };
+    return { status: 200, body: stamp(cached.value) };
   }
   try {
     const sql = opts.sql ?? (await getSql());
@@ -332,11 +346,11 @@ export async function fundamentosCatalog(
     if (!opts.sql && value.translationStatus !== "partial" && value.translationStatus !== "fallback") {
       catalogCache.set(locale, { at: now, value });
     }
-    return { status: 200, body: value };
+    return { status: 200, body: stamp(value) };
   } catch (error) {
     console.error("[fundamentos] catalog failed", error);
     // Serve the last good catalog when the database hiccups; otherwise a clean 503.
-    if (!opts.sql && cached) return { status: 200, body: cached.value };
+    if (!opts.sql && cached) return { status: 200, body: stamp(cached.value) };
     return { status: 503, body: { ok: false, error: "catalog_unavailable" } };
   }
 }
@@ -546,7 +560,7 @@ export async function fundamentosLesson(
 }
 
 // ---------------------------------------------------------------------------
-// Lesson quiz (board idea #6 — pilot: Ciclo 1, pt)
+// Lesson quiz (board idea #6 — pilot cycles from fundConfig.quizPilotCycles, pt)
 // ---------------------------------------------------------------------------
 
 export const fundamentosQuizAttemptSchema = z.object({
