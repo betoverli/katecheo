@@ -19,7 +19,14 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import type { Sql } from "@/lib/db";
 import type { Locale } from "@/lib/bible/books";
-import { quizBadgeGrid, quizBadgesEarned, type BadgeId, type QuizBadgeGridEntry } from "@/lib/badges";
+import {
+  QUIZ_CYCLE_BADGE_BY_CYCLE,
+  quizBadgeGrid,
+  quizBadgesEarned,
+  type BadgeId,
+  type QuizBadgeGridEntry,
+  type QuizCycleSpec,
+} from "@/lib/badges";
 import { consumeQuota } from "@/lib/rate-limit";
 import { fundConfig } from "./config";
 import { readLessonBlocks } from "./blocks-store.server";
@@ -444,8 +451,8 @@ export async function quizProgressForUser(
 export type QuizBadgeStats = {
   /** Lessons whose quiz the user completed (≥9/12), per fund_quiz_progress. */
   completedLessonKeys: string[];
-  /** Every lesson key of Ciclo 1 (the cycle badge needs the full set). */
-  cycle1LessonKeys: string[];
+  /** Every badge-awarding quiz cycle (badge id + all its lesson keys). */
+  cycles: QuizCycleSpec[];
   totalPoints: number;
 };
 
@@ -456,17 +463,25 @@ export type QuizBadgeStats = {
  */
 export async function quizBadgeStatsForUser(sql: Sql, userId: string): Promise<QuizBadgeStats> {
   const progress = await quizProgressForUser(sql, userId);
-  let cycle1LessonKeys: string[] = [];
+  const cycles: QuizCycleSpec[] = [];
   try {
-    const rows = await sql<{ lesson_key: string }>`
-      select lesson_key from fund_lessons where cycle_number = 1 order by lesson_key`;
-    cycle1LessonKeys = rows.map((r) => r.lesson_key);
+    const cycleNumbers = Object.keys(QUIZ_CYCLE_BADGE_BY_CYCLE)
+      .map(Number)
+      .sort((a, b) => a - b);
+    for (const cycleNumber of cycleNumbers) {
+      const rows = await sql<{ lesson_key: string }>`
+        select lesson_key from fund_lessons where cycle_number = ${cycleNumber} order by lesson_key`;
+      cycles.push({
+        badgeId: QUIZ_CYCLE_BADGE_BY_CYCLE[cycleNumber],
+        lessonKeys: rows.map((r) => r.lesson_key),
+      });
+    }
   } catch (error) {
     if (!isUndefinedTable(error)) throw error;
   }
   return {
     completedLessonKeys: progress.lessons.filter((l) => l.completed).map((l) => l.lessonKey),
-    cycle1LessonKeys,
+    cycles,
     totalPoints: progress.totalPoints,
   };
 }
@@ -478,7 +493,7 @@ export async function quizBadgesForUser(
 ): Promise<{ badges: BadgeId[]; totalPoints: number }> {
   const stats = await quizBadgeStatsForUser(sql, userId);
   return {
-    badges: quizBadgesEarned(stats.completedLessonKeys, stats.cycle1LessonKeys),
+    badges: quizBadgesEarned(stats.completedLessonKeys, stats.cycles),
     totalPoints: stats.totalPoints,
   };
 }
@@ -505,7 +520,7 @@ export async function quizBadgeGridForUser(
         completedAt: l.completedAt,
         bestCorrect: l.bestCorrect,
       })),
-      stats.cycle1LessonKeys,
+      stats.cycles,
     ),
     totalPoints: progress.totalPoints,
   };

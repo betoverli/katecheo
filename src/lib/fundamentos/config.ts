@@ -45,16 +45,17 @@ export const fundConfig = {
   },
   /**
    * Lesson cycles whose DRAFT quizzes the native endpoints may serve as
-   * pilot content (Phase 1: Ciclo 1 in pt, TestFlight review surface).
-   * Published quizzes are served for any lesson regardless of this list.
+   * pilot content (Ciclos 1–2 in pt; the review surface is the TestFlight
+   * build itself). Published quizzes are served for any lesson regardless
+   * of this list.
    */
   get quizPilotCycles(): number[] {
-    const raw = str("FUNDAMENTOS_QUIZ_PILOT_CYCLES", "1");
+    const raw = str("FUNDAMENTOS_QUIZ_PILOT_CYCLES", "1,2");
     const cycles = raw
       .split(",")
       .map((v) => Number(v.trim()))
       .filter((n) => Number.isInteger(n) && n > 0);
-    return cycles.length ? cycles : [1];
+    return cycles.length ? cycles : [1, 2];
   },
   /** Daily cap on quiz generations (one per lesson+locale, ever — this only bounds abuse/retries). */
   get quizDailyLimit() {

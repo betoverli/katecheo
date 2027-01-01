@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { planById } from "@/lib/bible/reading-plans";
-import { quizBadgesEarned, type BadgeId } from "@/lib/badges";
+import { quizBadgesEarned, type BadgeId, type QuizCycleSpec } from "@/lib/badges";
 import { quizBadgeStatsForUser } from "@/lib/fundamentos/quiz.server";
 import { progressFromMarks } from "@/lib/plan-marks";
 import { getSql } from "@/lib/db";
@@ -39,7 +39,7 @@ function earnedFrom(stats: {
   lists: number;
   shared: number;
   quizCompleted: string[];
-  quizCycle1: string[];
+  quizCycles: QuizCycleSpec[];
 }): BadgeId[] {
   const out: BadgeId[] = [];
   const add = (id: BadgeId, ok: boolean) => {
@@ -59,7 +59,7 @@ function earnedFrom(stats: {
   add("list_1", stats.lists >= 1);
   add("list_5", stats.lists >= 5);
   add("share_1", stats.shared >= 1);
-  out.push(...quizBadgesEarned(stats.quizCompleted, stats.quizCycle1));
+  out.push(...quizBadgesEarned(stats.quizCompleted, stats.quizCycles));
   return out;
 }
 
@@ -82,7 +82,7 @@ async function statsFor(sql: Awaited<ReturnType<typeof getSql>>, userId: string)
   // (older environment) simply means no quiz badges yet.
   const quiz = await quizBadgeStatsForUser(sql, userId).catch(() => ({
     completedLessonKeys: [] as string[],
-    cycle1LessonKeys: [] as string[],
+    cycles: [] as QuizCycleSpec[],
     totalPoints: 0,
   }));
   return {
@@ -92,7 +92,7 @@ async function statsFor(sql: Awaited<ReturnType<typeof getSql>>, userId: string)
     lists: Number(lists[0]?.n ?? 0),
     shared: Number(shared[0]?.n ?? 0),
     quizCompleted: quiz.completedLessonKeys,
-    quizCycle1: quiz.cycle1LessonKeys,
+    quizCycles: quiz.cycles,
   };
 }
 
